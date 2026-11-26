@@ -5,10 +5,11 @@
   "version": "0.1.0",
   "summary": "A small workspace for exploring the Discovery archive.",
   "theme": "mint",
-  "permissions": ["archive.read", "events.publish", "settings.write"],
+  "permissions": ["archive.read", "archive.media", "events.publish", "settings.write", "jobs.summary"],
+  "job": {"operation": "archive.summary", "every_hours": 12},
   "screen": [
     {"kind": "text", "title": "A closer look", "body": "Find creators you previously collected. Only previews allowed by your Discovery settings can appear."},
-    {"kind": "archive", "title": "Recent creators", "maximum": 4},
+    {"kind": "archive", "title": "Recent creators", "maximum": 4, "media": true},
     {"kind": "event", "title": "Send a studio signal", "topic": "studio.signal"},
     {"kind": "capability", "title": "Open the companion app", "target": "studio.notes"}
   ]

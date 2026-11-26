@@ -8,7 +8,14 @@ AppId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{2,39}$")]
 Capability = Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]{2,49}$")]
 ShortText = Annotated[str, Field(min_length=1, max_length=80)]
 Description = Annotated[str, Field(min_length=1, max_length=400)]
-Permission = Literal["archive.read", "events.publish", "events.subscribe", "settings.write"]
+Permission = Literal[
+    "archive.read",
+    "archive.media",
+    "events.publish",
+    "events.subscribe",
+    "settings.write",
+    "jobs.summary",
+]
 
 
 class Spec(BaseModel):
@@ -25,6 +32,7 @@ class ArchiveBlock(Spec):
     kind: Literal["archive"]
     title: ShortText
     maximum: Literal[4, 8, 12] = 4
+    media: bool = False
 
 
 class LinkBlock(Spec):
@@ -42,6 +50,11 @@ class EventBlock(Spec):
 Block = Annotated[TextBlock | ArchiveBlock | LinkBlock | EventBlock, Field(discriminator="kind")]
 
 
+class SummaryJob(Spec):
+    operation: Literal["archive.summary"]
+    every_hours: Literal[12, 24]
+
+
 class ModulePackage(Spec):
     sdk: Literal[1]
     id: AppId
@@ -49,10 +62,11 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=4)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=6)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
+    job: SummaryJob | None = None
 
     @model_validator(mode="after")
     def validate_capabilities(self) -> ModulePackage:
@@ -64,9 +78,13 @@ class ModulePackage(Spec):
             raise ValueError("Duplicate capabilities.")
         if self.subscriptions and "events.subscribe" not in self.permissions:
             raise ValueError("Subscriptions require event subscription permission.")
+        if self.job is not None and not {"archive.read", "jobs.summary"}.issubset(self.permissions):
+            raise ValueError("Summary jobs require archive and job permission.")
         for block in self.screen:
             if block.kind == "archive" and "archive.read" not in self.permissions:
                 raise ValueError("Archive blocks require archive permission.")
+            if block.kind == "archive" and block.media and "archive.media" not in self.permissions:
+                raise ValueError("Media-enabled blocks require media permission.")
             if block.kind == "event" and "events.publish" not in self.permissions:
                 raise ValueError("Event blocks require event permission.")
         return self
@@ -75,7 +93,7 @@ class ModulePackage(Spec):
 class ModuleCommand(Spec):
     op: Literal["enable", "disable", "settings", "publish"]
     app: AppId
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=4)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=6)
     compact: bool | None = None
     topic: Capability | None = None
 

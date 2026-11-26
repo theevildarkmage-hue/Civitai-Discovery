@@ -99,3 +99,45 @@ def test_module_package_rejects_executable_shape_and_unknown_permissions(tmp_pat
     )
     assert registry.status()["optional"] == []
     assert registry.status()["rejected"] == 1
+
+
+def test_oversized_manifests_and_media_grants_are_denied(tmp_path: Path) -> None:
+    pack(tmp_path, example())
+    target = tmp_path / "modules" / "field-notes" / "app.json"
+    target.write_bytes(target.read_bytes() + b" " * 49_152)
+    registry = ModuleRegistry(
+        tmp_path,
+        SettingsStore(tmp_path / "settings"),
+        Recovery(tmp_path / "boot"),
+        lambda _: [],
+    )
+    assert registry.status()["rejected"] == 1
+    altered = {**example(), "permissions": ["archive.read", "events.publish", "jobs.summary"]}
+    with pytest.raises(ValidationError, match="Media-enabled"):
+        ModulePackage.model_validate_json(json.dumps(altered))
+
+
+def test_jobs_run_with_bound_admission_and_persistent_receipts(tmp_path: Path) -> None:
+    names = ("one-job", "two-job", "three-job")
+    for name in names:
+        pack(tmp_path, {**example(), "id": name})
+    settings = SettingsStore(tmp_path / "settings.json")
+    recovery = Recovery(tmp_path / "boot-state.json")
+    registry = ModuleRegistry(tmp_path, settings, recovery, lambda _: [])
+    for name in names:
+        registry.apply(
+            command(
+                {"app": name, "op": "enable", "permissions": registry.packages[name].permissions}
+            )
+        )
+    assert registry.run_jobs(1000, lambda: False) == 0
+    assert registry.run_jobs(1000, lambda: True) == 2
+    reopened = ModuleRegistry(tmp_path, settings, recovery, lambda _: [])
+    assert reopened.run_jobs(1001, lambda: True) == 1
+    assert reopened.run_jobs(1002, lambda: True) == 0
+    reopened.apply(command({"app": names[0], "op": "disable"}))
+    recovery.set_safe_mode(True)
+    assert reopened.run_jobs(50_000, lambda: True) == 0
+    recovery.set_safe_mode(False)
+    assert reopened.run_jobs(50_000, lambda: True) == 2
+    assert reopened.jobs.read()[names[0]].at == 1000

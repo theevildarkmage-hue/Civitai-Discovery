@@ -14,6 +14,7 @@ import uvicorn
 from discovery_core.data_http import DataServices
 from discovery_core.identity_http import BrowserIdentity
 from discovery_core.main import LocalServices, create_app
+from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
 from discovery_core.network import NetworkPolicy
 from fastapi import Request
@@ -35,6 +36,7 @@ def serve(
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
     module_factory: Callable[[LocalServices], ModuleRegistry] | None = None,
+    media: MediaRelay | None = None,
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
@@ -57,7 +59,7 @@ def serve(
         if data is not None:
             services = replace(services, data=data)
         if module_factory is not None:
-            services = replace(services, modules=module_factory(services))
+            services = replace(services, modules=module_factory(services), media=media)
         services.recovery.begin()
         services.diagnostics.append("startup")
         server = uvicorn.Server(

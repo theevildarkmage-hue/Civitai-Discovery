@@ -1,6 +1,6 @@
 # P5 — Module runtime checkpoint
 
-Status: IN_PROGRESS. Do not start App Manager packages/store (P6) until the remaining P5 security and media gates pass.
+Historical checkpoint. Superseded by the [P5 completion report](p5-report.md).
 
 This checkpoint implements a strict versioned JSON package, pinned activation consent, scoped settings, typed events and capability resolution, and trusted rendering of text, archive cards and a detail dialog. A package cannot run scripts or provide arbitrary markup, URLs, SQL, files, commands or online writes. Enablement persists only for the approved manifest hash, and Safe Mode or disablement removes that module's broker access. The module can see only filtered, projected archive card data and does not receive thumbnail URLs or credentials.
 

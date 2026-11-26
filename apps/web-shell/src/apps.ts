@@ -10,6 +10,7 @@ type Card = {
   id: number;
   creator: string | null;
   media_type: "image" | "video";
+  hasMedia: boolean;
 };
 type ScreenBlock =
   | { kind: "text"; title: string; body: string }
@@ -23,11 +24,14 @@ type Screen = {
   recentEvent: string | null;
   compact: boolean;
   settingsAllowed: boolean;
+  jobSummary: number | null;
 };
 type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
   "archive.read": "Read allowed archive previews",
+  "archive.media": "Display allowed photos and videos",
+  "jobs.summary": "Refresh a small archive summary in the background",
   "events.publish": "Send app signals",
   "events.subscribe": "Receive app signals",
   "settings.write": "Save this app’s preferences",
@@ -60,10 +64,51 @@ export function createAppPanel(request: RequestJson): () => void {
   const details = document.querySelector<HTMLDialogElement>("#app-detail")!;
   const detailName = document.getElementById("app-detail-title")!;
   const detailBody = document.getElementById("app-detail-body")!;
+  const detailMedia = document.getElementById("app-detail-media")!;
   const message = document.getElementById("app-message")!;
   const installNote = document.getElementById("app-install-note")!;
   const feedback = document.getElementById("app-feedback")!;
   let generation = 0;
+
+  function releaseMedia(): void {
+    for (const source of detailMedia.querySelectorAll("video, img")) {
+      if (source instanceof HTMLVideoElement) {
+        source.pause();
+        source.removeAttribute("src");
+        source.load();
+      } else {
+        source.removeAttribute("src");
+      }
+    }
+    detailMedia.replaceChildren();
+  }
+
+  function openCard(app: string, card: Card, name: string): void {
+    releaseMedia();
+    detailName.textContent = name;
+    detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
+    details.showModal();
+    if (!card.hasMedia) return;
+    const url = `/api/app-media?app_id=${encodeURIComponent(app)}&artwork=${card.id}`;
+    const media = card.media_type === "video" ? node("video") : node("img");
+    if (media instanceof HTMLVideoElement) {
+      media.controls = true;
+      media.playsInline = true;
+      media.preload = "metadata";
+      media.setAttribute("aria-label", `Video by ${name}`);
+    } else {
+      media.alt = `Artwork by ${name}`;
+    }
+    media.addEventListener("error", () => {
+      if (details.open && media.isConnected) {
+        detailMedia.replaceChildren(
+          node("p", "This preview is not available."),
+        );
+      }
+    });
+    detailMedia.append(media);
+    media.src = url;
+  }
 
   async function load(): Promise<void> {
     const current = ++generation;
@@ -162,6 +207,14 @@ export function createAppPanel(request: RequestJson): () => void {
       if (state.recentEvent) {
         surface.append(node("p", `Received signal: ${state.recentEvent}`));
       }
+      if (state.jobSummary !== null) {
+        surface.append(
+          node(
+            "p",
+            `Background summary: ${state.jobSummary} allowed previews.`,
+          ),
+        );
+      }
       if (state.settingsAllowed) {
         surface.append(
           button(
@@ -186,13 +239,7 @@ export function createAppPanel(request: RequestJson): () => void {
           cards.className = "module-cards";
           for (const card of block.cards) {
             const name = card.creator || "Unknown creator";
-            cards.append(
-              button(name, () => {
-                detailName.textContent = name;
-                detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
-                details.showModal();
-              }),
-            );
+            cards.append(button(name, () => openCard(id, card, name)));
           }
           if (!block.cards.length)
             section.append(node("p", "No allowed archive previews."));
@@ -227,5 +274,9 @@ export function createAppPanel(request: RequestJson): () => void {
   document
     .getElementById("app-detail-close")!
     .addEventListener("click", () => details.close());
+  details.addEventListener("close", releaseMedia);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && details.open) details.close();
+  });
   return () => void load();
 }

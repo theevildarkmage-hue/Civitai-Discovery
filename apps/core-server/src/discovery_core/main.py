@@ -24,6 +24,7 @@ from .identity_http import (
     make_identity,
 )
 from .module_contracts import ModuleCommand
+from .module_media import MediaError, MediaRelay
 from .modules import ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
@@ -34,6 +35,7 @@ PRIVATE_ROUTES = (
     "/api/settings",
     "/api/apps",
     "/api/app-screen",
+    "/api/app-media",
     "/api/diagnostics",
     "/api/recovery",
     "/api/data",
@@ -55,6 +57,7 @@ class LocalServices:
     identity: BrowserIdentity | None = None
     data: DataServices | None = None
     modules: ModuleRegistry | None = None
+    media: MediaRelay | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -118,7 +121,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-            "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+            "img-src 'self'; media-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         )
         return response
 
@@ -200,6 +203,37 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             return services.modules.screen(app_id)
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="App is unavailable.") from None
+
+    @app.get("/api/app-media")
+    async def app_media(request: Request, app_id: str, artwork: int) -> Response:
+        registry, relay = services.modules, services.media
+        if registry is None or relay is None or not 0 < artwork < 2**63 or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="App media is unavailable.")
+        try:
+            source = await run_in_threadpool(registry.media_source, app_id, artwork)
+            ranges = request.headers.getlist("range")
+            if len(ranges) > 1:
+                raise MediaError(416)
+            asset = await run_in_threadpool(
+                relay.read, app_id, *source, ranges[0] if ranges else None
+            )
+            if (
+                not (await session(request)).authenticated
+                or await run_in_threadpool(registry.media_source, app_id, artwork) != source
+            ):
+                raise ModuleUnavailable("App media is unavailable.")
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="App media is unavailable.") from None
+        except MediaError as error:
+            raise HTTPException(
+                status_code=error.status, detail="App media is unavailable."
+            ) from None
+        headers = {"Cross-Origin-Resource-Policy": "same-origin"}
+        if asset.range:
+            headers.update({"Content-Range": asset.range, "Accept-Ranges": "bytes"})
+        return Response(
+            asset.body, status_code=asset.status, media_type=asset.mime, headers=headers
+        )
 
     @app.get("/api/diagnostics")
     def diagnostics() -> dict[str, object]:
@@ -315,7 +349,8 @@ def main() -> None:
                 services.settings.read().core.preview_ratings, limit=count
             ),
         )
-        services = replace(services, data=data, modules=modules)
+        data.module_tick = lambda now: modules.run_jobs(now, lambda: data.credential() is not None)
+        services = replace(services, data=data, modules=modules, media=MediaRelay())
         with legacy_callback_listener(browser), data.running() if browser else nullcontext():
             uvicorn.run(
                 create_app(services),

@@ -43,6 +43,7 @@ class DataServices:
         self.collection = Collection(self.archive, fetch or self.gateway.fetch)
         self.wake = threading.Event()
         self.shutdown = threading.Event()
+        self.module_tick: Callable[[int], object] | None = None
 
     def overview(self) -> dict[str, object]:
         return {
@@ -106,8 +107,14 @@ class DataServices:
 
     def _loop(self) -> None:
         while not self.shutdown.is_set():
+            now = int(datetime.now(UTC).timestamp())
+            if self.module_tick is not None:
+                try:
+                    self.module_tick(now)
+                except ArchiveError, sqlite3.Error, ValueError, OSError:
+                    # A module receipt failure must not interrupt core collection.
+                    pass
             try:
-                now = int(datetime.now(UTC).timestamp())
                 interval = self.settings.read().core.collection_hours
                 needs_work = (
                     self.archive.scheduled(now, interval) or self.archive.due(now) is not None

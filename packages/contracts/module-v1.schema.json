@@ -23,6 +23,11 @@
           ],
           "title": "Maximum",
           "type": "integer"
+        },
+        "media": {
+          "default": false,
+          "title": "Media",
+          "type": "boolean"
         }
       },
       "required": [
@@ -86,6 +91,30 @@
         "target"
       ],
       "title": "LinkBlock",
+      "type": "object"
+    },
+    "SummaryJob": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "const": "archive.summary",
+          "title": "Operation",
+          "type": "string"
+        },
+        "every_hours": {
+          "enum": [
+            12,
+            24
+          ],
+          "title": "Every Hours",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "operation",
+        "every_hours"
+      ],
+      "title": "SummaryJob",
       "type": "object"
     },
     "TextBlock": {
@@ -162,13 +191,15 @@
       "items": {
         "enum": [
           "archive.read",
+          "archive.media",
           "events.publish",
           "events.subscribe",
-          "settings.write"
+          "settings.write",
+          "jobs.summary"
         ],
         "type": "string"
       },
-      "maxItems": 4,
+      "maxItems": 6,
       "title": "Permissions",
       "type": "array"
     },
@@ -222,6 +253,17 @@
       "minItems": 1,
       "title": "Screen",
       "type": "array"
+    },
+    "job": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SummaryJob"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

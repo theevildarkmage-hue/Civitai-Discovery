@@ -9,7 +9,7 @@ Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 | P2 — Core shell | PASSED | R02 R06 R17 R22 R23 R24 | 2026-11-26 | 2026-11-26 / 49f2c18 |
 | P3 — Identity | BLOCKED | R03 R18 R28 | 2026-11-26 | Local checkpoint a6bfcc8; owner deferred hosted Supabase gate |
 | P4 — Data | PASSED | R05 R07 R08 R19 R25 | 2026-11-26 | 2026-11-26 / b42e658 |
-| P5 — SDK | IN_PROGRESS | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | 2026-11-26 | Module runtime checkpoint; media and job gates pending |
+| P5 — SDK | PASSED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | 2026-11-26 | phase completion commit |
 | P6 — App Manager | NOT_STARTED | R01 R04 R05 R06 R10 R15 R20 R26 R28 | — | — |
 | P7 — Official apps | NOT_STARTED | R06 R09 R21 | — | — |
 | P8 — Migration | NOT_STARTED | R13 R25 | — | — |
@@ -49,3 +49,5 @@ R05/R07/R08/R19/R25: partitioned listing coverage, shared SQLite, persistent sch
 ## P5 working plan and handoff
 
 R01/R04–R07/R09/R19/R21–R23/R29: validate data-only module manifests and consent, isolate activation/configuration/API authority, prove external build with the same schema and inspect responsive apps. See [P5 checkpoint](p5-checkpoint.md) for the exact remaining jobs, media and security steps.
+
+[P5 completion report](p5-report.md) records the media and persisted-job validation. P6 can proceed locally without hosted Supabase acceptance.
