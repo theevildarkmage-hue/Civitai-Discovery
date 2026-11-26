@@ -65,6 +65,33 @@
       "title": "EventBlock",
       "type": "object"
     },
+    "GalleryBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "gallery",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "media": {
+          "default": false,
+          "title": "Media",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "GalleryBlock",
+      "type": "object"
+    },
     "LinkBlock": {
       "additionalProperties": false,
       "properties": {
@@ -191,6 +218,7 @@
       "items": {
         "enum": [
           "archive.read",
+          "archive.gallery",
           "archive.media",
           "events.publish",
           "events.subscribe",
@@ -199,7 +227,7 @@
         ],
         "type": "string"
       },
-      "maxItems": 6,
+      "maxItems": 7,
       "title": "Permissions",
       "type": "array"
     },
@@ -230,6 +258,7 @@
             "archive": "#/$defs/ArchiveBlock",
             "capability": "#/$defs/LinkBlock",
             "event": "#/$defs/EventBlock",
+            "gallery": "#/$defs/GalleryBlock",
             "text": "#/$defs/TextBlock"
           },
           "propertyName": "kind"
@@ -240,6 +269,9 @@
           },
           {
             "$ref": "#/$defs/ArchiveBlock"
+          },
+          {
+            "$ref": "#/$defs/GalleryBlock"
           },
           {
             "$ref": "#/$defs/LinkBlock"

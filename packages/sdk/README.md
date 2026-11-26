@@ -4,4 +4,6 @@ Version 1 extensions are data-only. Validate against packages/contracts/module-v
 
 A valid development package contains exactly one app.json. Package layout, identity and approved permissions are validated before activation. Archived artwork cards can only ask for the bounded number of displayed records chosen by the manifest. Discovery applies the current rating and availability preferences and does not include upstream media URLs in the SDK response.
 
-App authors can build the independent template with Node. There is no user-facing install flow yet. GitHub archive validation, curator review and updates belong to P6.
+App authors can build the independent template with Node and create a prebuilt archive using the package guide in docs/operations/app-packages.md.
+
+A gallery block requests archive.gallery to show Popular creator cards for a Chicago full day or half day. The broker chooses a default archive date, applies global filters before ranking and returns at most 12 creators per page. With separate archive.media approval and media enabled on the block, the shell can request preview bytes for allowed records in that window through the same-origin media relay.

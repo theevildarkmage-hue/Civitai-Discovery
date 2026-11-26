@@ -493,3 +493,70 @@ input[type="date"] {
   margin: 0;
   min-width: min(100%, 16rem);
 }
+
+.panel:has(#app-surface:not([hidden]) .gallery-controls) {
+  max-width: none;
+}
+
+.gallery-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.gallery-controls label {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+}
+
+.gallery-controls input,
+.gallery-controls select {
+  max-width: 100%;
+}
+
+.gallery-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.7rem;
+  list-style: none;
+  padding: 0;
+  margin-block: 0.8rem;
+}
+
+.gallery-cards li {
+  min-width: 0;
+}
+
+.gallery-card {
+  display: grid;
+  gap: 0.35rem;
+  width: 100%;
+  min-height: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.gallery-preview {
+  display: block;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.gallery-activity {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+#app-detail-navigation:not(:empty) {
+  margin-bottom: 0.75rem;
+}
+
+#app-detail-navigation button[aria-disabled="true"] {
+  color: var(--muted);
+  opacity: 0.75;
+  cursor: default;
+}

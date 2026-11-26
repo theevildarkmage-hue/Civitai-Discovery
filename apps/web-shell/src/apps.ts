@@ -5,6 +5,7 @@ type AppRow = {
   enabled: boolean;
   permissions: string[];
 };
+import { galleryMedia, renderGallery, type GalleryWindow } from "./gallery";
 import { createPackagePanel } from "./packages";
 
 type Registry = {
@@ -21,6 +22,7 @@ type Card = {
 };
 type ScreenBlock =
   | { kind: "text"; title: string; body: string }
+  | { kind: "gallery"; title: string }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
   | { kind: "capability"; title: string; resolved: string | null };
@@ -36,6 +38,7 @@ type Screen = {
 type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
+  "archive.gallery": "Browse allowed creators in the daily archive",
   "archive.read": "Read allowed archive previews",
   "archive.media": "Display allowed photos and videos",
   "jobs.summary": "Refresh a small archive summary in the background",
@@ -72,6 +75,7 @@ export function createAppPanel(request: RequestJson): () => void {
   const detailName = document.getElementById("app-detail-title")!;
   const detailBody = document.getElementById("app-detail-body")!;
   const detailMedia = document.getElementById("app-detail-media")!;
+  const detailNav = document.getElementById("app-detail-navigation")!;
   const message = document.getElementById("app-message")!;
   const installNote = document.getElementById("app-install-note")!;
   const feedback = document.getElementById("app-feedback")!;
@@ -96,13 +100,81 @@ export function createAppPanel(request: RequestJson): () => void {
     detailMedia.replaceChildren();
   }
 
-  function openCard(app: string, card: Card, name: string): void {
+  let detailGeneration = 0;
+
+  function openCard(
+    app: string,
+    card: Card,
+    name: string,
+    window?: GalleryWindow,
+  ): void {
+    detailNav.replaceChildren();
+    showCard(app, card, name, window);
+    details.showModal();
+    if (!window) return;
+    type Detail = Card & { newer: number | null; older: number | null };
+    const status = node("span");
+    status.setAttribute("role", "status");
+    let newer: number | null = null;
+    let older: number | null = null;
+    const preceding = button("Newer artwork", () => {
+      if (newer !== null) void navigate(newer);
+    });
+    const following = button("Older artwork", () => {
+      if (older !== null) void navigate(older);
+    });
+    detailNav.append(preceding, following, status);
+
+    async function navigate(artwork: number, initial = false): Promise<void> {
+      const current = ++detailGeneration;
+      newer = null;
+      older = null;
+      preceding.setAttribute("aria-disabled", "true");
+      following.setAttribute("aria-disabled", "true");
+      status.textContent = "";
+      if (!window) return;
+      const params = new URLSearchParams({
+        app_id: app,
+        artwork: String(artwork),
+        day: window.day,
+        segment: window.segment,
+      });
+      try {
+        const result = await request<Detail>(
+          `/api/app-gallery-artwork?${params}`,
+        );
+        if (!details.open || current !== detailGeneration) return;
+        if (!initial) {
+          const creator =
+            result.creator?.toLowerCase() === name.toLowerCase()
+              ? name
+              : (result.creator ?? name);
+          showCard(app, result, creator, window);
+          status.textContent = `Artwork ${result.id}`;
+        }
+        newer = result.newer;
+        older = result.older;
+        preceding.setAttribute("aria-disabled", String(newer === null));
+        following.setAttribute("aria-disabled", String(older === null));
+      } catch {
+        if (details.open && current === detailGeneration)
+          status.textContent = "Artwork navigation is unavailable.";
+      }
+    }
+    void navigate(card.id, true);
+  }
+
+  function showCard(
+    app: string,
+    card: Card,
+    name: string,
+    window?: GalleryWindow,
+  ): void {
     releaseMedia();
     detailName.textContent = name;
     detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
-    details.showModal();
     if (!card.hasMedia) return;
-    const url = `/api/app-media?app_id=${encodeURIComponent(app)}&artwork=${card.id}`;
+    const url = galleryMedia(app, card.id, window);
     const media = card.media_type === "video" ? node("video") : node("img");
     if (media instanceof HTMLVideoElement) {
       media.controls = true;
@@ -250,7 +322,11 @@ export function createAppPanel(request: RequestJson): () => void {
         section.className = "module-block";
         section.append(node("h4", block.title));
         if (block.kind === "text") section.append(node("p", block.body));
-        else if (block.kind === "archive") {
+        else if (block.kind === "gallery") {
+          renderGallery(section, id, request, (card, window) =>
+            openCard(id, card, card.creator, window),
+          );
+        } else if (block.kind === "archive") {
           const cards = node("div");
           cards.className = "module-cards";
           for (const card of block.cards) {
@@ -290,7 +366,11 @@ export function createAppPanel(request: RequestJson): () => void {
   document
     .getElementById("app-detail-close")!
     .addEventListener("click", () => details.close());
-  details.addEventListener("close", releaseMedia);
+  details.addEventListener("close", () => {
+    ++detailGeneration;
+    detailNav.replaceChildren();
+    releaseMedia();
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && details.open) details.close();
   });

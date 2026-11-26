@@ -10,6 +10,7 @@ ShortText = Annotated[str, Field(min_length=1, max_length=80)]
 Description = Annotated[str, Field(min_length=1, max_length=400)]
 Permission = Literal[
     "archive.read",
+    "archive.gallery",
     "archive.media",
     "events.publish",
     "events.subscribe",
@@ -35,6 +36,12 @@ class ArchiveBlock(Spec):
     media: bool = False
 
 
+class GalleryBlock(Spec):
+    kind: Literal["gallery"]
+    title: ShortText
+    media: bool = False
+
+
 class LinkBlock(Spec):
     kind: Literal["capability"]
     title: ShortText
@@ -47,7 +54,9 @@ class EventBlock(Spec):
     topic: Capability
 
 
-Block = Annotated[TextBlock | ArchiveBlock | LinkBlock | EventBlock, Field(discriminator="kind")]
+Block = Annotated[
+    TextBlock | ArchiveBlock | GalleryBlock | LinkBlock | EventBlock, Field(discriminator="kind")
+]
 
 
 class SummaryJob(Spec):
@@ -62,7 +71,7 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=6)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=7)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
@@ -83,7 +92,13 @@ class ModulePackage(Spec):
         for block in self.screen:
             if block.kind == "archive" and "archive.read" not in self.permissions:
                 raise ValueError("Archive blocks require archive permission.")
-            if block.kind == "archive" and block.media and "archive.media" not in self.permissions:
+            if block.kind == "gallery" and "archive.gallery" not in self.permissions:
+                raise ValueError("Gallery blocks require gallery permission.")
+            if (
+                block.kind in ("archive", "gallery")
+                and block.media
+                and "archive.media" not in self.permissions
+            ):
                 raise ValueError("Media-enabled blocks require media permission.")
             if block.kind == "event" and "events.publish" not in self.permissions:
                 raise ValueError("Event blocks require event permission.")
@@ -93,7 +108,7 @@ class ModulePackage(Spec):
 class ModuleCommand(Spec):
     op: Literal["enable", "disable", "settings", "publish"]
     app: AppId
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=6)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=7)
     compact: bool | None = None
     topic: Capability | None = None
 

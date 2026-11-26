@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from .archive_gallery import ArchiveGallery, GalleryWindow
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences
 from .module_jobs import JobLedger
 from .state import Recovery, SettingsStore, atomic_write
@@ -29,11 +30,13 @@ class ModuleRegistry:
         settings: SettingsStore,
         recovery: Recovery,
         previews: Callable[[int], list[dict[str, object]]],
+        gallery: ArchiveGallery | None = None,
     ) -> None:
         self.root = root
         self.settings = settings
         self.recovery = recovery
         self.previews = previews
+        self.archive_gallery = gallery
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
         self.jobs = JobLedger(self.root / "module-jobs.json")
@@ -171,13 +174,52 @@ class ModuleRegistry:
         finally:
             self.jobs.running.release()
 
-    def media_source(self, app: str, artwork: int) -> tuple[str, str]:
+    def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:
+        if not self._enabled(app) or self.archive_gallery is None:
+            raise ModuleUnavailable("App gallery is unavailable.")
+        package = self.packages[app]
+        blocks = [block for block in package.screen if block.kind == "gallery"]
+        if "archive.gallery" not in package.permissions or not blocks:
+            raise ModuleUnavailable("App gallery is unavailable.")
+        return self.archive_gallery, any(block.media for block in blocks)
+
+    def gallery(self, app: str, window: GalleryWindow, offset: int) -> dict[str, object]:
+        with self.lock:
+            gallery, media = self._gallery_for(app)
+            return gallery.popular(window, self.settings.read().core.preview_ratings, offset, media)
+
+    def gallery_artwork(self, app: str, window: GalleryWindow, artwork: int) -> dict[str, object]:
+        with self.lock:
+            gallery, media = self._gallery_for(app)
+            selected = gallery.artwork(
+                window, self.settings.read().core.preview_ratings, artwork, media
+            )
+            if selected is None:
+                raise ModuleUnavailable("Artwork is unavailable.")
+            return selected
+
+    def media_source(
+        self, app: str, artwork: int, window: GalleryWindow | None = None
+    ) -> tuple[str, str]:
         with self.lock:
             if not self._enabled(app):
                 raise ModuleUnavailable("App media is unavailable.")
             package = self.packages[app]
             if "archive.media" not in package.permissions:
                 raise ModuleUnavailable("App media is unavailable.")
+            if window is not None:
+                if (
+                    self.archive_gallery is None
+                    or "archive.gallery" not in package.permissions
+                    or not any(b.kind == "gallery" and b.media for b in package.screen)
+                ):
+                    raise ModuleUnavailable("App media is unavailable.")
+                located = self.archive_gallery.media(
+                    window, self.settings.read().core.preview_ratings, artwork
+                )
+                if located is None:
+                    raise ModuleUnavailable("App media is unavailable.")
+                return located
             maximum = max(
                 (b.maximum for b in package.screen if b.kind == "archive" and b.media), default=0
             )

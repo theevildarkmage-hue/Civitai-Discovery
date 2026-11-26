@@ -1,9 +1,10 @@
 /** Version 1 data-only Discovery module declarations. */
-export type Permission = "archive.read" | "archive.media" | "events.publish" | "events.subscribe" | "settings.write" | "jobs.summary";
+export type Permission = "archive.read" | "archive.gallery" | "archive.media" | "events.publish" | "events.subscribe" | "settings.write" | "jobs.summary";
 
 export type Block =
   | { kind: "text"; title: string; body: string }
   | { kind: "archive"; title: string; maximum?: 4 | 8 | 12; media?: boolean }
+  | { kind: "gallery"; title: string; media?: boolean }
   | { kind: "capability"; title: string; target: string }
   | { kind: "event"; title: string; topic: string };
 

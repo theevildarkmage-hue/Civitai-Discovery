@@ -4,10 +4,11 @@ import argparse
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -15,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
+from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryWindow, Segment
 from .catalog_wire import CatalogWire
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
@@ -39,6 +41,8 @@ PRIVATE_ROUTES = (
     "/api/settings",
     "/api/apps",
     "/api/app-screen",
+    "/api/app-gallery",
+    "/api/app-gallery-artwork",
     "/api/app-media",
     "/api/packages",
     "/api/diagnostics",
@@ -230,13 +234,49 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="App is unavailable.") from None
 
+    @app.get("/api/app-gallery")
+    def app_gallery(
+        app_id: str,
+        day: date | None = None,
+        segment: Segment = "all",
+        offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="App gallery is unavailable.")
+        try:
+            return registry.gallery(app_id, GalleryWindow(day, segment), offset)
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="App gallery is unavailable.") from None
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid gallery window.") from None
+
+    @app.get("/api/app-gallery-artwork")
+    def app_gallery_artwork(
+        app_id: str, day: date, artwork: int, segment: Segment = "all"
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40 or not 0 < artwork < 2**63:
+            raise HTTPException(status_code=404, detail="Artwork is unavailable.")
+        try:
+            return registry.gallery_artwork(app_id, GalleryWindow(day, segment), artwork)
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="Artwork is unavailable.") from None
+
     @app.get("/api/app-media")
-    async def app_media(request: Request, app_id: str, artwork: int) -> Response:
+    async def app_media(
+        request: Request,
+        app_id: str,
+        artwork: int,
+        day: date | None = None,
+        segment: Segment = "all",
+    ) -> Response:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or not 0 < artwork < 2**63 or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App media is unavailable.")
+        window = GalleryWindow(day, segment) if day is not None else None
         try:
-            source = await run_in_threadpool(registry.media_source, app_id, artwork)
+            source = await run_in_threadpool(registry.media_source, app_id, artwork, window)
             ranges = request.headers.getlist("range")
             if len(ranges) > 1:
                 raise MediaError(416)
@@ -245,7 +285,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             )
             if (
                 not (await session(request)).authenticated
-                or await run_in_threadpool(registry.media_source, app_id, artwork) != source
+                or await run_in_threadpool(registry.media_source, app_id, artwork, window) != source
             ):
                 raise ModuleUnavailable("App media is unavailable.")
         except ModuleUnavailable:
@@ -383,6 +423,7 @@ def main() -> None:
             lambda count: data.archive.previews(
                 services.settings.read().core.preview_ratings, limit=count
             ),
+            ArchiveGallery(data.archive),
         )
         catalog = None
         wire = None

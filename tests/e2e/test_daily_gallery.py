@@ -1,0 +1,164 @@
+import hashlib
+import io
+import struct
+import zipfile
+import zlib
+from contextlib import contextmanager
+from pathlib import Path
+
+import httpx
+import pytest
+from conftest import serve
+from discovery_core.app_packages import PackageManager
+from discovery_core.archive_gallery import ArchiveGallery
+from discovery_core.main import LocalServices
+from discovery_core.module_media import MediaRelay
+from discovery_core.modules import ModuleRegistry
+from gallery_fixture import CDN, DAY, gallery_fixture
+from playwright.sync_api import expect, sync_playwright
+
+
+def sample_image() -> bytes:
+    width, height = 192, 112
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    rows = [
+        bytes([0, *(c for x in range(width) for c in (20 + x // 2, 61 + y, 110 + x // 3))])
+        for y in range(height)
+    ]
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+        + chunk(b"IEND", b"")
+    )
+
+
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024), (390, 844)])
+def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, height: int) -> None:
+    archive = gallery_fixture(tmp_path)
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as content:
+        content.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
+    package = payload.getvalue()
+    pixels = sample_image()
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == CDN
+        assert "authorization" not in request.headers and "cookie" not in request.headers
+        return httpx.Response(200, content=pixels, headers={"Content-Type": "image/png"})
+
+    def registry(services: LocalServices) -> ModuleRegistry:
+        return ModuleRegistry(
+            tmp_path, services.settings, services.recovery, lambda _: [], ArchiveGallery(archive)
+        )
+
+    with (
+        contextmanager(serve)(
+            tmp_path,
+            fixtures=True,
+            module_factory=registry,
+            media=MediaRelay(httpx.MockTransport(upstream)),
+            package_factory=lambda reg: PackageManager(tmp_path, reg),
+        ) as app,
+        sync_playwright() as playwright,
+    ):
+        endpoint = app.url + "/api/app-gallery?app_id=daily-gallery"
+        assert httpx.get(endpoint, trust_env=False).status_code == 401
+        assert httpx.get(endpoint, headers=app.headers, trust_env=False).status_code == 404
+        browser = playwright.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": height},
+            extra_http_headers=app.headers,
+            service_workers="block",
+        )
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(error.message))
+        page.on("requestfailed", lambda req: errors.append(req.url))
+        page.goto(app.url)
+        manager = page.get_by_role("navigation").get_by_role("button", name="App Manager")
+        manager.click()
+        page.get_by_text("Manage packages and reviewed releases").click()
+        page.get_by_label("Or choose a .cadapp file").set_input_files(
+            {"name": "daily-gallery.cadapp", "mimeType": "application/zip", "buffer": package}
+        )
+        page.get_by_label("Package SHA-256").fill(hashlib.sha256(package).hexdigest())
+        page.get_by_role("button", name="Install or update package").click()
+        page.get_by_role("button", name="Enable Daily Gallery").click()
+
+        if width == 768:
+            page.route("**/api/app-gallery?*", lambda route: route.fulfill(status=503), times=1)
+        page.get_by_role("button", name="Open Daily Gallery").click()
+        if width == 768:
+            expect(page.get_by_text("The gallery could not be loaded.")).to_be_visible()
+            page.get_by_role("button", name="Try again").click()
+        expect(page.get_by_text("Artists 1–12.", exact=False)).to_be_visible()
+        expect(page.locator(".gallery-card").first).to_have_accessible_name(
+            "Open artwork by NewestTie"
+        )
+        expect(page.get_by_text("120 reactions · 2 works")).to_be_visible()
+        expect(page.get_by_label("Archive date")).to_have_value(DAY.isoformat())
+
+        artifact = Path("artifacts/p7/daily-gallery")
+        artifact.mkdir(parents=True, exist_ok=True)
+        assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
+        page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
+        card = page.get_by_role("button", name="Open artwork by DailyTotal")
+        card.click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_text("Collection record 2 · image")).to_be_visible()
+        photo = dialog.get_by_role("img", name="Artwork by DailyTotal")
+        photo.evaluate("(img) => img.decode()")
+        older = dialog.get_by_role("button", name="Older artwork")
+        newer = dialog.get_by_role("button", name="Newer artwork")
+        expect(older).to_be_enabled()
+        expect(newer).to_be_disabled()
+        page.screenshot(path=artifact / f"detail-{width}.png")
+        older.click()
+        expect(dialog.get_by_text("Collection record 1 · image")).to_be_visible()
+        photo.evaluate("(img) => img.decode()")
+        expect(older).to_be_disabled()
+        newer.click()
+        expect(dialog.get_by_text("Collection record 2 · image")).to_be_visible()
+        photo.evaluate("(img) => img.decode()")
+        page.keyboard.press("Escape")
+        expect(card).to_be_focused()
+        page.get_by_role("button", name="Next page").click()
+        expect(page.get_by_text("Artists 13–17.", exact=False)).to_be_visible()
+        expect(card).to_have_count(0)
+        page.get_by_role("button", name="Previous page").click()
+        expect(card).to_be_visible()
+        page.get_by_label("Chicago time").select_option("evening")
+        page.get_by_role("button", name="Show artists").click()
+        expect(page.get_by_role("button", name="Open artwork by EveningCreator")).to_be_visible()
+        expect(card).to_have_count(0)
+        page.get_by_label("Archive date").fill("2024-11-04")
+        page.get_by_role("button", name="Show artists").click()
+        expect(page.get_by_text("No artists match this window", exact=False)).to_be_visible()
+        page.get_by_role("button", name="Back to installed apps").click()
+        page.get_by_role("button", name="Disable Daily Gallery").click()
+        expect(page.get_by_role("button", name="Enable Daily Gallery")).to_be_visible()
+        assert httpx.get(endpoint, headers=app.headers, trust_env=False).status_code == 404
+        page.reload()
+        manager.click()
+        page.get_by_role("button", name="Enable Daily Gallery").click()
+        page.get_by_role("button", name="Open Daily Gallery").click()
+        expect(card).to_be_visible()
+        if width == 768:
+            settings = page.get_by_role("navigation").get_by_role("button", name="Settings")
+            settings.click()
+            page.get_by_role("checkbox", name="XXX", exact=True).check()
+            page.get_by_role("button", name="Save settings").click()
+            expect(page.get_by_text("Settings saved.")).to_be_visible()
+            manager.click()
+            page.get_by_role("button", name="Open Daily Gallery").click()
+            expect(page.locator(".gallery-card").first).to_have_accessible_name(
+                "Open artwork by RestrictedCreator"
+            )
+        assert not errors
+        browser.close()
