@@ -1,0 +1,84 @@
+"""Version 1 data-only package contract. No arbitrary assets or executable fields."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+AppId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{2,39}$")]
+Capability = Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]{2,49}$")]
+ShortText = Annotated[str, Field(min_length=1, max_length=80)]
+Description = Annotated[str, Field(min_length=1, max_length=400)]
+Permission = Literal["archive.read", "events.publish", "events.subscribe", "settings.write"]
+
+
+class Spec(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
+
+
+class TextBlock(Spec):
+    kind: Literal["text"]
+    title: ShortText
+    body: Description
+
+
+class ArchiveBlock(Spec):
+    kind: Literal["archive"]
+    title: ShortText
+    maximum: Literal[4, 8, 12] = 4
+
+
+class LinkBlock(Spec):
+    kind: Literal["capability"]
+    title: ShortText
+    target: Capability
+
+
+class EventBlock(Spec):
+    kind: Literal["event"]
+    title: ShortText
+    topic: Capability
+
+
+Block = Annotated[TextBlock | ArchiveBlock | LinkBlock | EventBlock, Field(discriminator="kind")]
+
+
+class ModulePackage(Spec):
+    sdk: Literal[1]
+    id: AppId
+    name: ShortText
+    version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
+    summary: Description
+    theme: Literal["mint", "amber", "violet"] = "mint"
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=4)
+    capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
+    subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
+    screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_capabilities(self) -> ModulePackage:
+        if self.id in {"core", "system", "settings", "storage", "diagnostics"}:
+            raise ValueError("Core application identifiers are reserved.")
+        if len(set(self.permissions)) != len(self.permissions):
+            raise ValueError("Duplicate permissions.")
+        if len(set(self.capabilities)) != len(self.capabilities):
+            raise ValueError("Duplicate capabilities.")
+        if self.subscriptions and "events.subscribe" not in self.permissions:
+            raise ValueError("Subscriptions require event subscription permission.")
+        for block in self.screen:
+            if block.kind == "archive" and "archive.read" not in self.permissions:
+                raise ValueError("Archive blocks require archive permission.")
+            if block.kind == "event" and "events.publish" not in self.permissions:
+                raise ValueError("Event blocks require event permission.")
+        return self
+
+
+class ModuleCommand(Spec):
+    op: Literal["enable", "disable", "settings", "publish"]
+    app: AppId
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=4)
+    compact: bool | None = None
+    topic: Capability | None = None
+
+
+class ModulePreferences(Spec):
+    compact: bool = False

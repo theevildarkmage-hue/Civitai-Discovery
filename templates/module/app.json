@@ -1,0 +1,14 @@
+{
+  "sdk": 1,
+  "id": "studio-companion",
+  "name": "Studio Companion",
+  "version": "0.1.0",
+  "summary": "An independently built example that exposes a workspace capability.",
+  "theme": "violet",
+  "capabilities": ["studio.notes"],
+  "permissions": ["events.subscribe"],
+  "subscriptions": ["studio.signal"],
+  "screen": [
+    {"kind": "text", "title": "Studio Companion", "body": "This package can be built outside the Discovery repository. It receives only the event topic the owner granted."}
+  ]
+}

@@ -236,8 +236,12 @@
         <p class="eyebrow">Optional features</p>
         <h2 id="apps-title">App Manager</h2>
         <p id="app-message">Checking installed apps…</p>
-        <p class="hint">
-          Module installation is not available in this development build.
+        <div id="installed-apps" class="module-cards"></div>
+        <div id="app-surface" hidden></div>
+        <p id="app-feedback" class="hint" aria-live="polite"></p>
+        <p class="hint" id="app-install-note">
+          GitHub and store installation are not available in this development
+          build.
         </p>
       </section>
 
@@ -275,5 +279,10 @@
         <p>Unofficial companion · Development build</p>
       </footer>
     </main>
+    <dialog id="app-detail" aria-labelledby="app-detail-title">
+      <h2 id="app-detail-title">Artwork detail</h2>
+      <p id="app-detail-body"></p>
+      <button id="app-detail-close" type="button">Close detail</button>
+    </dialog>
   </body>
 </html>

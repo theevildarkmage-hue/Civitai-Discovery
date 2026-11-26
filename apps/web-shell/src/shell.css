@@ -389,3 +389,53 @@ input[type="date"] {
 #archive-feedback {
   margin-block: 0.65rem 0;
 }
+
+.module-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.7rem;
+  margin-block: 0.8rem;
+}
+.discovery-app-card,
+.module-block {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--field);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.discovery-app-card h3,
+.module-block h4 {
+  margin: 0 0 0.5rem;
+}
+#app-surface {
+  margin-top: 1rem;
+  --module-tint: var(--accent);
+}
+#app-surface[data-app-theme="violet"] {
+  --module-tint: #a67bd0;
+}
+#app-surface[data-app-theme="amber"] {
+  --module-tint: #db9251;
+}
+#app-surface .module-block {
+  border-left: 0.25rem solid var(--module-tint);
+  margin-block: 0.65rem;
+}
+#app-surface.compact .module-block {
+  padding: 0.65rem;
+}
+#app-detail {
+  max-width: min(30rem, calc(100% - 2rem));
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 0.85rem;
+  color: var(--text);
+}
+#app-detail::backdrop {
+  background: #091218bb;
+}
+#app-detail p {
+  margin: 0.8rem 0;
+}

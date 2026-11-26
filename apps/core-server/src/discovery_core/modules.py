@@ -1,0 +1,209 @@
+"""Registry and broker for typed, non-executable extension packages."""
+
+import hashlib
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences
+from .state import Recovery, SettingsStore, atomic_write
+
+MAX_PACKAGE_BYTES = 48 * 1024
+MAX_PACKAGES = 64
+
+
+class ModuleUnavailable(ValueError):
+    pass
+
+
+class ModuleRegistry:
+    def __init__(
+        self,
+        root: Path,
+        settings: SettingsStore,
+        recovery: Recovery,
+        previews: Callable[[int], list[dict[str, object]]],
+    ) -> None:
+        self.root = root
+        self.settings = settings
+        self.recovery = recovery
+        self.previews = previews
+        self.lock = threading.RLock()
+        self.initialize()
+
+    def initialize(self) -> None:
+        import json
+
+        self.packages: dict[str, ModulePackage] = {}
+        self.rejected = 0
+        self.events: deque[tuple[str, str]] = deque(maxlen=32)
+        self.event_at: dict[str, float] = {}
+        self.active: set[str] = set()
+        location = self.root / "modules"
+        self.activation = self.root / "modules-active.json"
+        if location.is_dir() and not location.is_symlink():
+            for index, folder in enumerate(sorted(location.iterdir())):
+                if index >= MAX_PACKAGES:
+                    self.rejected += 1
+                    break
+                try:
+                    spec = self._read(folder)
+                    if spec.id != folder.name or spec.id in self.packages:
+                        raise ModuleUnavailable("Module package identity mismatch.")
+                    self.packages[spec.id] = spec
+                    self.settings.schemas[spec.id] = ModulePreferences
+                except OSError, ModuleUnavailable, ValidationError:
+                    self.rejected += 1
+        try:
+            if self.activation.stat().st_size > 8192 or self.activation.is_symlink():
+                return
+            active = json.loads(self.activation.read_bytes())
+            if isinstance(active, dict):
+                self.active = {
+                    name
+                    for name, permissions in active.items()
+                    if name in self.packages and permissions == self._approval(self.packages[name])
+                }
+        except OSError, ValueError:
+            pass
+
+    @staticmethod
+    def _approval(package: ModulePackage) -> str:
+        return hashlib.sha256(package.model_dump_json().encode()).hexdigest()
+
+    @staticmethod
+    def _read(folder: Path) -> ModulePackage:
+        package = folder / "app.json"
+        if (
+            folder.is_symlink()
+            or folder.is_junction()
+            or not folder.is_dir()
+            or package.is_symlink()
+            or not package.is_file()
+            or {p.name for p in folder.iterdir()} != {"app.json"}
+        ):
+            raise ModuleUnavailable("Only data-only app.json packages can run.")
+        with package.open("rb") as handle:
+            data = handle.read(MAX_PACKAGE_BYTES + 1)
+        if len(data) > MAX_PACKAGE_BYTES:
+            raise ModuleUnavailable("Module package is too large.")
+        return ModulePackage.model_validate_json(data)
+
+    def _enabled(self, app: str) -> bool:
+        return app in self.active and not self.recovery.load().safe_mode
+
+    def status(self) -> dict[str, object]:
+        with self.lock:
+            safe = self.recovery.load().safe_mode
+            return {
+                "safeMode": safe,
+                "optional": [
+                    {
+                        "id": spec.id,
+                        "name": spec.name,
+                        "summary": spec.summary,
+                        "version": spec.version,
+                        "permissions": spec.permissions,
+                        "enabled": spec.id in self.active and not safe,
+                    }
+                    for spec in self.packages.values()
+                ],
+                "rejected": self.rejected,
+            }
+
+    def screen(self, app: str) -> dict[str, object]:
+        with self.lock:
+            if not self._enabled(app):
+                raise ModuleUnavailable("App is unavailable.")
+            package = self.packages[app]
+            preferences = self.settings.read().modules.get(app, {})
+            blocks = []
+            for block in package.screen:
+                rendered = block.model_dump(mode="json")
+                if block.kind == "archive":
+                    # Do not pass media URLs or unknown classifications into an extension screen.
+                    rendered["cards"] = [
+                        {
+                            "id": row["id"],
+                            "creator": row["creator"],
+                            "media_type": row["media_type"],
+                        }
+                        for row in self.previews(block.maximum)
+                    ]
+                elif block.kind == "capability":
+                    rendered["resolved"] = next(
+                        (
+                            peer.id
+                            for peer in self.packages.values()
+                            if peer.id != app
+                            and block.target in peer.capabilities
+                            and self._enabled(peer.id)
+                        ),
+                        None,
+                    )
+                blocks.append(rendered)
+            return {
+                "name": package.name,
+                "theme": package.theme,
+                "screen": blocks,
+                "compact": preferences.get("compact") is True,
+                "settingsAllowed": "settings.write" in package.permissions,
+                "recentEvent": next(
+                    (
+                        topic
+                        for sender, topic in reversed(self.events)
+                        if sender != app
+                        and topic in package.subscriptions
+                        and self._enabled(sender)
+                    ),
+                    None,
+                ),
+            }
+
+    def apply(self, command: ModuleCommand) -> None:
+        import json
+
+        with self.lock:
+            package = self.packages.get(command.app)
+            if package is None:
+                raise ModuleUnavailable("App is unavailable.")
+            if command.op in ("enable", "disable"):
+                if command.op == "enable" and (
+                    set(command.permissions) != set(package.permissions)
+                    or self.recovery.load().safe_mode
+                ):
+                    raise ModuleUnavailable("App permissions must be approved outside Safe Mode.")
+                active = set(self.active)
+                if command.op == "enable":
+                    active.add(package.id)
+                else:
+                    active.discard(package.id)
+                state = {name: self._approval(self.packages[name]) for name in sorted(active)}
+                atomic_write(self.activation, json.dumps(state, separators=(",", ":")))
+                self.active = active
+                return
+            if not self._enabled(package.id):
+                raise ModuleUnavailable("App is unavailable.")
+            if command.op == "settings":
+                if command.compact is None or "settings.write" not in package.permissions:
+                    raise ModuleUnavailable("App settings permission denied.")
+                revision = self.settings.read().revision
+                self.settings.update_module(package.id, revision, {"compact": command.compact})
+                return
+            if (
+                "events.publish" not in package.permissions
+                or not command.topic
+                or not any(
+                    item.kind == "event" and item.topic == command.topic for item in package.screen
+                )
+            ):
+                raise ModuleUnavailable("App event permission denied.")
+            now = time.monotonic()
+            if now - self.event_at.get(package.id, -10.0) < 1.0:
+                raise ModuleUnavailable("App event rate exceeded.")
+            self.event_at[package.id] = now
+            self.events.append((package.id, command.topic))

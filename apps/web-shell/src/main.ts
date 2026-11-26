@@ -1,5 +1,6 @@
 import { buildNavigation, isPageId, pages, type PageId } from "./navigation";
 import { createDataPanel } from "./data";
+import { createAppPanel } from "./apps";
 
 type Theme = "system" | "dark" | "light";
 type Preferences = {
@@ -319,6 +320,7 @@ async function boot(): Promise<void> {
 
 function mountWorkspace(): void {
   const openData = createDataPanel(request);
+  const openApps = createAppPanel(request);
   const layout =
     new URLSearchParams(location.search).get("layout") === "stacked"
       ? "stack"
@@ -340,7 +342,7 @@ function mountWorkspace(): void {
     if (active === "settings") void loadSettings();
     else if (active === "data") openData();
     else if (active === "diagnostics") void loadDiagnostics();
-    else if (active === "apps") void loadApps();
+    else if (active === "apps") openApps();
   }
 
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -357,22 +359,6 @@ function mountWorkspace(): void {
     void request<Settings>("/api/settings")
       .then(applyTheme)
       .catch(() => undefined);
-  }
-}
-
-async function loadApps(): Promise<void> {
-  const message = element("app-message");
-  try {
-    const data = await request<{ optional: unknown[]; safeMode: boolean }>(
-      "/api/apps",
-    );
-    message.textContent =
-      data.optional.length === 0
-        ? "No optional apps are installed."
-        : "Optional apps are installed.";
-    if (data.safeMode) message.textContent += " Safe Mode is on.";
-  } catch {
-    message.textContent = "The list of installed apps could not be loaded.";
   }
 }
 

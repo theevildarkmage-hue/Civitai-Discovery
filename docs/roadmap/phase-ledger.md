@@ -8,8 +8,8 @@ Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 | P1 — Foundation | PASSED | R12 R21 R30 | 2026-11-26 | 2026-11-26 / 9eabe8c |
 | P2 — Core shell | PASSED | R02 R06 R17 R22 R23 R24 | 2026-11-26 | 2026-11-26 / 49f2c18 |
 | P3 — Identity | BLOCKED | R03 R18 R28 | 2026-11-26 | Local checkpoint a6bfcc8; owner deferred hosted Supabase gate |
-| P4 — Data | PASSED | R05 R07 R08 R19 R25 | 2026-11-26 | 2026-11-26 / phase completion commit |
-| P5 — SDK | NOT_STARTED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | — | — |
+| P4 — Data | PASSED | R05 R07 R08 R19 R25 | 2026-11-26 | 2026-11-26 / b42e658 |
+| P5 — SDK | IN_PROGRESS | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | 2026-11-26 | Module runtime checkpoint; media and job gates pending |
 | P6 — App Manager | NOT_STARTED | R01 R04 R05 R06 R10 R15 R20 R26 R28 | — | — |
 | P7 — Official apps | NOT_STARTED | R06 R09 R21 | — | — |
 | P8 — Migration | NOT_STARTED | R13 R25 | — | — |
@@ -45,3 +45,7 @@ The owner authorized the signed-in Civitai account and Development Supabase. The
 ## P4 working plan
 
 R05/R07/R08/R19/R25: partitioned listing coverage, shared SQLite, persistent scheduling, filtered previews and manual data protection. Test malformed pages, interruption, duplicate handling, separate visibility, backup custody and the built Storage workflow. See [P4 report](p4-report.md).
+
+## P5 working plan and handoff
+
+R01/R04–R07/R09/R19/R21–R23/R29: validate data-only module manifests and consent, isolate activation/configuration/API authority, prove external build with the same schema and inspect responsive apps. See [P5 checkpoint](p5-checkpoint.md) for the exact remaining jobs, media and security steps.

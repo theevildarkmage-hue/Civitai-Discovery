@@ -7,3 +7,4 @@
 - P2: added the responsive workspace, validated settings, fixed-origin HTTPS configuration, local diagnostics and Safe Mode.
 - P3: implemented the protected OAuth and verified identity boundary, tested with local fixtures. Live validation remains pending.
 - P4: added the local SQLite metadata archive, persistent collection, storage dashboard and manual verified snapshots. Updated OAuth to support provider grants without a refresh token.
+- P5 checkpoint: added a data-only module contract, scoped runtime, consent and two sample apps. Media and scheduled module jobs are not yet complete.

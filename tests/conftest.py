@@ -14,6 +14,7 @@ import uvicorn
 from discovery_core.data_http import DataServices
 from discovery_core.identity_http import BrowserIdentity
 from discovery_core.main import LocalServices, create_app
+from discovery_core.modules import ModuleRegistry
 from discovery_core.network import NetworkPolicy
 from fastapi import Request
 from tls_harness import self_signed
@@ -33,6 +34,7 @@ def serve(
     tls: bool = False,
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
+    module_factory: Callable[[LocalServices], ModuleRegistry] | None = None,
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
@@ -54,6 +56,8 @@ def serve(
             services = replace(services, identity=identity_factory(url + "/oauth/callback"))
         if data is not None:
             services = replace(services, data=data)
+        if module_factory is not None:
+            services = replace(services, modules=module_factory(services))
         services.recovery.begin()
         services.diagnostics.append("startup")
         server = uvicorn.Server(

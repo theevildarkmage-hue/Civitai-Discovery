@@ -23,12 +23,21 @@ from .identity_http import (
     legacy_callback_listener,
     make_identity,
 )
+from .module_contracts import ModuleCommand
+from .modules import ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
 from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
-PRIVATE_ROUTES = ("/api/settings", "/api/apps", "/api/diagnostics", "/api/recovery", "/api/data")
+PRIVATE_ROUTES = (
+    "/api/settings",
+    "/api/apps",
+    "/api/app-screen",
+    "/api/diagnostics",
+    "/api/recovery",
+    "/api/data",
+)
 MAX_SETTINGS_BYTES = 4096
 
 
@@ -45,6 +54,7 @@ class LocalServices:
     authorize: Callable[[Request], bool] = signed_out
     identity: BrowserIdentity | None = None
     data: DataServices | None = None
+    modules: ModuleRegistry | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -162,7 +172,34 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
 
     @app.get("/api/apps")
     def apps() -> dict[str, object]:
+        if services.modules is not None:
+            return services.modules.status()
         return {"optional": [], "safeMode": services.recovery.load().safe_mode}
+
+    @app.put("/api/apps")
+    async def apps_action(request: Request) -> dict[str, object]:
+        registry = services.modules
+        if registry is None:
+            raise HTTPException(status_code=404, detail="App registry unavailable.")
+        try:
+            command = ModuleCommand.model_validate_json(await bounded_json(request))
+            await run_in_threadpool(registry.apply, command)
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Invalid app command.") from None
+        except ModuleUnavailable, SettingsConflict:
+            raise HTTPException(
+                status_code=409, detail="App is unavailable or the operation was not granted."
+            ) from None
+        return await run_in_threadpool(registry.status)
+
+    @app.get("/api/app-screen")
+    def app_screen(app_id: str) -> dict[str, object]:
+        if services.modules is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="App is unavailable.")
+        try:
+            return services.modules.screen(app_id)
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="App is unavailable.") from None
 
     @app.get("/api/diagnostics")
     def diagnostics() -> dict[str, object]:
@@ -270,7 +307,15 @@ def main() -> None:
             services.settings,
             browser.identity.collection_credential if browser else lambda: None,
         )
-        services = replace(services, data=data)
+        modules = ModuleRegistry(
+            args.data_dir,
+            services.settings,
+            services.recovery,
+            lambda count: data.archive.previews(
+                services.settings.read().core.preview_ratings, limit=count
+            ),
+        )
+        services = replace(services, data=data, modules=modules)
         with legacy_callback_listener(browser), data.running() if browser else nullcontext():
             uvicorn.run(
                 create_app(services),

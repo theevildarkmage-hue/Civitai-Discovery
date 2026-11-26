@@ -1,0 +1,237 @@
+{
+  "$defs": {
+    "ArchiveBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "archive",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "maximum": {
+          "default": 4,
+          "enum": [
+            4,
+            8,
+            12
+          ],
+          "title": "Maximum",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "ArchiveBlock",
+      "type": "object"
+    },
+    "EventBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "event",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "topic": {
+          "pattern": "^[a-z][a-z0-9.-]{2,49}$",
+          "title": "Topic",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "topic"
+      ],
+      "title": "EventBlock",
+      "type": "object"
+    },
+    "LinkBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "capability",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9.-]{2,49}$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "target"
+      ],
+      "title": "LinkBlock",
+      "type": "object"
+    },
+    "TextBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "text",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "body": {
+          "maxLength": 400,
+          "minLength": 1,
+          "title": "Body",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "body"
+      ],
+      "title": "TextBlock",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "sdk": {
+      "const": 1,
+      "title": "Sdk",
+      "type": "integer"
+    },
+    "id": {
+      "pattern": "^[a-z][a-z0-9-]{2,39}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "version": {
+      "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$",
+      "title": "Version",
+      "type": "string"
+    },
+    "summary": {
+      "maxLength": 400,
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "theme": {
+      "default": "mint",
+      "enum": [
+        "mint",
+        "amber",
+        "violet"
+      ],
+      "title": "Theme",
+      "type": "string"
+    },
+    "permissions": {
+      "default": [],
+      "items": {
+        "enum": [
+          "archive.read",
+          "events.publish",
+          "events.subscribe",
+          "settings.write"
+        ],
+        "type": "string"
+      },
+      "maxItems": 4,
+      "title": "Permissions",
+      "type": "array"
+    },
+    "capabilities": {
+      "default": [],
+      "items": {
+        "pattern": "^[a-z][a-z0-9.-]{2,49}$",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "title": "Capabilities",
+      "type": "array"
+    },
+    "subscriptions": {
+      "default": [],
+      "items": {
+        "pattern": "^[a-z][a-z0-9.-]{2,49}$",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "title": "Subscriptions",
+      "type": "array"
+    },
+    "screen": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "archive": "#/$defs/ArchiveBlock",
+            "capability": "#/$defs/LinkBlock",
+            "event": "#/$defs/EventBlock",
+            "text": "#/$defs/TextBlock"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/TextBlock"
+          },
+          {
+            "$ref": "#/$defs/ArchiveBlock"
+          },
+          {
+            "$ref": "#/$defs/LinkBlock"
+          },
+          {
+            "$ref": "#/$defs/EventBlock"
+          }
+        ]
+      },
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Screen",
+      "type": "array"
+    }
+  },
+  "required": [
+    "sdk",
+    "id",
+    "name",
+    "version",
+    "summary",
+    "screen"
+  ],
+  "title": "ModulePackage",
+  "type": "object"
+}

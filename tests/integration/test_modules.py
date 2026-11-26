@@ -1,0 +1,101 @@
+import json
+from pathlib import Path
+
+import pytest
+from discovery_core.module_contracts import ModuleCommand, ModulePackage
+from discovery_core.modules import ModuleRegistry, ModuleUnavailable
+from discovery_core.state import Recovery, SettingsStore
+from pydantic import ValidationError
+
+
+def pack(root: Path, value: dict[str, object], other: Path | None = None) -> None:
+    name = value["id"]
+    assert isinstance(name, str)
+    target = root / "modules" / name
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "app.json").write_text(json.dumps(value), encoding="utf-8")
+    if other:
+        (target / other.name).write_text("", encoding="utf-8")
+
+
+def example() -> dict[str, object]:
+    return json.loads(Path("modules/field-notes/app.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+
+def companion() -> dict[str, object]:
+    return json.loads(Path("templates/module/app.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+
+def command(values: dict[str, object]) -> ModuleCommand:
+    return ModuleCommand.model_validate_json(json.dumps(values))
+
+
+def test_public_schema_matches_runtime() -> None:
+    path = Path("packages/contracts/module-v1.schema.json")
+    assert json.loads(path.read_text(encoding="utf-8")) == ModulePackage.model_json_schema()
+
+
+def test_apps_scope_activation_events_and_settings(tmp_path: Path) -> None:
+    pack(tmp_path, example())
+    pack(tmp_path, companion())
+    settings = SettingsStore(tmp_path / "settings.json")
+    recovery = Recovery(tmp_path / "boot-state.json")
+    registry = ModuleRegistry(
+        tmp_path,
+        settings,
+        recovery,
+        lambda _: [
+            {"id": 11, "creator": "Synthetic", "media_type": "image", "thumbnail": "never-expose"}
+        ],
+    )
+    assert len(registry.packages) == 2
+    with pytest.raises(ModuleUnavailable):
+        registry.screen("field-notes")
+    with pytest.raises(ModuleUnavailable):
+        registry.apply(command({"app": "field-notes", "op": "enable"}))
+    app = registry.packages["field-notes"]
+    registry.apply(command({"app": app.id, "op": "enable", "permissions": app.permissions}))
+    assert "never-expose" not in json.dumps(registry.screen(app.id))
+    assert "Synthetic" in json.dumps(registry.screen(app.id))
+    registry.apply(command({"app": app.id, "op": "settings", "compact": True}))
+    assert settings.read().modules == {app.id: {"compact": True}}
+    other = registry.packages["studio-companion"]
+    registry.apply(command({"app": other.id, "op": "enable", "permissions": other.permissions}))
+    assert "studio-companion" in json.dumps(registry.screen(app.id))
+    with pytest.raises(ModuleUnavailable):
+        registry.apply(command({"app": other.id, "op": "settings", "compact": True}))
+    registry.apply(command({"app": app.id, "op": "publish", "topic": "studio.signal"}))
+    assert registry.screen(other.id)["recentEvent"] == "studio.signal"
+    with pytest.raises(ModuleUnavailable):
+        registry.apply(command({"app": app.id, "op": "publish", "topic": "studio.signal"}))
+    registry.apply(command({"app": other.id, "op": "disable"}))
+    assert "studio-companion" not in json.dumps(registry.screen(app.id))
+    recovery.set_safe_mode(True)
+    with pytest.raises(ModuleUnavailable):
+        registry.screen(app.id)
+    recovery.set_safe_mode(False)
+    assert registry.screen(app.id)["compact"]
+    pack(tmp_path, {**example(), "summary": "Changed contents need new approval."})
+    reopened = ModuleRegistry(tmp_path, settings, recovery, lambda _: [])
+    with pytest.raises(ModuleUnavailable):
+        reopened.screen(app.id)
+    assert settings.read().modules == {app.id: {"compact": True}}
+
+
+def test_module_package_rejects_executable_shape_and_unknown_permissions(tmp_path: Path) -> None:
+    payload = example()
+    for altered in (
+        {**payload, "entry": "app.mjs"},
+        {**payload, "permissions": ["raw.sql"]},
+        {**payload, "permissions": ["host.shell"]},
+        {**payload, "screen": [{"kind": "http", "title": "Test fetch"}]},
+        {**payload, "screen": [{"kind": "archive", "title": "Huge", "maximum": 5000}]},
+    ):
+        with pytest.raises(ValidationError):
+            ModulePackage.model_validate_json(json.dumps(altered))
+    pack(tmp_path, payload, other=Path("app.mjs"))
+    registry = ModuleRegistry(
+        tmp_path, SettingsStore(tmp_path / "settings"), Recovery(tmp_path / "boot"), lambda _: []
+    )
+    assert registry.status()["optional"] == []
+    assert registry.status()["rejected"] == 1

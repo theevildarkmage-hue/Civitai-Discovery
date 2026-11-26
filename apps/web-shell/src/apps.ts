@@ -1,0 +1,231 @@
+type AppRow = {
+  id: string;
+  name: string;
+  summary: string;
+  enabled: boolean;
+  permissions: string[];
+};
+type Registry = { optional: AppRow[]; safeMode: boolean; rejected?: number };
+type Card = {
+  id: number;
+  creator: string | null;
+  media_type: "image" | "video";
+};
+type ScreenBlock =
+  | { kind: "text"; title: string; body: string }
+  | { kind: "archive"; title: string; cards: Card[] }
+  | { kind: "event"; title: string; topic: string }
+  | { kind: "capability"; title: string; resolved: string | null };
+type Screen = {
+  name: string;
+  theme: "mint" | "amber" | "violet";
+  screen: ScreenBlock[];
+  recentEvent: string | null;
+  compact: boolean;
+  settingsAllowed: boolean;
+};
+type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
+
+const permissionLabels: Record<string, string> = {
+  "archive.read": "Read allowed archive previews",
+  "events.publish": "Send app signals",
+  "events.subscribe": "Receive app signals",
+  "settings.write": "Save this app’s preferences",
+};
+
+function node<K extends keyof HTMLElementTagNameMap>(
+  kind: K,
+  text = "",
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(kind);
+  element.textContent = text;
+  return element;
+}
+
+function button(
+  title: string,
+  onclick: () => void,
+  primary = false,
+): HTMLButtonElement {
+  const action = node("button", title);
+  action.type = "button";
+  if (primary) action.className = "action";
+  action.addEventListener("click", onclick);
+  return action;
+}
+
+export function createAppPanel(request: RequestJson): () => void {
+  const list = document.getElementById("installed-apps")!;
+  const surface = document.getElementById("app-surface")!;
+  const details = document.querySelector<HTMLDialogElement>("#app-detail")!;
+  const detailName = document.getElementById("app-detail-title")!;
+  const detailBody = document.getElementById("app-detail-body")!;
+  const message = document.getElementById("app-message")!;
+  const installNote = document.getElementById("app-install-note")!;
+  const feedback = document.getElementById("app-feedback")!;
+  let generation = 0;
+
+  async function load(): Promise<void> {
+    const current = ++generation;
+    list.hidden = false;
+    surface.hidden = true;
+    installNote.hidden = false;
+    try {
+      const status = await request<Registry>("/api/apps");
+      if (current !== generation) return;
+      renderRegistry(status);
+    } catch {
+      message.textContent = "The list of installed apps could not be loaded.";
+    }
+  }
+
+  function renderRegistry(status: Registry): void {
+    list.replaceChildren();
+    message.hidden = false;
+    message.textContent = status.optional.length
+      ? "Installed apps are off until you approve their requested permissions."
+      : "No optional apps are installed.";
+    if (status.safeMode) message.textContent += " Safe Mode is on.";
+    if (status.rejected)
+      message.textContent +=
+        status.rejected === 1
+          ? " One invalid package was rejected."
+          : ` ${status.rejected} invalid packages were rejected.`;
+    for (const row of status.optional) {
+      const card = node("article");
+      card.className = "discovery-app-card";
+      card.append(node("h3", row.name), node("p", row.summary));
+      const controls = node("div");
+      controls.className = "actions";
+      if (row.enabled) {
+        controls.append(
+          button(`Open ${row.name}`, () => void open(row.id), true),
+          button(
+            `Disable ${row.name}`,
+            () => void apply({ op: "disable", app: row.id }),
+          ),
+        );
+      } else {
+        card.append(
+          node(
+            "p",
+            row.permissions.length
+              ? `Requests: ${row.permissions.map((key) => permissionLabels[key] ?? key).join("; ")}`
+              : "Requests no permissions.",
+          ),
+        );
+        const enable = button(
+          `Enable ${row.name}`,
+          () =>
+            void apply({
+              op: "enable",
+              app: row.id,
+              permissions: row.permissions,
+            }),
+          true,
+        );
+        enable.disabled = status.safeMode;
+        controls.append(enable);
+      }
+      card.append(controls);
+      list.append(card);
+    }
+  }
+
+  async function apply(command: object, reload = true): Promise<void> {
+    try {
+      const state = await request<Registry>("/api/apps", command);
+      if (reload) renderRegistry(state);
+      feedback.textContent = "App change saved.";
+    } catch {
+      feedback.textContent = "App operation was denied or unavailable.";
+    }
+  }
+
+  async function open(id: string): Promise<void> {
+    const current = ++generation;
+    try {
+      const state = await request<Screen>(
+        `/api/app-screen?app_id=${encodeURIComponent(id)}`,
+      );
+      if (current !== generation) return;
+      list.hidden = true;
+      message.hidden = true;
+      installNote.hidden = true;
+      surface.hidden = false;
+      surface.dataset.appTheme = state.theme;
+      surface.classList.toggle("compact", state.compact);
+      surface.replaceChildren(
+        button("Back to installed apps", () => void load()),
+        node("h3", state.name),
+      );
+      if (state.recentEvent) {
+        surface.append(node("p", `Received signal: ${state.recentEvent}`));
+      }
+      if (state.settingsAllowed) {
+        surface.append(
+          button(
+            state.compact ? "Standard cards" : "Compact cards",
+            async () => {
+              await apply(
+                { op: "settings", app: id, compact: !state.compact },
+                false,
+              );
+              await open(id);
+            },
+          ),
+        );
+      }
+      for (const block of state.screen) {
+        const section = node("section");
+        section.className = "module-block";
+        section.append(node("h4", block.title));
+        if (block.kind === "text") section.append(node("p", block.body));
+        else if (block.kind === "archive") {
+          const cards = node("div");
+          cards.className = "module-cards";
+          for (const card of block.cards) {
+            const name = card.creator || "Unknown creator";
+            cards.append(
+              button(name, () => {
+                detailName.textContent = name;
+                detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
+                details.showModal();
+              }),
+            );
+          }
+          if (!block.cards.length)
+            section.append(node("p", "No allowed archive previews."));
+          else section.append(cards);
+        } else if (block.kind === "capability") {
+          const peer = block.resolved;
+          if (!peer)
+            section.append(node("p", "Companion capability unavailable."));
+          else section.append(button("Open companion", () => void open(peer)));
+        } else if (block.kind === "event") {
+          section.append(
+            button(
+              "Publish signal",
+              () =>
+                void apply(
+                  { op: "publish", app: id, topic: block.topic },
+                  false,
+                ),
+            ),
+          );
+        }
+        surface.append(section);
+      }
+      surface.tabIndex = -1;
+      surface.focus();
+    } catch {
+      feedback.textContent = "This app is no longer available.";
+      await load();
+    }
+  }
+
+  document
+    .getElementById("app-detail-close")!
+    .addEventListener("click", () => details.close());
+  return () => void load();
+}
