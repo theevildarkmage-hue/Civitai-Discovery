@@ -1,6 +1,8 @@
 # P7 — Official apps and feature parity
 
-Status: in progress. Daily Gallery, Time Machine, My Profile and the Community client have locally verified workflows. Full Community online acceptance and other v3 parity gaps remain open. There has been no live Civitai or Supabase traffic for these P7 checks. Browser fixtures use an owned loopback server and synthetic media.
+Status: in progress. Daily Gallery, Time Machine, My Profile and the Community client have locally verified workflows. Full Community online acceptance and other v3 parity gaps remain open. Account workflows were tested without live Civitai or Supabase account traffic. The earlier browser fixtures use an owned loopback server and synthetic media.
+
+Design follow-up: the owner authorized an isolated one-day v3 metadata preview. Daily Gallery now uses direct app tabs and tall v3-style cards within the v4 shell. Desktop and tablet used 81,948 read-only Nov. 25 archive records and anonymous PG or PG-13 artwork delivery for visual inspection. This was a read-only public media check, not live provider account or Supabase acceptance. Chromium also exercised direct tab switching, app restoration, the in-card carousel and inline video. The full gate passed 134 tests. The developer wheel includes the approved header artwork and excludes preview tooling. See ADR-0014. No copied records, previews or screenshots were committed.
 
 | Legacy workflow and reference | Replacement evidence | Disposition |
 |---|---|---|

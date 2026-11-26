@@ -257,6 +257,7 @@ async function toggleSafeMode(enabled: boolean): Promise<void> {
     return;
   }
   await loadDiagnostics();
+  window.dispatchEvent(new Event("discovery-registry-change"));
 }
 
 report.addEventListener("click", () => {
@@ -309,11 +310,23 @@ function retryAvailability(previous: Bootstrap, attempt = 0): void {
         return;
       }
       offlineCloud.hidden = current.cloud !== "unavailable";
+      updateWorkspaceConnection(current);
       retryAvailability(current, attempt + 1);
     } catch {
       retryAvailability(previous, attempt + 1);
     }
   }, delay * 1_000);
+}
+
+function updateWorkspaceConnection(state: Bootstrap): void {
+  const connection = element("workspace-connection");
+  connection.hidden = !state.authenticated;
+  connection.textContent =
+    state.cloud === "online"
+      ? "Discovery verified"
+      : state.cloud === "unavailable"
+        ? "Local mode"
+        : "Local workspace";
 }
 
 async function startSignIn() {
@@ -377,6 +390,7 @@ async function boot(): Promise<void> {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
     if (bootstrap.authenticated === true) {
       mountWorkspace();
+      updateWorkspaceConnection(bootstrap);
       signOut.hidden = !bootstrap.identityConfigured;
       offlineCloud.hidden = bootstrap.cloud !== "unavailable";
     } else {
@@ -436,19 +450,33 @@ function showEnrollmentStep(): void {
 
 function mountWorkspace(): void {
   const openData = createDataPanel(request);
-  const openApps = createAppPanel(request);
+  document.body.classList.add("authenticated-workspace");
+  let activePage: PageId = "overview";
   const layout =
     new URLSearchParams(location.search).get("layout") === "stacked"
       ? "stack"
       : "tabs";
-  const select = buildNavigation(
+  const nav = buildNavigation(
     element("navigation"),
     (id) => open(id, false),
     layout,
+    (id) => {
+      open("apps", false, id);
+    },
   );
-  function open(active: PageId, focus: boolean): void {
+  const apps = createAppPanel(request, nav.apps, (id) => {
+    if (activePage !== "apps") return;
+    nav.select("apps", id);
+    element("apps").toggleAttribute("data-showing-app", !!id);
+    if (id) sessionStorage.setItem("discovery-app", id);
+    else sessionStorage.removeItem("discovery-app");
+  });
+  function open(active: PageId, focus: boolean, app?: string): void {
+    if (active !== "apps") apps.leave();
+    activePage = active;
     for (const page of pages) element(page.id).hidden = active !== page.id;
-    select(active);
+    nav.select(active, app);
+    element("apps").toggleAttribute("data-showing-app", !!app);
     sessionStorage.setItem("discovery-page", active);
     if (focus) {
       const heading = element(active).querySelector("h2");
@@ -458,7 +486,10 @@ function mountWorkspace(): void {
     if (active === "settings") void loadSettings();
     else if (active === "data") openData();
     else if (active === "diagnostics") void loadDiagnostics();
-    else if (active === "apps") openApps();
+    else if (active === "apps") {
+      if (app) void apps.open(app);
+      else apps.load();
+    }
   }
 
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -470,7 +501,19 @@ function mountWorkspace(): void {
     });
   }
   const initial = sessionStorage.getItem("discovery-page") ?? "";
-  open(isPageId(initial) ? initial : "overview", false);
+  const initialApp = sessionStorage.getItem("discovery-app") ?? "";
+  open(
+    isPageId(initial) ? initial : "overview",
+    false,
+    initial === "apps" && /^[a-z][a-z0-9-]{2,39}$/.test(initialApp)
+      ? initialApp
+      : undefined,
+  );
+  void apps.refresh().catch(() => undefined);
+  window.addEventListener(
+    "discovery-registry-change",
+    () => void apps.refresh().catch(() => undefined),
+  );
   if (initial !== "settings") {
     void request<Settings>("/api/settings")
       .then(applyTheme)

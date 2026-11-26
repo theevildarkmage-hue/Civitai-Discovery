@@ -1,0 +1,9 @@
+# ADR-0014 — Artist-first workspace
+
+Status: implemented for the shell and Daily Gallery. The other applications retain their existing screen layouts. This checkpoint does not close P7.
+
+The v4 mockup provides the shell hierarchy and dark violet styling. The approved v3 header artwork and tall artist-card composition preserve the recognizable gallery. Enabled packages now have direct tabs. Add App opens App Manager for consent, installation and maintenance. Reopening a tab restores the approved app after a browser reload. Disabled or Safe Mode packages do not become tabs. Existing light and system preferences are preserved.
+
+The shell renders artists and art separately. Each visible card shows the current work's reaction counts when known, the artist's window total, and a server-calculated position in the filtered carousel. Previous and next work use the existing approved detail operation. Inline playback starts only on explicit input, is muted, stops offscreen or when the gallery leaves, and uses the same bounded media relay. Account actions remain in the existing permission and scope-checked surface. No avatar, follower count, verification mark or reaction measurement is inferred.
+
+For design verification, a development-only runner opens the selected v3 database with a SQLite read-only transaction, reads one Chicago day, and copies only a fixed metadata projection into a disposable v4 archive. It does not read v3 inventory outside that day, settings, prompts, private activity, or credentials. In the optional public preview, only selected PG and PG-13 URLs can fetch artwork. Legacy archives can return a redirect to Civitai's public blob bucket and a large original. The development-only adapter validates a single exact HTTPS destination in that bucket and resizes bounded image data. It sends no credentials. The normal application still rejects redirects, and the adapter is not packaged in the runtime. Live Supabase was not used.

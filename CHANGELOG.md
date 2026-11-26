@@ -19,3 +19,4 @@
 - P7 checkpoint: added the independent Time Machine creator walk and history browser.
 - P7 checkpoint: added My Profile totals, reaction mix, Worth Following, and explicit sampled taste analysis.
 - Functional audit: added an isolated browser demonstration, verified the Community client against synthetic upstreams, audited v3 parity, and corrected phase statuses without advancing open gates.
+- P7 design: added direct app tabs, restored v3 branding, and rebuilt Daily Gallery around artwork-first cards with an inline carousel and explicit video playback.

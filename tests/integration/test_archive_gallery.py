@@ -2,10 +2,17 @@ import json
 from pathlib import Path
 
 import pytest
-from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow
+from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow, reaction_counts
 from discovery_core.module_contracts import ModulePackage
 from gallery_fixture import CDN, DAY, gallery_fixture
 from pydantic import ValidationError
+
+
+def test_artist_card_reactions_only_surface_bounded_public_totals() -> None:
+    assert reaction_counts(
+        '{"likeCount":3,"heartCount":false,"laughCount":-1,"cryCount":0,"other":"omit"}'
+    ) == {"likeCount": 3, "cryCount": 0}
+    assert reaction_counts('{"heartCount":2147483648}') == {}
 
 
 def test_popular_is_total_first_cover_is_best_and_filters_precede_paging(tmp_path: Path) -> None:
@@ -28,6 +35,8 @@ def test_popular_is_total_first_cover_is_best_and_filters_precede_paging(tmp_pat
         "hasMedia": True,
         "works": 2,
         "reactions": 120,
+        "stats": {},
+        "position": 1,
     }
     assert CDN not in str(first)
     second = gallery.popular(GalleryWindow(DAY, "all"), ["PG"], 12, False)

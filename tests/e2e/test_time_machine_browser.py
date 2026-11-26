@@ -165,7 +165,9 @@ def test_time_machine_primes_independently_and_reloads_progress(
         page.screenshot(path=target / f"video-{width}.png")
         page.keyboard.press("Escape")
         page.reload()
-        page.get_by_role("button", name="Open Time Machine").click()
+        expect(
+            page.get_by_role("navigation").get_by_role("button", name="Time Machine", exact=True)
+        ).to_have_attribute("aria-current", "page")
         aster.click()
         expect(modal.get_by_text("Collection record 2", exact=False)).to_be_visible()
         assert hits == [(451, None), (452, None)]

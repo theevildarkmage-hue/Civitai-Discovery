@@ -96,7 +96,16 @@ function button(
   return action;
 }
 
-export function createAppPanel(request: RequestJson): () => void {
+export function createAppPanel(
+  request: RequestJson,
+  changed: (apps: AppRow[]) => void,
+  active: (id?: string) => void,
+): {
+  load: () => void;
+  open: (id: string) => Promise<void>;
+  leave: () => void;
+  refresh: () => Promise<void>;
+} {
   const list = document.getElementById("installed-apps")!;
   const surface = document.getElementById("app-surface")!;
   const details = document.querySelector<HTMLDialogElement>("#app-detail")!;
@@ -110,7 +119,12 @@ export function createAppPanel(request: RequestJson): () => void {
   const feedback = document.getElementById("app-feedback")!;
   let generation = 0;
   async function refreshRegistry(): Promise<void> {
-    renderRegistry(await request<Registry>("/api/apps"));
+    const status = await request<Registry>("/api/apps");
+    if (document.getElementById("apps")?.hidden || !surface.hidden) {
+      changed(
+        status.safeMode ? [] : status.optional.filter((row) => row.enabled),
+      );
+    } else renderRegistry(status);
   }
   const packagePanel = createPackagePanel(request, () => {
     void refreshRegistry().catch(() => undefined);
@@ -261,8 +275,10 @@ export function createAppPanel(request: RequestJson): () => void {
 
   async function load(): Promise<void> {
     const current = ++generation;
+    active();
     list.hidden = false;
     surface.hidden = true;
+    surface.replaceChildren();
     installNote.hidden = false;
     try {
       const status = await request<Registry>("/api/apps");
@@ -276,6 +292,9 @@ export function createAppPanel(request: RequestJson): () => void {
   }
 
   function renderRegistry(status: Registry): void {
+    changed(
+      status.safeMode ? [] : status.optional.filter((row) => row.enabled),
+    );
     list.replaceChildren();
     message.hidden = false;
     message.textContent = status.optional.length
@@ -345,6 +364,7 @@ export function createAppPanel(request: RequestJson): () => void {
         `/api/app-screen?app_id=${encodeURIComponent(id)}`,
       );
       if (current !== generation) return;
+      active(id);
       list.hidden = true;
       message.hidden = true;
       installNote.hidden = true;
@@ -393,6 +413,7 @@ export function createAppPanel(request: RequestJson): () => void {
             block.seen_tracking,
             id,
             request,
+            block.social_actions,
             (card, window) =>
               openCard(id, card, card.creator, window, block.social_actions),
           );
@@ -436,6 +457,7 @@ export function createAppPanel(request: RequestJson): () => void {
       surface.tabIndex = -1;
       surface.focus();
     } catch {
+      if (current !== generation) return;
       feedback.textContent = "This app is no longer available.";
       await load();
     }
@@ -456,5 +478,15 @@ export function createAppPanel(request: RequestJson): () => void {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && details.open) details.close();
   });
-  return () => void load();
+  return {
+    load: () => void load(),
+    open,
+    leave: () => {
+      ++generation;
+      surface.replaceChildren();
+      surface.hidden = true;
+      if (details.open) details.close();
+    },
+    refresh: refreshRegistry,
+  };
 }

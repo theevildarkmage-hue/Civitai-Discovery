@@ -12,13 +12,24 @@
     <header class="topbar">
       <div class="container topbar-inner">
         <div class="wordmark">
-          <span class="logo" aria-hidden="true">D</span>
-          <span>Discovery <span class="version">4.0</span></span>
+          <img
+            class="brand-lockup"
+            src="/src/discovery-header.png"
+            width="216"
+            height="72"
+            alt="Civitai Discovery"
+          />
+          <span class="version">4.0</span>
         </div>
         <div class="topbar-actions">
           <span class="environment"
             ><span aria-hidden="true"></span> Local installation</span
           >
+          <span
+            id="workspace-connection"
+            class="workspace-connection"
+            hidden
+          ></span>
           <button id="sign-out" type="button" hidden>Sign out</button>
         </div>
       </div>

@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import hashlib
 import os
 import re
 import subprocess  # noqa: S404
@@ -24,6 +25,10 @@ PRIVACY = {
 }
 LOCAL_LIST = "DISCOVERY_PRIVATE_DENYLIST"
 SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+# Exact approved v3 artwork, inspected for PNG metadata. No other binary is exempt.
+REVIEWED_BINARY = {
+    "apps/web-shell/src/discovery-header.png": "987d15db1efa6d3bf37a0150d0f57a35cb782134672c2fea0c9115ffd9eee0ec",
+}
 IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"]([^'"]+)['"]""")
 FORBIDDEN_ALIASES = {
     "discovery_core": "core",
@@ -144,6 +149,12 @@ def main() -> int:
         try:
             content = data.decode("utf-8")
         except UnicodeDecodeError:
+            if (
+                path in REVIEWED_BINARY
+                and hashlib.sha256(data).hexdigest() == REVIEWED_BINARY[path]
+                and not privacy(path, "", values)
+            ):
+                continue
             count += 1
             print("Guard: tracked non-text file requires review", file=sys.stderr)
             continue

@@ -190,6 +190,8 @@ def test_personal_tiers_cover_full_window_and_use_stable_ids_before_names(tmp_pa
             "hasMedia": False,
             "reactions": 0,
             "works": 1,
+            "stats": {},
+            "position": 1,
         }
     ]
     assert second["hasNext"] is False

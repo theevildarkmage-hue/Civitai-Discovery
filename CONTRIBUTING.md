@@ -15,6 +15,8 @@ Open the loopback URL printed at startup. Linux browser hosts may need `uv run -
 
 To see the real workspace without hosted dependencies, run `uv run --locked python tests/demo_workspace.py --headed`. This test-only command starts a disposable loopback instance and completes protocol-level synthetic sign-in and enrollment in its own Chromium window. It never reads production data or sends fixture traffic upstream. The window stays open until closed. Omit `--headed` for an automated demonstration or add `--tablet` for the 768×1024 audit viewport. The ordinary `discovery` command cannot load these fixtures.
 
+For an authorized v3 design comparison, pass `--legacy-db <v3-history.sqlite3> --legacy-day YYYY-MM-DD`. This reads metadata for exactly one Chicago day into a separate test archive. Add `--legacy-media` only when anonymous public PG/PG-13 previews are wanted. It still never uses the real account or Supabase. Keep the database path, imported metadata and screenshots local and out of Git.
+
 Set repository-local pseudonymous name and GitHub noreply-form address, enable hooks with `git config --local core.hooksPath .githooks`, and optionally point `DISCOVERY_PRIVATE_DENYLIST` at a UTF-8 one-entry-per-line local file under .git or outside the checkout. Do not put identifiers in test fixtures or arguments. Keep raw Playwright images, database fixtures and logs under ignored artifacts/. Test handling of service outages with local fixtures only.
 
 CI is declared for Windows and Linux. Hosting branch protection is not configured in the local-only repository. If hosted later with authorization, require the matrix checks and forbid direct integration unless approved. CI must not be given production credentials.

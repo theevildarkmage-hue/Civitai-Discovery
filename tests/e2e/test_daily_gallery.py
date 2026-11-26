@@ -101,6 +101,14 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
         page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
         card = page.get_by_role("button", name="Open artwork by DailyTotal")
+        artist = page.locator(".artist-card", has=card)
+        artist.get_by_role("button", name="Browse older artwork").click()
+        expect(artist.get_by_text("2 of 2 · image")).to_be_visible()
+        expect(artist.get_by_role("link", name="Open on Civitai", exact=False)).to_have_attribute(
+            "href", "https://civitai.com/images/1"
+        )
+        artist.get_by_role("button", name="Browse newer artwork").click()
+        expect(artist.get_by_text("1 of 2 · image")).to_be_visible()
         card.click()
         dialog = page.get_by_role("dialog")
         expect(dialog).to_be_visible()
@@ -131,7 +139,15 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         video_card = page.get_by_role("button", name="Open artwork by EveningCreator")
         expect(video_card).to_be_visible()
         expect(video_card.get_by_text("Video", exact=True)).to_be_visible()
-        video_card.click()
+        page.get_by_role("button", name="Play video on card").click()
+        inline = page.locator(".artist-preview video")
+        inline.evaluate(
+            "(v) => new Promise((resolve, reject) => { if (v.currentTime > 0) resolve(true); else { const t = setTimeout(() => reject(new Error('Inline video did not advance')), 4000); v.addEventListener('timeupdate', () => { clearTimeout(t); resolve(true); }, { once: true }); } })"
+        )
+        expect(page.get_by_role("button", name="Pause video on card")).to_be_visible()
+        page.get_by_role("button", name="Pause video on card").click()
+        expect(page.locator(".artist-preview video")).to_have_count(0)
+        video_card.get_by_text("EveningCreator", exact=True).click()
         player = dialog.locator("video")
         player.evaluate("(v) => v.play()")
         page.wait_for_function("document.querySelector('#app-detail-media video')?.currentTime > 0")

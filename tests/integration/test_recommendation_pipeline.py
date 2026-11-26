@@ -73,7 +73,17 @@ def test_recommendations_use_provider_data_from_allowed_covers_and_pin_pages(
         assert {card["id"] for card in first}.isdisjoint(card["id"] for card in second)
         assert len(first) + len(second) == 17
         assert all(
-            set(card) == {"id", "creator", "media_type", "hasMedia", "reactions", "works"}
+            set(card)
+            == {
+                "id",
+                "creator",
+                "media_type",
+                "hasMedia",
+                "reactions",
+                "works",
+                "stats",
+                "position",
+            }
             for card in first + second
         )
 

@@ -24,6 +24,8 @@ def test_model_gate_reselects_cover_before_ranking_navigation_and_media(tmp_path
             "hasMedia": True,
             "reactions": 60,
             "works": 1,
+            "stats": {},
+            "position": 1,
         }
     ]
     assert [cover.artwork for cover in gallery.covers(window, ("PG",))] == [1]

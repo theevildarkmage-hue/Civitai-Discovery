@@ -89,7 +89,9 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         assert marks.status_code == 200 and marks.json() == {"marked": 0}
 
         page.reload()
-        page.get_by_role("button", name="Open Daily Gallery").click()
+        expect(nav.get_by_role("button", name="Daily Gallery", exact=True)).to_have_attribute(
+            "aria-current", "page"
+        )
         seen = page.get_by_role("button", name="Open artwork by NewestTie, seen", exact=True)
         expect(seen).to_be_visible()
         screenshots = Path("artifacts/p7/gallery-history")

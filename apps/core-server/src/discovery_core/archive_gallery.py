@@ -20,6 +20,20 @@ PAGE_SIZE = 12
 MAX_OFFSET = 12_000
 
 
+def reaction_counts(raw: str) -> dict[str, int]:
+    try:
+        value = json.loads(raw)
+    except ValueError, RecursionError, TypeError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {
+        key: count
+        for key in ("likeCount", "heartCount", "laughCount", "cryCount")
+        if type(count := value.get(key)) is int and 0 <= count <= 2**31 - 1
+    }
+
+
 @dataclass(frozen=True)
 class GalleryWindow:
     day: date | None
@@ -88,6 +102,8 @@ class Cover:
     media_type: str
     preview: bool
     reactions: int
+    stats: dict[str, int] = field(default_factory=dict)
+    position: int = 1
 
     def card(self, media: bool) -> dict[str, object]:
         return {
@@ -97,6 +113,8 @@ class Cover:
             "hasMedia": media and self.preview,
             "reactions": self.reactions,
             "works": self.works,
+            "stats": self.stats,
+            "position": self.position,
         }
 
 
@@ -199,7 +217,7 @@ class ArchiveGallery:
             rows = db.execute(
                 f"""WITH visible AS (
                     SELECT id, creator, creator_id, media_type, thumbnail IS NOT NULL AS preview,
-                    creator_key(creator) AS name_key, created_ms, max(0,reactions) AS reactions
+                    creator_key(creator) AS name_key, created_ms, max(0,reactions) AS reactions, stats
                     FROM metadata WHERE rating IN ({placeholders}) AND created_ms>=?
                     AND created_ms<? AND availability='available' AND creator IS NOT NULL
                     AND creator<>'' AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
@@ -207,6 +225,7 @@ class ArchiveGallery:
                     SELECT *, total(reactions) OVER creator_group AS score,
                     max(created_ms) OVER creator_group AS newest,
                     count(*) OVER creator_group AS works,
+                    row_number() OVER (PARTITION BY name_key ORDER BY created_ms DESC,id DESC) AS position,
                     first_value(creator) OVER (
                         PARTITION BY name_key ORDER BY created_ms DESC,id DESC
                     ) AS display_name,
@@ -218,7 +237,7 @@ class ArchiveGallery:
                         PARTITION BY name_key ORDER BY reactions DESC,created_ms DESC,id DESC
                     ) AS cover_order
                     FROM visible WINDOW creator_group AS (PARTITION BY name_key)
-                ) SELECT id,display_name,media_type,preview,score,works
+                ) SELECT id,display_name,media_type,preview,score,works,stats,position
                     FROM representatives WHERE cover_order=1
                     AND signal_tier(author,name_key)>=?
                     ORDER BY signal_tier(author,name_key),score DESC,newest DESC,name_key
@@ -241,6 +260,8 @@ class ArchiveGallery:
                     "hasMedia": media and bool(row["preview"]),
                     "reactions": int(row["score"]),
                     "works": row["works"],
+                    "stats": reaction_counts(row["stats"]),
+                    "position": row["position"],
                 }
                 for row in rows[:PAGE_SIZE]
             ]
@@ -258,12 +279,13 @@ class ArchiveGallery:
             rows = db.execute(
                 f"""WITH visible AS (
                     SELECT id, creator, creator_id, creator_key(creator) AS name_key, media_type,
-                    thumbnail IS NOT NULL AS preview, created_ms, max(0,reactions) AS reactions
+                    thumbnail IS NOT NULL AS preview, created_ms, max(0,reactions) AS reactions, stats
                     FROM metadata WHERE rating IN ({holes}) AND created_ms>=? AND created_ms<?
                     AND availability='available' AND creator IS NOT NULL AND creator<>''
                     AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
                 ), ranked AS (
                     SELECT *, avg(reactions) over () AS prior,
+                    row_number() OVER (PARTITION BY name_key ORDER BY created_ms DESC,id DESC) AS position,
                     first_value(creator_id) OVER (
                         PARTITION BY name_key ORDER BY creator_id IS NULL,created_ms DESC,id DESC
                     ) AS author,
@@ -301,6 +323,8 @@ class ArchiveGallery:
                 row["media_type"],
                 bool(row["preview"]),
                 int(row["total_reactions"]),
+                reaction_counts(row["stats"]),
+                row["position"],
             )
             for row in rows
         ]
@@ -398,7 +422,7 @@ class ArchiveGallery:
             window.bind_filters(db)
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
             row = db.execute(
-                f"""SELECT id, created_ms, creator, media_type, thumbnail IS NOT NULL AS preview
+                f"""SELECT id, created_ms, creator, media_type, stats, thumbnail IS NOT NULL AS preview
                     FROM metadata WHERE id=? AND {allowed}""",  # noqa: S608
                 (artwork, *params),
             ).fetchone()
@@ -413,6 +437,11 @@ class ArchiveGallery:
                     (*params, row["creator"].casefold(), row["created_ms"], artwork),
                 ).fetchone()
                 neighbors.append(neighbor["id"] if neighbor is not None else None)
+            position = db.execute(
+                f"""SELECT count(*)+1 FROM metadata WHERE {allowed} AND creator_key(creator)=?
+                    AND (created_ms,id)>(?,?)""",  # noqa: S608 - placeholders only
+                (*params, row["creator"].casefold(), row["created_ms"], artwork),
+            ).fetchone()[0]
         return {
             "id": artwork,
             "creator": row["creator"],
@@ -420,6 +449,8 @@ class ArchiveGallery:
             "hasMedia": media and bool(row["preview"]),
             "newer": neighbors[0],
             "older": neighbors[1],
+            "stats": reaction_counts(row["stats"]),
+            "position": position,
         }
 
     def visible_creators(

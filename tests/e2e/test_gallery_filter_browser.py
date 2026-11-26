@@ -63,6 +63,7 @@ def test_generation_model_applies_to_cover_counts_and_carousel(
         page.get_by_role("button", name="Install or update package").click()
         page.get_by_role("button", name="Enable Daily Gallery").click()
         page.get_by_role("button", name="Open Daily Gallery").click()
+        page.get_by_role("button", name="Filters", exact=True).click()
         selector = page.get_by_label("Generation model")
         expect(selector).to_be_visible()
         selector.select_option("YuE2-3B")

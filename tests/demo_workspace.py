@@ -10,9 +10,13 @@ import base64
 import hashlib
 import io
 import json
+import os
 import secrets
+import sqlite3
+import time
 import zipfile
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -20,6 +24,7 @@ import httpx
 from conftest import serve
 from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
+from discovery_core.archive import Archive
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.civitai_gateway import ListingGateway
 from discovery_core.civitai_gateway import Page as MetadataPage
@@ -43,6 +48,7 @@ from discovery_core.time_machine import TimeMachine
 from discovery_core.time_machine_jobs import TimeMachineJobs
 from gallery_fixture import CDN, VIDEO, gallery_fixture, sample_image
 from identity_harness import MEMBER, ProviderFixture
+from legacy_day_preview import PreviewMedia, seed_preview
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
 APPS = (
@@ -112,13 +118,33 @@ def app_package(app: str) -> bytes:
     return output.getvalue()
 
 
-def run(headed: bool, width: int, height: int) -> None:
+def run(
+    headed: bool,
+    width: int,
+    height: int,
+    legacy_db: Path | None = None,
+    legacy_day: date | None = None,
+    legacy_media: bool = False,
+) -> None:
     root = Path("artifacts/acceptance/workspaces") / secrets.token_hex(8)
     root.mkdir(parents=True)
-    screenshots = Path("artifacts/acceptance/screens")
+    screenshots = Path(
+        "artifacts/p7/legacy-design" if legacy_db else "artifacts/acceptance/screens"
+    )
     screenshots.mkdir(parents=True, exist_ok=True)
     auth = ProviderFixture()
-    archive = gallery_fixture(root)
+    archive = Archive(root / "archive.sqlite") if legacy_db else gallery_fixture(root)
+    imported = (
+        seed_preview(legacy_db, archive, legacy_day)
+        if legacy_db is not None and legacy_day is not None
+        else None
+    )
+    if imported:
+        print(
+            f"Loaded {imported.row_count} records from one v3 archive day ({legacy_day}).",
+            flush=True,
+        )
+        archive.mark_trigger(int(time.time()))
     gallery = ArchiveGallery(archive)
     pixels = sample_image()
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_bytes())
@@ -203,12 +229,25 @@ def run(headed: bool, width: int, height: int) -> None:
             raise AssertionError("Demo requested an unimplemented provider operation")
         return httpx.Response(200, json={"result": {"data": {"json": value}}})
 
+    public_media = httpx.HTTPTransport(trust_env=False)
+    legacy_adapter = (
+        PreviewMedia(public_media, imported.public_sources) if imported and legacy_media else None
+    )
+
     def provide_media(request: httpx.Request) -> httpx.Response:
         assert "authorization" not in request.headers and "cookie" not in request.headers
         if str(request.url) == VIDEO:
             return httpx.Response(200, content=video, headers={"Content-Type": "video/webm"})
-        assert str(request.url) == CDN
-        return httpx.Response(200, content=pixels, headers={"Content-Type": "image/png"})
+        if str(request.url) == CDN:
+            return httpx.Response(200, content=pixels, headers={"Content-Type": "image/png"})
+        if imported and str(request.url) in imported.public_sources:
+            if legacy_media:
+                assert legacy_adapter is not None
+                return legacy_adapter.read(request)
+            if request.headers.get("accept", "").startswith("video/"):
+                return httpx.Response(200, content=video, headers={"Content-Type": "video/webm"})
+            return httpx.Response(200, content=pixels, headers={"Content-Type": "image/png"})
+        return httpx.Response(404)
 
     engine = httpx.MockTransport(upstream)
     wire = SocialGateway(data.credential, engine)
@@ -242,6 +281,7 @@ def run(headed: bool, width: int, height: int) -> None:
         )
 
     with (
+        public_media,
         social.running(),
         profile.lifecycle(),
         recommendations.running(),
@@ -296,8 +336,9 @@ def run(headed: bool, width: int, height: int) -> None:
                 route.abort()
 
         page.route("**/*", route_browser)
+        prefix = "V4 design preview" if imported else "Acceptance fixtures"
         page.add_init_script(
-            "document.addEventListener('DOMContentLoaded', () => {document.title = 'Acceptance fixtures | ' + document.title;});"
+            f"document.addEventListener('DOMContentLoaded', () => {{document.title = {json.dumps(prefix + ' | ')} + document.title;}});"
         )
         page.goto(app.url)
         page.get_by_role("button", name="Sign in with Civitai").click()
@@ -307,14 +348,19 @@ def run(headed: bool, width: int, height: int) -> None:
         nav = page.get_by_role("navigation", name="Workspace")
         nav.get_by_role("button", name="Settings").click()
         expect(page.get_by_label("Collection interval")).to_be_visible()
-        page.get_by_label("Theme").select_option("light")
+        expect(page.get_by_role("button", name="Save settings")).to_be_enabled()
+        page.get_by_label("Theme").select_option("dark" if imported else "light")
         page.get_by_role("button", name="Save settings").click()
         expect(page.get_by_text("Settings saved.")).to_be_visible()
+        expect(page.locator("html")).to_have_attribute(
+            "data-theme", "dark" if imported else "light"
+        )
         shots(page, screenshots, "settings", width)
         nav.get_by_role("button", name="Storage").click()
         expect(page.get_by_role("heading", name="Storage")).to_be_visible()
-        page.get_by_role("button", name="Create backup").click()
-        expect(page.get_by_text("Local backup saved.")).to_be_visible()
+        if not imported:
+            page.get_by_role("button", name="Create backup").click()
+            expect(page.get_by_text("Local backup saved.")).to_be_visible()
         shots(page, screenshots, "storage", width)
         nav.get_by_role("button", name="Diagnostics").click()
         expect(page.get_by_text("Safe Mode is off.", exact=False)).to_be_visible()
@@ -350,17 +396,35 @@ def run(headed: bool, width: int, height: int) -> None:
             if ident == "community":
                 expect(page.get_by_role("button", name="Open artwork by Birch")).to_be_visible()
             elif ident == "daily-gallery":
-                expect(
-                    page.get_by_role("button", name="Open artwork by DailyTotal")
-                ).to_be_visible()
+                if legacy_day:
+                    archive_date = page.get_by_label("Archive date")
+                    expect(archive_date).to_be_visible()
+                    archive_date.fill(legacy_day.isoformat())
+                    page.get_by_role("button", name="Show artists").click()
+                    expect(page.locator(".artist-card").first).to_be_visible(timeout=15_000)
+                    if legacy_media:
+                        try:
+                            expect(
+                                page.locator('.artist-preview img[data-loaded="true"]').nth(2)
+                            ).to_be_visible(timeout=15_000)
+                        except AssertionError:
+                            print(
+                                "No public thumbnail finished within the initial preview wait.",
+                                flush=True,
+                            )
+                else:
+                    expect(
+                        page.get_by_role("button", name="Open artwork by DailyTotal")
+                    ).to_be_visible()
             shots(page, screenshots, ident, width)
             if ident != "daily-gallery":
                 page.get_by_role("button", name="Back to installed apps").click()
-        assert not errors, errors
+        if not legacy_media:
+            assert not errors, errors
         print(f"Verified workspace at {width} x {height}.", flush=True)
         if headed:
             print(
-                "Demo is open in a separate Chromium window. Its data and identity are synthetic.",
+                "Demo is open in a separate Chromium window. Its identity is synthetic.",
                 flush=True,
             )
             while not page.is_closed():
@@ -385,5 +449,33 @@ if __name__ == "__main__":
         help="Keep the synthetic workspace open in a visible browser.",
     )
     parser.add_argument("--tablet", action="store_true", help="Use the 768x1024 audit viewport.")
+    parser.add_argument(
+        "--legacy-db",
+        type=Path,
+        default=os.environ.get("DISCOVERY_PREVIEW_V3"),
+        help="Read-only v3 history.sqlite3 source.",
+    )
+    parser.add_argument(
+        "--legacy-day", type=date.fromisoformat, help="One Chicago archive day as YYYY-MM-DD."
+    )
+    parser.add_argument(
+        "--legacy-media",
+        action="store_true",
+        help="Allow anonymous PG and PG-13 media from the recorded Civitai CDN URLs.",
+    )
     args = parser.parse_args()
-    run(args.headed, 768 if args.tablet else 1440, 1024 if args.tablet else 900)
+    if bool(args.legacy_db) != bool(args.legacy_day) or args.legacy_media and not args.legacy_db:
+        parser.error(
+            "Provide the v3 database and a single day together before enabling legacy media."
+        )
+    try:
+        run(
+            args.headed,
+            768 if args.tablet else 1440,
+            1024 if args.tablet else 900,
+            args.legacy_db,
+            args.legacy_day,
+            args.legacy_media,
+        )
+    except sqlite3.Error:
+        raise SystemExit("SQLite could not load the requested archive preview.") from None
