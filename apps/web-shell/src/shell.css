@@ -306,3 +306,35 @@ fieldset p {
     margin-bottom: 2rem;
   }
 }
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.65rem;
+}
+.topbar-actions button {
+  font-size: 0.8rem;
+}
+#sign-in-message:empty {
+  display: none;
+}
+
+.wordmark {
+  white-space: nowrap;
+}
+.notice {
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--border);
+  border-left: 0.25rem solid var(--error);
+  border-radius: 0.55rem;
+  max-width: 54rem;
+  background: var(--panel);
+}
+@media (max-width: 460px) {
+  .topbar-actions:has(#sign-out:not([hidden])) .environment {
+    display: none;
+  }
+}

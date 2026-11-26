@@ -3,7 +3,12 @@ name = "civitai-discovery"
 version = "4.0.0a0"
 description = "Unofficial, local Civitai companion"
 requires-python = ">=3.14,<3.15"
-dependencies = ["fastapi==0.165.0", "uvicorn==0.54.0"]
+dependencies = [
+    "cryptography==50.0.2",
+    "fastapi==0.165.0",
+    "httpx==0.28.1",
+    "uvicorn==0.54.0",
+]
 
 [project.scripts]
 discovery = "discovery_core.main:main"
@@ -16,14 +21,15 @@ build-backend = "hatchling.build"
 packages = ["apps/core-server/src/discovery_core"]
 artifacts = ["apps/core-server/src/discovery_core/web"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"docs/third-party/civitai-artist-discovery-MIT.txt" = "discovery_core/licenses/civitai-artist-discovery-MIT.txt"
+
 [tool.hatch.build.targets.sdist]
-include = ["/apps/core-server/src", "/pyproject.toml", "/README.md"]
+include = ["/apps/core-server/src", "/pyproject.toml", "/README.md", "/docs/third-party", "/THIRD_PARTY_NOTICES.md"]
 artifacts = ["apps/core-server/src/discovery_core/web"]
 
 [dependency-groups]
 dev = [
-  "cryptography==50.0.2",
-  "httpx",
   "mypy==2.4.1",
   "pip-audit==2.10.1",
   "playwright==1.61.0",

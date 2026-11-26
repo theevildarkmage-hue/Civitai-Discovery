@@ -6,7 +6,7 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 |---|---|---|---|---|---|
 | R01 | Plugin-first platform; GitHub URL installs and curated store; official and community modules use same SDK. | 5–6 | — | — | NOT_STARTED |
 | R02 | Browser-first, localhost and internal network access, Docker; responsive tablet support. | 2,3,9 | P2 core shell and local services | P2 verification report | P2 EVIDENCE |
-| R03 | Single Civitai account per installation; mandatory OAuth; verified Supabase enrollment; no Civitai tokens in online DB. | 3 | — | — | NOT_STARTED |
+| R03 | Single Civitai account per installation; mandatory OAuth; verified Supabase enrollment; no Civitai tokens in online DB. | 3 | core identity, vault and Edge transport | P3 report: fixtures + owned SQL; live OAuth pending | BLOCKED LIVE GATE |
 | R04 | Open independent modules; reviewed store pins specific releases; restrict arbitrary backend/system execution. | 5–6 | — | — | NOT_STARTED |
 | R05 | Civitai capabilities, local data, jobs and approved external APIs through SDK; shared online storage owner-approved only. | 4–6 | — | — | NOT_STARTED |
 | R06 | Every optional app can be disabled; core auth, filters, network, settings and App Manager remain. | 2,5 | P2 core shell and local services | P2 verification report | P2 EVIDENCE |
@@ -21,7 +21,7 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R15 | Self-contained native installation and module packages; no user-installed language runtimes or build tools. | 6,9 | — | — | NOT_STARTED |
 | R16 | Lightweight and cross-platform; ARM64 where it does not add complexity. | 0,9 | ADR-0001 | P9 performance and platform gates pending | DESIGN ONLY |
 | R17 | Local-only diagnostics; no telemetry or device/log uploads. | 2,9 | P2 core shell and local services | P2 verification report | P2 EVIDENCE |
-| R18 | Strict online Civitai requirement; Supabase outage exception for verified users with retries. | 3 | — | — | NOT_STARTED |
+| R18 | Strict online Civitai requirement; Supabase outage exception for verified users with retries. | 3 | core identity, vault and Edge transport | P3 report: fixtures + owned SQL; live OAuth pending | BLOCKED LIVE GATE |
 | R19 | Collect all authorized metadata; global presentation filters. | 4–5 | — | — | NOT_STARTED |
 | R20 | Store submissions via Civitai DMs; owner review; hybrid revocation provisional. | 6 | — | — | NOT_STARTED |
 | R21 | Monorepo for core and official apps; independent packages; community template. | 1,5–6 | monorepo boundary scaffold | P5/P6 independent package pending | IN_PROGRESS |
@@ -31,6 +31,6 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R25 | User-initiated backups only; unlimited retention default, optional cleanup. | 4,8 | — | — | NOT_STARTED |
 | R26 | Uninstall preserves module data by default; optional deletion; shared data retained. | 6 | — | — | NOT_STARTED |
 | R27 | Research then production development; targeted validation of high-risk components only. | 0 | ADR-0001 / threat model | P0 report and Windows packaged SQLite probe | P0 EVIDENCE |
-| R28 | Supabase free-tier resource limits formal design objective; no new central infrastructure without approval. | 0,3,6 | Supabase budget | P0 quota model, P3/P6 staging later | DESIGN ONLY |
+| R28 | Supabase free-tier resource limits formal design objective; no new central infrastructure without approval. | 0,3,6 | Supabase budget and P3 identity cache | P3 outage tests; staging usage and P6 pending | P3 LOCAL EVIDENCE |
 | R29 | Core-mediated communication; no hard optional-module dependencies. | 5 | — | — | NOT_STARTED |
 | R30 | Name Civitai Discovery; unofficial companion; separate clean repo. | 1,10 | README and web shell | P1 brand, browser and privacy evidence | P1 EVIDENCE |

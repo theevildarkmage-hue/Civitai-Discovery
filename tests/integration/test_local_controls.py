@@ -12,7 +12,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 def test_private_routes_require_login(app_url: str) -> None:
     with httpx.Client(base_url=app_url, trust_env=False) as client:
-        assert client.get("/api/bootstrap").json() == {"authenticated": False}
+        assert client.get("/api/bootstrap").json() == {
+            "authenticated": False,
+            "identityConfigured": False,
+            "cloud": "signed-out",
+            "blocked": "",
+        }
         for route in ("settings", "apps", "diagnostics"):
             assert client.get(f"/api/{route}").status_code == 401
         assert client.put("/api/settings", json={}, headers={"Origin": app_url}).status_code == 401

@@ -15,9 +15,12 @@
           <span class="logo" aria-hidden="true">D</span>
           <span>Discovery <span class="version">4.0</span></span>
         </div>
-        <span class="environment"
-          ><span aria-hidden="true"></span> Local installation</span
-        >
+        <div class="topbar-actions">
+          <span class="environment"
+            ><span aria-hidden="true"></span> Local installation</span
+          >
+          <button id="sign-out" type="button" hidden>Sign out</button>
+        </div>
       </div>
     </header>
 
@@ -30,6 +33,9 @@
           work that inspires you.
         </p>
       </div>
+      <p id="offline-cloud" class="notice" aria-live="polite" hidden>
+        Community is unavailable. Local features are still available.
+      </p>
       <nav id="navigation" aria-label="Workspace" hidden></nav>
       <p id="loading" class="hint">Connecting to the local server…</p>
 
@@ -45,7 +51,10 @@
           Civitai sign-in is required before settings or private data can be
           opened.
         </p>
-        <p class="hint">Sign-in is not available in this development build.</p>
+        <p id="sign-in-message" class="hint" aria-live="polite"></p>
+        <button id="sign-in" class="action" type="button" hidden>
+          Sign in with Civitai
+        </button>
       </section>
 
       <section

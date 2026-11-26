@@ -1,0 +1,26 @@
+# P3 — Identity checkpoint and live gate
+
+Gate: BLOCKED on live provider acceptance, not on implementation. The OAuth client, platform session and credential boundary are locally implemented. P4 is not started because the playbook requires the live gate to be resolved before advancing.
+
+## Locally verified
+
+Preserved V3 stable numeric identity, exact OAuth redirects, one-use browser-bound state, PKCE S256, protected refresh/device renewal, idempotent re-enrollment and explicit revocation. The Edge receives only a signed identity assertion and device proof, or its own Discovery credentials. It never receives a Civitai API/refresh grant. The app requires verified Civitai auth for private routes. A verified session may use local capabilities during an Edge outage; first enrollment and online actions do not fall back to local claims. Explicit denial invalidates browser sessions. The real CLI has no simulated identity switch.
+
+| Evidence | Result |
+|---|---|
+| uv run --locked python scripts/verify.py | Exit 0. 32 tests, none skipped. Build, formats, lint, mypy, TypeScript, privacy and dependency boundary checks. |
+| uv build --no-sources and wheel inspection | Exit 0. Wheel contains built browser assets, runtime identity and legacy attribution, excludes tests. |
+| npm audit --audit-level=high and uv run --locked pip-audit --local --skip-editable | Exit 0, no known dependency findings. The local editable package is outside the Python audit scope. |
+| Pinned legacy tests/public_enrollment_postgres.py against an attested disposable native PostgreSQL cluster | Exit 0, six public stable enrollment/authorization cases passed. |
+| Pinned legacy scripts/validate-postgres.py --repeats 1 --identity-sessions with installed native tools | Exit 0. Community SQL, Edge/native SQL, identity session ACL and replay, native signed exchange. Verified atomic rollback and history, and owned cluster stopped. |
+| Pinned legacy Node test community_identity_session.mjs with --experimental-transform-types | Exit 0, 37 signed contract checks, no hosted requests. |
+
+The broader historical release/private-beta HTTP rehearsal failed its retired invitation-only expectation after its SQL and SQL-backed Edge steps passed. It was not waived or modified. Public enrollment is the approved 4.0 contract, validated separately with exact stable public policy. Keep the failure as reference evidence under artifacts/p3/postgres/native-rehearsal. Applicable identity rehearsal is under artifacts/p3/postgres/identity-sql. No hosted writes or requests were needed for these database checks.
+
+Chromium captured 12 images under artifacts/p3/identity. Inspected sign-in, verified workspace, Supabase outage with local fallback, and Civitai outage that locks private features at desktop 1440×900, tablet 768×1024 and mobile 390×844. Tablet used a separate Chromium process over a real HTTPS socket with a disposable certificate. Upstream provider and Edge traffic were intercepted. Verified recorded ephemeral sessions never appear in browser JS storage, exact state/redirect, cookie attributes, responsive fit, local outage retry, and sign-out. The initial mobile header broke the wordmark, and the outage notice was too easy to miss in the footer. Corrected both, reran and re-inspected. No unexplained browser errors.
+
+## Blocker and exact resume action
+
+1. Obtain the public ID of a registered Civitai test client, its exact registered callback, a test account for interactive sign-in, and an explicitly authorized non-production Supabase Community Edge endpoint configured for the same audience. Do not request tokens, client secrets, or a Supabase service-role credential in chat. No production endpoint or existing personal profile is authorized.
+2. Follow [identity setup](../operations/identity.md) using a fresh data directory and separately protected vault key. Run the consent/return/reconnect/logout test and a browser on a second device via a registered HTTPS callback. If Civitai cannot register that redirect, record the provider result and ask the owner to resolve the remote-auth constraint. Do not swap in an insecure fallback.
+3. Record sanitized live outcomes and continue regression, documentation and commit for P3. Then begin P4. The suite already validates behavior with known synthetic IDs, but is not live OAuth or hosted Edge evidence. P9 still owns the Docker persistence and package matrix.

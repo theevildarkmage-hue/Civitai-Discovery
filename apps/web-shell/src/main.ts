@@ -181,6 +181,86 @@ report.addEventListener("click", () => {
 
 const loading = element("loading");
 const statusElement = element("service-status");
+const signIn = element<HTMLButtonElement>("sign-in");
+const signOut = element<HTMLButtonElement>("sign-out");
+const signInMessage = element("sign-in-message");
+const offlineCloud = element("offline-cloud");
+const retrySeconds = [36, 66, 126, 306, 906];
+
+type Bootstrap = {
+  authenticated: boolean;
+  identityConfigured: boolean;
+  cloud: string;
+  blocked: string;
+};
+
+function retryAvailability(previous: Bootstrap, attempt = 0): void {
+  const delay = retrySeconds[attempt];
+  if (
+    delay === undefined ||
+    (previous.cloud !== "unavailable" &&
+      previous.blocked !== "civitai-unavailable")
+  )
+    return;
+  window.setTimeout(async () => {
+    try {
+      const current = await request<Bootstrap>("/api/bootstrap");
+      if (
+        current.authenticated !== previous.authenticated ||
+        current.blocked !== previous.blocked
+      ) {
+        location.reload();
+        return;
+      }
+      offlineCloud.hidden = current.cloud !== "unavailable";
+      retryAvailability(current, attempt + 1);
+    } catch {
+      retryAvailability(previous, attempt + 1);
+    }
+  }, delay * 1_000);
+}
+
+signIn.addEventListener("click", async () => {
+  signIn.disabled = true;
+  try {
+    const result = await fetch("/api/auth/start", {
+      method: "POST",
+      signal: AbortSignal.timeout(12_000),
+    });
+    const payload: { location?: string; detail?: string } = await result.json();
+    if (!result.ok || !payload.location) {
+      throw new Error(payload.detail ?? "Civitai sign-in could not start.");
+    }
+    const destination = new URL(payload.location);
+    if (
+      destination.origin !== "https://auth.civitai.com" ||
+      destination.pathname !== "/api/auth/oauth/authorize"
+    ) {
+      throw new Error("The sign-in address did not match Civitai.");
+    }
+    location.assign(destination.href);
+  } catch (error) {
+    signInMessage.textContent =
+      error instanceof Error ? error.message : "Sign-in could not start.";
+    signIn.disabled = false;
+  }
+});
+
+signOut.addEventListener("click", async () => {
+  signOut.disabled = true;
+  try {
+    const result = await fetch("/api/auth/logout", {
+      method: "POST",
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!result.ok) throw new Error("Sign-out failed.");
+    sessionStorage.removeItem("discovery-page");
+    location.replace("/");
+  } catch {
+    statusElement.textContent = "Sign-out could not be completed. Try again.";
+    signOut.disabled = false;
+  }
+});
 
 async function boot(): Promise<void> {
   try {
@@ -196,11 +276,30 @@ async function boot(): Promise<void> {
     return;
   }
   try {
-    const bootstrap = await request<{ authenticated: boolean }>(
-      "/api/bootstrap",
-    );
-    if (bootstrap.authenticated === true) mountWorkspace();
-    else element("welcome").hidden = false;
+    const bootstrap = await request<Bootstrap>("/api/bootstrap");
+    if (bootstrap.authenticated === true) {
+      mountWorkspace();
+      signOut.hidden = !bootstrap.identityConfigured;
+      offlineCloud.hidden = bootstrap.cloud !== "unavailable";
+    } else {
+      element("welcome").hidden = false;
+      signIn.hidden = !bootstrap.identityConfigured;
+      signOut.hidden = bootstrap.blocked !== "civitai-unavailable";
+      const wasRejected =
+        new URLSearchParams(location.search).get("signin") === "failed";
+      if (wasRejected)
+        signInMessage.textContent = "Sign-in did not complete. Try again.";
+      else if (bootstrap.blocked === "civitai-unavailable")
+        signInMessage.textContent =
+          "Civitai is unavailable. Local features require a connection.";
+      else if (bootstrap.blocked === "verification-required")
+        signInMessage.textContent =
+          "Your verification expired or was revoked. Sign in again.";
+      else if (!bootstrap.identityConfigured)
+        signInMessage.textContent =
+          "The installer has not configured Civitai sign-in.";
+    }
+    retryAvailability(bootstrap);
   } catch {
     loading.textContent =
       "The local session could not be checked. Reload to try again.";

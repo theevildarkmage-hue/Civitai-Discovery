@@ -1,0 +1,187 @@
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import urlencode
+
+import httpx
+import pytest
+from conftest import serve
+from discovery_core.identity_http import LOCAL_SESSION, BrowserIdentity, make_identity
+from discovery_core.identity_transport import IdentityDenied, IdentityUnavailable, digest
+from discovery_core.network import NetworkPolicy
+from discovery_core.vault import Vault, VaultError
+from identity_harness import ACCESS, CLIENT, EDGE, MEMBER, REFRESH, ProviderFixture, authorize
+
+
+def test_state_cancellation_replay_and_identity_lock(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    url, flow = auth.begin()
+    state, code = fake.issue_code(url)
+    with pytest.raises(IdentityDenied):
+        auth.complete(flow, "z" * 43, code)
+    with pytest.raises(IdentityDenied):
+        auth.complete("b" * 43, state, code)
+    assert fake.code_redeems == 0
+    with pytest.raises(IdentityDenied, match="canceled"):
+        auth.complete(flow, state, code, canceled=True)
+    with pytest.raises(IdentityDenied):
+        auth.complete(flow, state, code)
+    fake.clock += 4
+    browser = authorize(auth, fake)
+    assert auth.status(browser).authenticated
+    assert fake.enrolled == {MEMBER}
+    assert "id_token" not in auth.vault.load().model_dump_json()
+    raw = auth.vault.path.read_text(encoding="utf-8")
+    assert ACCESS not in raw and REFRESH not in raw and browser not in raw
+    assert digest(browser) in auth.vault.load().browser_sessions
+    fake.clock += 4
+    replacement = authorize(auth, fake)
+    assert auth.status(replacement).authenticated and not auth.status(browser).authenticated
+    assert fake.enrolled == {MEMBER}
+    fake.clock += 4
+    fake.member = MEMBER + 1
+    with pytest.raises(IdentityDenied, match="another Civitai"):
+        authorize(auth, fake)
+    assert auth.vault.load().owner_id == MEMBER
+    assert fake.enrolled == {MEMBER}
+
+
+def test_outages_never_turn_denial_into_offline_access(tmp_path: Path) -> None:
+    fake = ProviderFixture(cloud_down=True)
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    with pytest.raises(IdentityUnavailable):
+        auth.begin()
+    assert auth.vault.load().owner_id is None
+    fake.cloud_down = False
+    fake.clock += 4
+    browser = authorize(auth, fake)
+    fake.cloud_down = True
+    fake.clock += 901
+    state = auth.status(browser)
+    assert state.authenticated and state.cloud == "unavailable"
+    requests = fake.edge_operations.count("status")
+    assert auth.status(browser).cloud == "unavailable"
+    assert fake.edge_operations.count("status") == requests
+    fake.cloud_down = False
+    fake.clock += 36
+    assert auth.status(browser).cloud == "online"
+
+    fake.civitai_down = True
+    fake.clock += 61
+    assert auth.status(browser).blocked == "civitai-unavailable"
+    fake.civitai_down = False
+    fake.clock += 16
+    assert auth.status(browser).authenticated
+    fake.denied = True
+    fake.clock += 901
+    assert auth.status(browser).blocked == "verification-required"
+    fake.denied = False
+    fake.cloud_down = True
+    assert not auth.status(browser).authenticated
+
+
+def test_serialized_refresh_and_device_retry_identity(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    browser = authorize(auth, fake)
+    record = auth.vault.load()
+    assert record.civitai and record.cloud
+    auth.vault.save(
+        record.model_copy(
+            update={
+                "civitai": record.civitai.model_copy(update={"expires_at": fake.clock + 1}),
+                "cloud": record.cloud.model_copy(update={"expires_at": fake.clock + 1}),
+            }
+        )
+    )
+    fake.clock += 2
+    fake.cloud_down = True
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: auth.status(browser), range(8)))
+    assert all(result.authenticated and result.cloud == "unavailable" for result in results)
+    assert fake.refreshes == 1
+    assert len(fake.rotation_receipts) == 1
+    staged = auth.vault.load()
+    assert staged.cloud and staged.cloud.renewal.pending_request == fake.rotation_receipts[0][0]
+    fake.clock += 36
+    fake.cloud_down = False
+    assert auth.status(browser).cloud == "online"
+    assert fake.rotation_receipts[0][0] == fake.rotation_receipts[1][0]
+    assert fake.rotation_receipts[0][1] != fake.rotation_receipts[1][1]
+    credentials = auth.logout(browser)
+    assert not auth.status(browser).authenticated
+    auth.revoke(credentials)
+    assert fake.logout_calls == 3
+    assert auth.vault.load().owner_id == MEMBER
+    assert auth.vault.load().civitai is None
+
+
+def test_vault_rejects_tampering_and_colocated_key(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    authorize(auth, fake)
+    other = Vault(auth.vault.path, b"z" * 32)
+    with pytest.raises(VaultError, match="could not be verified"):
+        other.load()
+    with pytest.raises(VaultError, match="separately"):
+        Vault.from_key_file(tmp_path, tmp_path / "key.bin")
+    text = auth.vault.path.read_bytes()
+    auth.vault.path.write_bytes(text + b"!")
+    with pytest.raises(VaultError):
+        auth.vault.load()
+
+
+def test_remote_callback_is_exact_and_never_legacy_loopback(tmp_path: Path) -> None:
+    network = NetworkPolicy.remote("https://discovery.test", tls=False, port=8907)
+    for redirect in ("http://localhost:8765/oauth/callback", "https://other.test/oauth/callback"):
+        with pytest.raises(ValueError, match="exact registered server origin"):
+            make_identity(tmp_path, tmp_path / "key.bin", CLIENT, redirect, EDGE, network)
+
+
+def test_auth_http_rejects_spoofed_account_csrf_duplicate_state_and_replay(tmp_path: Path) -> None:
+    from contextlib import contextmanager
+
+    fake = ProviderFixture()
+    started = contextmanager(serve)
+    with started(
+        tmp_path,
+        fixtures=False,
+        identity_factory=lambda callback: BrowserIdentity(
+            fake.build(tmp_path, callback), secure=False
+        ),
+    ) as app:
+        with httpx.Client(base_url=app.url, trust_env=False, follow_redirects=False) as client:
+            assert (
+                client.get("/api/settings", headers={"X-Account-Id": str(MEMBER)}).status_code
+                == 401
+            )
+            assert (
+                client.post(
+                    "/api/auth/start", headers={"Origin": "https://outside.test"}
+                ).status_code
+                == 403
+            )
+            valid = {"Origin": app.url}
+            started_flow = client.post("/api/auth/start", headers=valid)
+            assert started_flow.status_code == 200
+            assert "HttpOnly" in started_flow.headers["set-cookie"]
+            state, code = fake.issue_code(started_flow.json()["location"])
+            path = "/oauth/callback?" + urlencode({"state": state, "code": code})
+            with httpx.Client(base_url=app.url, trust_env=False) as outsider:
+                assert outsider.get(path).headers["location"] == "/?signin=failed"
+            assert client.get(path + "&state=duplicate").headers["location"] == "/?signin=failed"
+            assert fake.code_redeems == 0
+            completed = client.get(path)
+            assert completed.status_code == 303 and completed.headers["location"] == "/"
+            cookie = completed.headers.get_list("set-cookie")[0]
+            assert (
+                cookie.startswith(LOCAL_SESSION + "=")
+                and "HttpOnly" in cookie
+                and "SameSite=lax" in cookie
+            )
+            assert client.get("/api/settings").status_code == 200
+            assert client.get(path).headers["location"] == "/?signin=failed"
+            assert fake.code_redeems == 1
+            assert client.post("/api/auth/logout").status_code == 403
+            assert client.post("/api/auth/logout", headers=valid).status_code == 204
+            assert client.get("/api/settings").status_code == 401

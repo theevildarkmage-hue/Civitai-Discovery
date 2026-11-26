@@ -2,7 +2,7 @@
 
 import argparse
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import uvicorn
@@ -13,8 +13,17 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .diagnostics import Diagnostics
+from .identity import SessionState
+from .identity_http import (
+    CALLBACK_PATH,
+    LEGACY_CALLBACK,
+    BrowserIdentity,
+    legacy_callback_listener,
+    make_identity,
+)
 from .network import NetworkPolicy, validate_port
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
+from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
 PRIVATE_ROUTES = ("/api/settings", "/api/apps", "/api/diagnostics", "/api/recovery")
@@ -32,6 +41,7 @@ class LocalServices:
     diagnostics: Diagnostics
     network: NetworkPolicy
     authorize: Callable[[Request], bool] = signed_out
+    identity: BrowserIdentity | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -48,6 +58,15 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         raise RuntimeError("Build the browser shell with npm run build before starting Discovery.")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
+    if services.identity:
+        services.identity.register(
+            app, callback=services.identity.identity.provider.redirect_uri != LEGACY_CALLBACK
+        )
+
+    async def session(request: Request) -> SessionState:
+        if services.identity:
+            return await run_in_threadpool(services.identity.state, request)
+        return SessionState(await run_in_threadpool(services.authorize, request))
 
     @app.middleware("http")
     async def protect(
@@ -59,7 +78,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             len(hosts) != 1
             or hosts[0].lower() not in services.network.hosts
             or (services.network.mode == "tls" and request.url.scheme != "https")
-            or request.headers.get("sec-fetch-site") == "cross-site"
+            or (
+                request.headers.get("sec-fetch-site") == "cross-site"
+                and not (request.method == "GET" and request.url.path in {"/", CALLBACK_PATH})
+            )
         ):
             response: Response = JSONResponse({"error": "Network request denied."}, status_code=403)
         elif request.method not in {"GET", "HEAD", "OPTIONS"} and (
@@ -72,7 +94,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             )
         ):
             response = JSONResponse({"error": "Request origin denied."}, status_code=403)
-        elif request.url.path in PRIVATE_ROUTES and not services.authorize(request):
+        elif request.url.path in PRIVATE_ROUTES and not (await session(request)).authenticated:
             response = JSONResponse({"error": "Sign-in required."}, status_code=401)
         else:
             response = await call_next(request)
@@ -94,8 +116,14 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         return FileResponse(web / "index.html", media_type="text/html")
 
     @app.get("/api/bootstrap")
-    async def bootstrap(request: Request) -> dict[str, bool]:
-        return {"authenticated": services.authorize(request)}
+    async def bootstrap(request: Request) -> dict[str, object]:
+        current = await session(request)
+        return {
+            "authenticated": current.authenticated,
+            "identityConfigured": services.identity is not None,
+            "cloud": current.cloud,
+            "blocked": current.blocked,
+        }
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, object]:
@@ -175,9 +203,25 @@ def main() -> None:
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
     parser.add_argument("--safe-mode", action="store_true")
+    parser.add_argument("--oauth-client", help="The registered Civitai OAuth public client ID.")
+    parser.add_argument(
+        "--oauth-redirect", help="The exact redirect registered for the OAuth client."
+    )
+    parser.add_argument("--discovery-edge", help="An approved Supabase identity function endpoint.")
+    parser.add_argument("--vault-key-file", type=Path, help="Separate protected 32-byte key file.")
     args = parser.parse_args()
     if bool(args.tls_cert) != bool(args.tls_key) or (args.tls_cert and not args.public_origin):
         parser.error("Direct TLS requires both certificate and key, and --public-origin.")
+    identity_options = (
+        args.oauth_client,
+        args.oauth_redirect,
+        args.discovery_edge,
+        args.vault_key_file,
+    )
+    if any(identity_options) and not all(identity_options):
+        parser.error(
+            "OAuth requires client, registered redirect, Discovery Edge and a vault key file."
+        )
     with installation_lock(args.data_dir):
         port = (
             args.port
@@ -194,17 +238,38 @@ def main() -> None:
         except ValueError as error:
             parser.error(str(error))
         services = LocalServices.from_root(args.data_dir, network)
+        browser = None
+        if all(identity_options):
+            try:
+                auth = make_identity(
+                    args.data_dir,
+                    args.vault_key_file,
+                    args.oauth_client,
+                    args.oauth_redirect,
+                    args.discovery_edge,
+                    network,
+                )
+                origin = (
+                    f"http://localhost:{port}" if args.oauth_redirect == LEGACY_CALLBACK else ""
+                )
+                browser = BrowserIdentity(
+                    auth, secure=network.mode != "loopback", app_origin=origin
+                )
+                services = replace(services, identity=browser)
+            except (VaultError, ValueError) as error:
+                parser.error(str(error))
         services.recovery.begin(force=args.safe_mode)
         services.diagnostics.append("startup")
-        uvicorn.run(
-            create_app(services),
-            host=network.bind_host,
-            port=port,
-            proxy_headers=False,
-            access_log=False,
-            ssl_certfile=args.tls_cert,
-            ssl_keyfile=args.tls_key,
-        )
+        with legacy_callback_listener(browser):
+            uvicorn.run(
+                create_app(services),
+                host=network.bind_host,
+                port=port,
+                proxy_headers=False,
+                access_log=False,
+                ssl_certfile=args.tls_cert,
+                ssl_keyfile=args.tls_key,
+            )
         services.recovery.finish()
         services.diagnostics.append("shutdown")
 

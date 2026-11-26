@@ -4,15 +4,17 @@ import secrets
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 import uvicorn
+from discovery_core.identity_http import BrowserIdentity
 from discovery_core.main import LocalServices, create_app
 from discovery_core.network import NetworkPolicy
 from fastapi import Request
+from tls_harness import self_signed
 
 
 @dataclass(frozen=True)
@@ -22,7 +24,13 @@ class Harness:
     headers: dict[str, str]
 
 
-def serve(root: Path, *, fixtures: bool) -> Iterator[Harness]:
+def serve(
+    root: Path,
+    *,
+    fixtures: bool,
+    tls: bool = False,
+    identity_factory: Callable[[str], BrowserIdentity] | None = None,
+) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
     def authorized(request: Request) -> bool:
@@ -31,14 +39,26 @@ def serve(root: Path, *, fixtures: bool) -> Iterator[Harness]:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-        services = LocalServices.from_root(root, NetworkPolicy.loopback(port))
+        url = f"{'https' if tls else 'http'}://127.0.0.1:{port}"
+        cert, key = self_signed(root) if tls else (None, None)
+        network = (
+            NetworkPolicy.remote(url, port=port, tls=True) if tls else NetworkPolicy.loopback(port)
+        )
+        services = LocalServices.from_root(root, network)
         if fixtures:
             services = replace(services, authorize=authorized)
+        if identity_factory:
+            services = replace(services, identity=identity_factory(url + "/oauth/callback"))
         services.recovery.begin()
         services.diagnostics.append("startup")
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(services), log_level="warning", proxy_headers=False, lifespan="off"
+                create_app(services),
+                log_level="warning",
+                proxy_headers=False,
+                lifespan="off",
+                ssl_certfile=cert,
+                ssl_keyfile=key,
             )
         )
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
@@ -48,7 +68,7 @@ def serve(root: Path, *, fixtures: bool) -> Iterator[Harness]:
             while not server.started and thread.is_alive() and time.monotonic() < deadline:
                 time.sleep(0.02)
             assert server.started, "Owned loopback server not ready"
-            yield Harness(f"http://127.0.0.1:{port}", services, {"x-test-session": ticket})
+            yield Harness(url, services, {"x-test-session": ticket})
         finally:
             server.should_exit = True
             thread.join(timeout=10)

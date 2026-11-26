@@ -1,0 +1,11 @@
+# Configuring Civitai identity for isolated validation
+
+The public app can be started without identity options in signed-out mode. To exercise actual sign-in, supply only an approved test configuration. Never use a production Supabase endpoint or a personal account for automated validation.
+
+- Register a Civitai public test client with the exact redirect URI. A known legacy local redirect is `http://localhost:8765/oauth/callback`, and then the app must be opened as localhost. For LAN or proxy use the configured HTTPS origin ending in `/oauth/callback`. Test registration support before making it a distributed default.
+- Prepare a non-production Community Edge function with the same client audience and public enrollment policy. The app accepts the fixed HTTPS Supabase function path. No service role key is accepted by the app. Rehearse SQL against isolated native PostgreSQL/PostgREST before linked staging.
+- Generate exactly 32 random bytes using the platform CSPRNG into a key file outside the application data directory. Restrict POSIX permissions to the operator only (mode 0600 or stricter). On Windows use a private ACL restricted to the server account. Do not put the key or service credentials in application arguments, Git, backups or reports. Pass only the key file reference.
+- Run `uv run --locked discovery --data-dir <isolated-data> --oauth-client <public-client-id> --oauth-redirect <registered-uri> --discovery-edge <isolated-edge-url> --vault-key-file <protected-file>`. For HTTPS options, see the [listener guide](network.md).
+- Open the correct app origin. Verify one interactive consent and a browser return to the configured host. Reload, close and reopen the server, run sign-out/reconnect, and verify the same numeric account resolves in staging without exposing real identifiers in evidence. For LAN, drive that procedure from a second browser device. Test outages and rotation with synthetic contracts, not by disabling a shared server.
+
+Separate the key from exported backups and keep its custody independent. Losing the key prevents decrypting the vault; normal recovery must not bypass the existing-account data guard. Rotation and recovery tooling is a later phase. Revocation is attempted after local sign-out; if services were unreachable, revoke the client grant from the test account before ending the test.

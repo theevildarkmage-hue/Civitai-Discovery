@@ -1,0 +1,188 @@
+"""Browser wire boundary. Provider credentials never enter responses or cookies."""
+
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import uvicorn
+from fastapi import BackgroundTasks, FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+
+from .identity import FLOW_TTL, SESSION_TTL, Identity, SessionState
+from .identity_transport import (
+    Civitai,
+    DiscoveryEdge,
+    IdentityDenied,
+    IdentityUnavailable,
+    Transport,
+)
+from .network import NetworkPolicy
+from .vault import Vault, VaultError
+
+CALLBACK_PATH = "/oauth/callback"
+LEGACY_CALLBACK = "http://localhost:8765/oauth/callback"
+LOCAL_SESSION = "discovery-session"
+LOCAL_FLOW = "discovery-flow"
+
+
+def make_identity(
+    root: Path,
+    key_file: Path,
+    client_id: str,
+    redirect_uri: str,
+    endpoint: str,
+    network: NetworkPolicy,
+) -> Identity:
+    if redirect_uri not in {
+        *(origin + CALLBACK_PATH for origin in network.origins),
+        *([LEGACY_CALLBACK] if network.mode == "loopback" else []),
+    }:
+        raise ValueError(
+            "OAuth callback must use the exact registered server origin and /oauth/callback."
+        )
+    transport = Transport()
+    return Identity(
+        Civitai(client_id, redirect_uri, transport),
+        DiscoveryEdge(endpoint, client_id, transport),
+        Vault.from_key_file(root, key_file),
+    )
+
+
+class BrowserIdentity:
+    def __init__(self, identity: Identity, *, secure: bool, app_origin: str = "") -> None:
+        self.identity = identity
+        self.secure = secure
+        self.app_origin = app_origin
+        self.session_name = "__Host-" + LOCAL_SESSION if secure else LOCAL_SESSION
+        self.flow_name = "__Secure-" + LOCAL_FLOW if secure else LOCAL_FLOW
+
+    def state(self, request: Request) -> SessionState:
+        return self.identity.status(request.cookies.get(self.session_name))
+
+    def register(self, app: FastAPI, *, callback: bool = True) -> None:
+        app.post("/api/auth/start")(self.start)
+        app.post("/api/auth/logout")(self.logout)
+        if callback:
+            app.get(CALLBACK_PATH)(self.callback)
+
+    def start(self, request: Request) -> Response:
+        redirect_uri = self.identity.provider.redirect_uri
+        expected_origin = redirect_uri.removesuffix(CALLBACK_PATH)
+        origin = request.headers.get("origin")
+        if redirect_uri == LEGACY_CALLBACK:
+            valid = origin == self.app_origin
+        else:
+            valid = origin == expected_origin
+        if not valid:
+            return JSONResponse(
+                {"detail": "Open the configured Discovery address before signing in."},
+                status_code=409,
+            )
+        try:
+            url, browser = self.identity.begin()
+        except IdentityDenied:
+            return JSONResponse(
+                {"detail": "Sign-in is in progress or was denied."}, status_code=409
+            )
+        except IdentityUnavailable:
+            return JSONResponse(
+                {"detail": "Verified sign-in is temporarily unavailable."}, status_code=503
+            )
+        response = JSONResponse({"location": url})
+        response.set_cookie(
+            self.flow_name,
+            browser,
+            max_age=FLOW_TTL,
+            httponly=True,
+            secure=self.secure,
+            samesite="lax",
+            path=CALLBACK_PATH,
+        )
+        return response
+
+    def callback(self, request: Request) -> Response:
+        landing = self.app_origin + "/"
+        query = request.query_params
+        if any(len(query.getlist(field)) > 1 for field in ("code", "state", "error")):
+            return RedirectResponse(landing + "?signin=failed", status_code=303)
+        try:
+            session = self.identity.complete(
+                request.cookies.get(self.flow_name),
+                query.get("state", ""),
+                query.get("code"),
+                canceled="error" in query,
+            )
+        except IdentityDenied, IdentityUnavailable, VaultError:
+            return RedirectResponse(landing + "?signin=failed", status_code=303)
+        response = RedirectResponse(landing, status_code=303)
+        response.set_cookie(
+            self.session_name,
+            session,
+            max_age=SESSION_TTL,
+            httponly=True,
+            secure=self.secure,
+            samesite="lax",
+            path="/",
+        )
+        response.delete_cookie(
+            self.flow_name, path=CALLBACK_PATH, httponly=True, secure=self.secure
+        )
+        return response
+
+    def logout(self, request: Request, background: BackgroundTasks) -> Response:
+        try:
+            credentials = self.identity.logout(request.cookies.get(self.session_name))
+        except VaultError:
+            return JSONResponse(
+                {"detail": "The protected local grant could not be removed."}, status_code=503
+            )
+        background.add_task(self.identity.revoke, credentials)
+        response = Response(status_code=204, background=background)
+        response.delete_cookie(self.session_name, path="/", httponly=True, secure=self.secure)
+        response.delete_cookie(
+            self.flow_name, path=CALLBACK_PATH, httponly=True, secure=self.secure
+        )
+        return response
+
+
+@contextmanager
+def legacy_callback_listener(browser: BrowserIdentity | None) -> Iterator[None]:
+    if browser is None or browser.identity.provider.redirect_uri != LEGACY_CALLBACK:
+        yield
+        return
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.get(CALLBACK_PATH)
+    def callback(request: Request) -> Response:
+        if request.headers.getlist("host") != ["localhost:8765"]:
+            return Response(status_code=403)
+        response = browser.callback(request)
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", 8765))
+        except OSError:
+            raise RuntimeError(
+                "Port 8765 is already in use. Close the process using it before signing in."
+            ) from None
+        server = uvicorn.Server(
+            uvicorn.Config(app, access_log=False, log_level="warning", proxy_headers=False)
+        )
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not server.started and time.monotonic() < deadline and thread.is_alive():
+                time.sleep(0.02)
+            if not server.started:
+                raise RuntimeError("The local OAuth callback could not start.")
+            yield
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
