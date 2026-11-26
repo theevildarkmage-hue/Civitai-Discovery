@@ -1,0 +1,33 @@
+name: Foundation checks
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9
+        with:
+          version: 0.11.28
+      - run: uv sync --locked
+      - run: npm ci --ignore-scripts
+      - if: runner.os == 'Linux'
+        run: uv run --locked playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: uv run --locked playwright install chromium
+      - run: uv run --locked python scripts/verify.py
+      - run: uv build --no-sources
+      - run: npm audit --audit-level=high
+      - run: uv run --locked pip-audit --local --skip-editable
