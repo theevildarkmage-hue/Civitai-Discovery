@@ -8,6 +8,9 @@ type Preferences = {
   port: number;
   preview_ratings: string[];
   collection_hours: 12 | 24;
+  apply_account_filters: boolean;
+  apply_artwork_filters: boolean;
+  apply_tag_filters: boolean;
 };
 type Settings = { revision: number; values: Preferences; listenerMode: string };
 type Diagnostics = {
@@ -60,6 +63,79 @@ const portError = element("port-error");
 const safe = element<HTMLButtonElement>("safe-mode");
 const report = element<HTMLButtonElement>("export");
 const diagnosticsSummary = element("diagnostics-summary");
+const contentPanel = element("account-content-controls");
+const contentStatus = element("content-control-status");
+const importContent = element<HTMLButtonElement>("import-content-controls");
+const accountFilter = element<HTMLInputElement>("apply-account-filters");
+const artworkFilter = element<HTMLInputElement>("apply-artwork-filters");
+const tagFilter = element<HTMLInputElement>("apply-tag-filters");
+type ContentStatus = {
+  available: boolean;
+  imported?: boolean;
+  running?: "import" | "tags" | null;
+  failed?: boolean;
+  generation?: string | null;
+};
+let controlPoll: number | undefined;
+let controlGeneration: string | null | undefined;
+function announceContentChange(): void {
+  window.dispatchEvent(new Event("discovery-content-change"));
+  localStorage.setItem("discovery-content-change", String(Date.now()));
+}
+window.addEventListener("storage", (event) => {
+  if (event.key === "discovery-content-change") {
+    window.dispatchEvent(new Event("discovery-content-change"));
+  }
+});
+function showContent(data: ContentStatus): void {
+  contentPanel.hidden = !data.available;
+  if (!data.available) return;
+  if (
+    controlGeneration !== undefined &&
+    controlGeneration !== data.generation &&
+    data.imported &&
+    !data.running
+  )
+    announceContentChange();
+  controlGeneration = data.generation;
+  importContent.disabled = Boolean(data.running);
+  importContent.textContent = data.imported
+    ? "Refresh Civitai content controls"
+    : "Import Civitai content controls";
+  contentStatus.textContent =
+    data.running === "import"
+      ? "Reading Civitai preferences."
+      : data.running === "tags"
+        ? "Checking artwork tags."
+        : data.failed
+          ? data.imported
+            ? "Refresh failed. Using the saved controls."
+            : "Civitai controls could not be imported."
+          : data.imported
+            ? "Saved controls are active according to the switches above. Check artwork tags in Daily Gallery when needed."
+            : "Read your account controls into this installation without changing anything on Civitai.";
+  window.clearTimeout(controlPoll);
+  if (data.running) {
+    controlPoll = window.setTimeout(() => void loadContent(), 1000);
+  }
+}
+async function loadContent(): Promise<void> {
+  try {
+    showContent(await request<ContentStatus>("/api/content-controls"));
+  } catch {
+    if (!contentPanel.hidden)
+      contentStatus.textContent = "Content controls are unavailable.";
+  }
+}
+importContent.addEventListener("click", async () => {
+  importContent.disabled = true;
+  try {
+    showContent(await request<ContentStatus>("/api/content-controls", {}));
+  } catch {
+    importContent.disabled = false;
+    contentStatus.textContent = "Civitai controls could not be imported.";
+  }
+});
 const levelInputs = [
   ...form.querySelectorAll<HTMLInputElement>('input[name="rating"]'),
 ];
@@ -88,6 +164,10 @@ async function loadSettings(): Promise<void> {
     interval.value = String(settings.values.collection_hours);
     for (const input of levelInputs)
       input.checked = settings.values.preview_ratings.includes(input.value);
+    accountFilter.checked = settings.values.apply_account_filters;
+    artworkFilter.checked = settings.values.apply_artwork_filters;
+    tagFilter.checked = settings.values.apply_tag_filters;
+    void loadContent();
     applyTheme(settings);
     settingsMessage.textContent = "";
     save.disabled = false;
@@ -121,10 +201,14 @@ async function saveSettings(snapshot: Settings): Promise<void> {
         port: port.valueAsNumber,
         preview_ratings: selected,
         collection_hours: Number(interval.value),
+        apply_account_filters: accountFilter.checked,
+        apply_artwork_filters: artworkFilter.checked,
+        apply_tag_filters: tagFilter.checked,
       },
     });
     applyTheme(settings);
     settingsMessage.textContent = "Settings saved.";
+    announceContentChange();
   } catch (error) {
     if (port.valueAsNumber === 8765) {
       port.setAttribute("aria-invalid", "true");

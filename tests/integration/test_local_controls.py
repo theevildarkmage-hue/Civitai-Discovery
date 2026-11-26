@@ -33,6 +33,9 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
                 "preview_ratings": ["PG", "PG-13"],
                 "port": 8907,
                 "collection_hours": 24,
+                "apply_account_filters": True,
+                "apply_artwork_filters": True,
+                "apply_tag_filters": True,
             },
             "listenerMode": "loopback",
         }
@@ -155,7 +158,12 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
         with httpx.Client(base_url=app.url, headers=app.headers, trust_env=False) as client:
             body = {
                 "revision": 0,
-                "values": {"theme": "dark", "port": 8919, "preview_ratings": ["PG"]},
+                "values": {
+                    "theme": "dark",
+                    "port": 8919,
+                    "preview_ratings": ["PG"],
+                    "apply_tag_filters": False,
+                },
             }
             assert client.put("/api/settings", json=body, headers={"Origin": app.url}).is_success
             assert client.put("/api/recovery", json=True, headers={"Origin": app.url}).is_success
@@ -169,5 +177,8 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
                 "port": 8919,
                 "preview_ratings": ["PG"],
                 "collection_hours": 24,
+                "apply_account_filters": True,
+                "apply_artwork_filters": True,
+                "apply_tag_filters": False,
             }
             assert client.get("/api/apps").json() == {"optional": [], "safeMode": True}

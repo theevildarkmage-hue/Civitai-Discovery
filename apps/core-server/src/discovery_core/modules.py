@@ -5,13 +5,17 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from itertools import islice
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryOrder, GalleryWindow
+from .content_mirror import ContentMirror
+from .content_policy import Audience, Switches
 from .identity import SessionState
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
@@ -41,6 +45,9 @@ class ModuleRegistry:
         gallery: ArchiveGallery | None = None,
         social: SocialSnapshots | None = None,
         recommendations: Recommendations | None = None,
+        *,
+        content: ContentMirror | None = None,
+        filtered_previews: Callable[[int, Audience], list[dict[str, object]]] | None = None,
     ) -> None:
         self.root = root
         self.settings = settings
@@ -49,6 +56,8 @@ class ModuleRegistry:
         self.archive_gallery = gallery
         self.social = social
         self.recommendations = recommendations
+        self.content = content
+        self.filtered_previews = filtered_previews
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
         self.jobs = JobLedger(self.root / "module-jobs.json")
@@ -186,6 +195,65 @@ class ModuleRegistry:
         finally:
             self.jobs.running.release()
 
+    def _audience(self, viewer: SessionState | None) -> tuple[Audience | None, str]:
+        if self.content is None:
+            return None, ""
+        settings = self.settings.read().core
+        return self.content.audience(
+            viewer.owner_id if viewer and viewer.authenticated else None,
+            Switches(
+                settings.apply_account_filters,
+                settings.apply_artwork_filters,
+                settings.apply_tag_filters,
+            ),
+            max((LEVELS[rating] for rating in settings.preview_ratings), default=0),
+        )
+
+    def _scoped_window(self, window: GalleryWindow, viewer: SessionState | None) -> GalleryWindow:
+        audience, key = self._audience(viewer)
+        return replace(window, audience=audience, policy_key=key)
+
+    def _previews_for(self, count: int, viewer: SessionState | None) -> list[dict[str, object]]:
+        audience, _ = self._audience(viewer)
+        if audience is None or (audience.rules is None and not audience.required):
+            return self.previews(count)
+        return self.filtered_previews(count, audience) if self.filtered_previews else []
+
+    def prepare_gallery_tags(
+        self,
+        app: str,
+        window: GalleryWindow,
+        viewer: SessionState,
+    ) -> dict[str, object]:
+        owner = viewer.owner_id
+        content = self.content
+        if not viewer.authenticated or owner is None or content is None:
+            raise ModuleUnavailable("Content controls are unavailable.")
+        with self.lock:
+            gallery, _ = self._gallery_for(app)
+            window = self._scoped_window(window, viewer)
+            ratings = self.settings.read().core.preview_ratings
+            overview = gallery.popular(window, ratings, 0, False, metadata_only=True)
+            resolved = window.resolved(date.fromisoformat(str(overview["day"])))
+            ids = gallery.unchecked_tags(resolved, ratings)
+            expected = self._approval(self.packages[app])
+
+            def allowed() -> bool:
+                with self.lock:
+                    try:
+                        self._gallery_for(app)
+                        return (
+                            self._approval(self.packages[app]) == expected
+                            and self._audience(viewer)[1] == window.policy_key
+                            and self.settings.read().core.preview_ratings == ratings
+                        )
+                    except ModuleUnavailable:
+                        return False
+
+            if ids:
+                content.start(owner, "tags", allowed, ids)
+            return {"queued": bool(ids), **content.status(owner)}
+
     def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:
         if not self._enabled(app) or self.archive_gallery is None:
             raise ModuleUnavailable("App gallery is unavailable.")
@@ -255,13 +323,14 @@ class ModuleRegistry:
             if snap is None or status["refreshing"]:
                 raise ModuleUnavailable("Finish importing your follows and reactions first.")
             ratings = self.settings.read().core.preview_ratings
+            window = self._scoped_window(window, viewer)
             resolved = gallery.popular(window, ratings, 0, False, metadata_only=True)
             scope = Scope(
                 app,
                 self._approval(self.packages[app]),
                 owner,
                 snap.generation,
-                GalleryWindow(date.fromisoformat(str(resolved["day"])), window.segment),
+                window.resolved(date.fromisoformat(str(resolved["day"]))),
                 tuple(ratings),
             )
 
@@ -272,6 +341,7 @@ class ModuleRegistry:
                             self._personal_for(app, view) is social
                             and self._approval(self.packages[app]) == scope.approval
                             and self.settings.read().core.preview_ratings == scope.ratings
+                            and self._audience(viewer)[1] == scope.window.policy_key
                             and social.read(owner)[1]["generation"] == scope.signal
                             and not social.read(owner)[1]["refreshing"]
                         )
@@ -292,8 +362,18 @@ class ModuleRegistry:
         with self.lock:
             gallery, media = self._gallery_for(app)
             ratings = self.settings.read().core.preview_ratings
+            window = self._scoped_window(window, viewer)
+            content = (
+                {"needsTags": True, **self.content.status(viewer.owner_id)}
+                if self.content is not None
+                and viewer is not None
+                and viewer.owner_id is not None
+                and window.audience is not None
+                and window.audience.needs_tag_evidence
+                else None
+            )
             if view is None:
-                return gallery.popular(window, ratings, offset, media)
+                return {**gallery.popular(window, ratings, offset, media), "content": content}
             if viewer is None or not viewer.authenticated or viewer.owner_id is None:
                 raise ModuleUnavailable("Personal gallery is unavailable.")
             social = self._personal_for(app, view)
@@ -304,13 +384,13 @@ class ModuleRegistry:
                     raise ModuleUnavailable("Recommendations are unavailable.")
                 result = gallery.popular(window, ratings, offset, media, metadata_only=True)
                 if snap is None:
-                    return {**result, "personal": status}
+                    return {**result, "personal": status, "content": content}
                 scope = Scope(
                     app,
                     self._approval(self.packages[app]),
                     viewer.owner_id,
                     snap.generation,
-                    GalleryWindow(date.fromisoformat(str(result["day"])), window.segment),
+                    window.resolved(date.fromisoformat(str(result["day"]))),
                     tuple(ratings),
                 )
                 try:
@@ -325,6 +405,7 @@ class ModuleRegistry:
                     "hasNext": has_next,
                     "personal": status,
                     "recommendation": recommendation,
+                    "content": content,
                 }
             if (
                 generation is not None
@@ -344,20 +425,29 @@ class ModuleRegistry:
                     viewer.owner_name,
                 ),
             )
-            return {**result, "personal": status}
+            return {**result, "personal": status, "content": content}
 
-    def gallery_artwork(self, app: str, window: GalleryWindow, artwork: int) -> dict[str, object]:
+    def gallery_artwork(
+        self, app: str, window: GalleryWindow, artwork: int, viewer: SessionState | None = None
+    ) -> dict[str, object]:
         with self.lock:
             gallery, media = self._gallery_for(app)
             selected = gallery.artwork(
-                window, self.settings.read().core.preview_ratings, artwork, media
+                self._scoped_window(window, viewer),
+                self.settings.read().core.preview_ratings,
+                artwork,
+                media,
             )
             if selected is None:
                 raise ModuleUnavailable("Artwork is unavailable.")
             return selected
 
     def media_source(
-        self, app: str, artwork: int, window: GalleryWindow | None = None
+        self,
+        app: str,
+        artwork: int,
+        window: GalleryWindow | None = None,
+        viewer: SessionState | None = None,
     ) -> tuple[str, str]:
         with self.lock:
             if not self._enabled(app):
@@ -373,7 +463,9 @@ class ModuleRegistry:
                 ):
                     raise ModuleUnavailable("App media is unavailable.")
                 located = self.archive_gallery.media(
-                    window, self.settings.read().core.preview_ratings, artwork
+                    self._scoped_window(window, viewer),
+                    self.settings.read().core.preview_ratings,
+                    artwork,
                 )
                 if located is None:
                     raise ModuleUnavailable("App media is unavailable.")
@@ -381,7 +473,7 @@ class ModuleRegistry:
             maximum = max(
                 (b.maximum for b in package.screen if b.kind == "archive" and b.media), default=0
             )
-            for row in self.previews(maximum) if maximum else []:
+            for row in self._previews_for(maximum, viewer) if maximum else []:
                 url, media = row.get("thumbnail"), row.get("media_type")
                 if row["id"] == artwork and isinstance(url, str) and media in ("image", "video"):
                     return url, str(media)
@@ -407,14 +499,20 @@ class ModuleRegistry:
                 "rejected": self.rejected,
             }
 
-    def screen(self, app: str) -> dict[str, object]:
+    def screen(self, app: str, viewer: SessionState | None = None) -> dict[str, object]:
         with self.lock:
             if not self._enabled(app):
                 raise ModuleUnavailable("App is unavailable.")
             package = self.packages[app]
             snapshot = self.settings.read()
             preferences = snapshot.modules.get(app, {})
-            receipt = self.jobs.read().get(app) if package.job is not None else None
+            audience, _ = self._audience(viewer)
+            receipt = (
+                self.jobs.read().get(app)
+                if package.job is not None
+                and (audience is None or (audience.rules is None and not audience.required))
+                else None
+            )
             blocks = []
             for block in package.screen:
                 rendered = block.model_dump(mode="json")
@@ -427,7 +525,7 @@ class ModuleRegistry:
                             "media_type": row["media_type"],
                             "hasMedia": block.media and isinstance(row.get("thumbnail"), str),
                         }
-                        for row in self.previews(block.maximum)
+                        for row in self._previews_for(block.maximum, viewer)
                     ]
                 elif block.kind == "capability":
                     rendered["resolved"] = next(

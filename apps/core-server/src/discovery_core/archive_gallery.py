@@ -2,12 +2,16 @@
 
 import json
 import math
+import sqlite3
+from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Literal
 
 from .archive import CHICAGO, LEVELS, Archive, Window
+from .content_policy import Audience
+from .gallery_models import matches_model, model_labels
 from .module_contracts import PersonalView
 from .social_snapshots import SocialSnapshot
 
@@ -20,6 +24,23 @@ MAX_OFFSET = 12_000
 class GalleryWindow:
     day: date | None
     segment: Segment
+    model: str | None = None
+    audience: Audience | None = field(default=None, compare=False, repr=False)
+    policy_key: str = ""
+
+    def resolved(self, day: date) -> GalleryWindow:
+        return replace(self, day=day)
+
+    def bind_filters(self, db: sqlite3.Connection) -> None:
+        audience, model = self.audience, self.model
+
+        def permitted(ident: int, author: int | None, name: str | None) -> bool:
+            return audience is None or audience.allows(ident, author, name)
+
+        db.create_function(
+            "gallery_model", 1, lambda raw: matches_model(raw, model), deterministic=True
+        )
+        db.create_function("gallery_permitted", 3, permitted, deterministic=True)
 
 
 def visible_window(day: date, segment: Segment) -> tuple[int, int]:
@@ -120,13 +141,15 @@ class ArchiveGallery:
             response: dict[str, object] = {
                 "day": day.isoformat(),
                 "segment": window.segment,
+                "model": window.model,
+                "models": [],
                 "offset": offset,
                 "pageSize": PAGE_SIZE,
                 "hasNext": False,
                 "coverage": "missing",
                 "cards": [],
             }
-            if not levels or order is not None and order.signals is None:
+            if not levels:
                 return response
             complete, known = db.execute(
                 f"""SELECT COUNT(*) FILTER (WHERE status='complete'), COUNT(*)
@@ -138,7 +161,26 @@ class ArchiveGallery:
                 response["coverage"] = "complete"
             elif known:
                 response["coverage"] = "partial"
-            if metadata_only:
+            start, end = visible_window(day, window.segment)
+            window.bind_filters(db)
+            raws = db.execute(
+                f"""SELECT base_model, count(*) AS uses FROM metadata
+                WHERE rating IN ({placeholders}) AND created_ms>=? AND created_ms<?
+                AND availability='available' AND creator IS NOT NULL AND creator<>''
+                AND media_type IN ('image','video') AND base_model IS NOT NULL
+                AND gallery_permitted(id,creator_id,creator)
+                GROUP BY base_model ORDER BY uses DESC,base_model LIMIT 256""",  # noqa: S608
+                (*levels, start, end),
+            )
+            model_counts: Counter[str] = Counter()
+            for raw, uses in raws:
+                for label in model_labels(raw):
+                    model_counts[label] += uses
+            response["models"] = sorted(
+                sorted(model_counts, key=lambda label: (-model_counts[label], label))[:100],
+                key=str.casefold,
+            )
+            if metadata_only or order is not None and order.signals is None:
                 return response
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
             db.create_function(
@@ -147,14 +189,13 @@ class ArchiveGallery:
                 order.tier if order else lambda _ident, _name: 3,
                 deterministic=True,
             )
-            start, end = visible_window(day, window.segment)
             rows = db.execute(
                 f"""WITH visible AS (
                     SELECT id, creator, creator_id, media_type, thumbnail IS NOT NULL AS preview,
                     creator_key(creator) AS name_key, created_ms, max(0,reactions) AS reactions
                     FROM metadata WHERE rating IN ({placeholders}) AND created_ms>=?
                     AND created_ms<? AND availability='available' AND creator IS NOT NULL
-                    AND creator<>'' AND media_type IN ('image','video')
+                    AND creator<>'' AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
                 ), representatives AS (
                     SELECT *, total(reactions) OVER creator_group AS score,
                     max(created_ms) OVER creator_group AS newest,
@@ -205,6 +246,7 @@ class ArchiveGallery:
             return []
         holes = ",".join("?" for _ in levels)
         with self.archive.connection() as db:
+            window.bind_filters(db)
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
             rows = db.execute(
                 f"""WITH visible AS (
@@ -212,7 +254,7 @@ class ArchiveGallery:
                     thumbnail IS NOT NULL AS preview, created_ms, max(0,reactions) AS reactions
                     FROM metadata WHERE rating IN ({holes}) AND created_ms>=? AND created_ms<?
                     AND availability='available' AND creator IS NOT NULL AND creator<>''
-                    AND media_type IN ('image','video')
+                    AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
                 ), ranked AS (
                     SELECT *, avg(reactions) over () AS prior,
                     first_value(creator_id) OVER (
@@ -256,6 +298,35 @@ class ArchiveGallery:
             for row in rows
         ]
 
+    def unchecked_tags(self, window: GalleryWindow, ratings: Sequence[str]) -> tuple[int, ...]:
+        audience = window.audience
+        if audience is None or not audience.needs_tag_evidence or window.day is None or not ratings:
+            return ()
+        levels = tuple(dict.fromkeys(LEVELS[r] for r in ratings))
+        holes = ",".join("?" for _ in levels)
+        with self.archive.connection() as db:
+            window.bind_filters(db)
+            db.create_function(
+                "needs_check",
+                3,
+                lambda ident, owner, name: (
+                    ident not in audience.evidence
+                    and audience.allows(ident, owner, name, skip_tags=True)
+                ),
+                deterministic=True,
+            )
+            return tuple(
+                row[0]
+                for row in db.execute(
+                    f"""SELECT id FROM metadata WHERE rating IN ({holes}) AND created_ms>=?
+                    AND created_ms<? AND availability='available' AND creator IS NOT NULL
+                    AND creator<>'' AND media_type IN ('image','video') AND gallery_model(base_model)
+                    AND needs_check(id,creator_id,creator) ORDER BY created_ms DESC,id DESC
+                    LIMIT 240""",  # noqa: S608 - placeholders only
+                    (*levels, *visible_window(window.day, window.segment)),
+                )
+            )
+
     def cover_models(self, ids: tuple[int, ...]) -> dict[int, tuple[int, ...]]:
         if not ids:
             return {}
@@ -288,12 +359,14 @@ class ArchiveGallery:
         ids = tuple(cover.artwork for cover in covers)
         id_sql = ",".join("?" for _ in ids)
         with self.archive.connection() as db:
+            window.bind_filters(db)
             return {
                 row[0]
                 for row in db.execute(
                     f"""SELECT id FROM metadata WHERE id IN ({id_sql}) AND rating IN ({ratings_sql})
                     AND created_ms>=? AND created_ms<? AND availability='available'
-                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')""",  # noqa: S608
+                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')
+                    AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
                     (*ids, *levels, *visible_window(window.day, window.segment)),
                 )
             }
@@ -312,9 +385,10 @@ class ArchiveGallery:
         params = (*levels, start, end)
         allowed = f"""rating IN ({placeholders}) AND created_ms>=? AND created_ms<?
             AND availability='available' AND creator IS NOT NULL AND creator<>''
-            AND media_type IN ('image','video')"""
+            AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)"""
         with self.archive.connection() as db:
             db.execute("BEGIN")
+            window.bind_filters(db)
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
             row = db.execute(
                 f"""SELECT id, created_ms, creator, media_type, thumbnail IS NOT NULL AS preview
@@ -352,11 +426,13 @@ class ArchiveGallery:
             return None
         placeholders = ",".join("?" for _ in levels)
         with self.archive.connection() as db:
+            window.bind_filters(db)
             row = db.execute(
                 f"""SELECT thumbnail,media_type FROM metadata WHERE id=?
                     AND created_ms>=? AND created_ms<? AND rating IN ({placeholders})
                     AND availability='available' AND thumbnail IS NOT NULL
-                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')""",  # noqa: S608
+                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')
+                    AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
                 (artwork, *visible_window(day, window.segment), *levels),
             ).fetchone()
         if row is None:

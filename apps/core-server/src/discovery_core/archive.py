@@ -5,7 +5,7 @@ import math
 import re
 import sqlite3
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -396,6 +396,7 @@ class Archive:
         *,
         before: tuple[int, int] | None = None,
         limit: int = 50,
+        permitted: Callable[[int, int | None, str | None], bool] | None = None,
     ) -> list[dict[str, object]]:
         if type(limit) is not int or not 1 <= limit <= MAX_PAGE:
             raise ValueError("Limit must be 1–100.")
@@ -407,8 +408,15 @@ class Archive:
         query = f"""SELECT id,created_ms,creator,media_type,rating,thumbnail,availability
           FROM metadata WHERE rating IN ({predicates}) AND media_type IN ('image','video')
           AND availability='available' AND thumbnail IS NOT NULL AND (created_ms,id) < (?,?)
+          AND archive_permitted(id,creator_id,creator)
           ORDER BY created_ms DESC,id DESC LIMIT ?"""  # noqa: S608 - placeholders only
         with self.connection() as db:
+            db.create_function(
+                "archive_permitted",
+                3,
+                permitted or (lambda _id, _author, _name: True),
+                deterministic=True,
+            )
             return [dict(row) for row in db.execute(query, (*levels, *threshold, limit))]
 
     def retention_preview(self, before: date) -> int:

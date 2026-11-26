@@ -1,0 +1,251 @@
+"""Owner-bound, read-only content controls and conservative artwork tag evidence."""
+
+import threading
+import time
+import uuid
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .content_policy import (
+    ArtworkTags,
+    Audience,
+    ContentShape,
+    ProviderID,
+    Rules,
+    SafeLabel,
+    Switches,
+    normalize_artwork_tags,
+    normalize_controls,
+)
+from .social_gateway import SocialError, SocialGateway
+from .state import atomic_write
+
+MAX_FILE = 16 * 1024 * 1024
+MAX_TAGS = 12_000
+BatchKind = Literal["import", "tags"]
+
+
+class TagEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    ids: frozenset[ProviderID] = Field(max_length=512)
+    names: frozenset[SafeLabel] = Field(max_length=512)
+    observed: int = Field(ge=0)
+
+
+class TagCache(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    owner: ProviderID
+    rules: str = Field(pattern=r"^[a-f0-9]{32}$")
+    entries: dict[ProviderID, TagEntry] = Field(max_length=MAX_TAGS)
+
+
+class ContentMirror:
+    def __init__(self, root: Path, gateway: SocialGateway):
+        self.rules_path, self.tags_path = root / "content-controls.json", root / "content-tags.json"
+        self.gateway = gateway
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.required = self.rules_path.exists() or self.rules_path.is_symlink()
+        self.rules, self.tag_cache = self._read()
+        self.serial = uuid.uuid4().hex
+        self.worker: threading.Thread | None = None
+        self.running_for: tuple[int, BatchKind] | None = None
+        self.failed_for: int | None = None
+        self.retry_at = 0.0
+        self.last_kind: BatchKind | None = None
+        self.provider_retry_at = 0.0
+        self.deferred: dict[int, float] = {}
+
+    @staticmethod
+    def _bytes(path: Path) -> bytes:
+        if path.is_symlink():
+            return b""
+        try:
+            with path.open("rb") as file:
+                value = file.read(MAX_FILE + 1)
+            return value if len(value) <= MAX_FILE else b""
+        except OSError:
+            return b""
+
+    def _read(self) -> tuple[Rules | None, dict[int, ArtworkTags]]:
+        try:
+            rules = Rules.model_validate_json(self._bytes(self.rules_path))
+        except ValidationError:
+            return None, {}
+        try:
+            cached = TagCache.model_validate_json(self._bytes(self.tags_path))
+            if (cached.owner, cached.rules) == (rules.owner, rules.generation):
+                return rules, {
+                    ident: ArtworkTags(item.ids, item.names, item.observed)
+                    for ident, item in cached.entries.items()
+                }
+        except ValidationError:
+            pass
+        return rules, {}
+
+    def audience(
+        self,
+        owner: int | None,
+        switches: Switches,
+        ceiling: int,
+    ) -> tuple[Audience, str]:
+        with self.lock:
+            rules = self.rules
+            if rules is None or rules.owner != owner:
+                return Audience(
+                    None, switches, required=self.required or rules is not None
+                ), "unavailable"
+            return (
+                Audience.from_rules(
+                    rules,
+                    switches,
+                    ceiling,
+                    self.tag_cache,
+                    now=int(time.time()),
+                    delayed=frozenset(
+                        ident for ident, until in self.deferred.items() if until > time.monotonic()
+                    ),
+                ),
+                f"{self.serial}:{int(switches.tags)}{int(switches.accounts)}{int(switches.images)}",
+            )
+
+    def status(self, owner: int) -> dict[str, object]:
+        with self.lock:
+            rules = self.rules if self.rules is not None and self.rules.owner == owner else None
+            running = self.running_for
+            return {
+                "imported": rules is not None,
+                "running": running[1] if running and running[0] == owner else None,
+                "failed": self.failed_for == owner,
+                "generation": self.serial if rules is not None else None,
+            }
+
+    def start(
+        self,
+        owner: int,
+        kind: BatchKind,
+        allowed: Callable[[], bool],
+        ids: Sequence[int] = (),
+    ) -> None:
+        with self.lock:
+            if (
+                self.stop.is_set()
+                or self.running_for is not None
+                or time.monotonic() < self.provider_retry_at
+                or self.last_kind == kind
+                and time.monotonic() < self.retry_at
+            ):
+                return
+            self.running_for = (owner, kind)
+            self.failed_for = None
+            self.worker = threading.Thread(
+                target=self._refresh,
+                args=(owner, kind, allowed, tuple(ids)[:240]),
+                daemon=True,
+                name="content-control-refresh",
+            )
+            self.worker.start()
+
+    def _write(self, path: Path, value: BaseModel) -> None:
+        data = value.model_dump_json()
+        if path.is_symlink() or len(data.encode()) + 1 > MAX_FILE:
+            raise ContentShape("snapshot-limit")
+        atomic_write(path, data)
+
+    def _refresh(
+        self, owner: int, kind: BatchKind, allowed: Callable[[], bool], ids: tuple[int, ...]
+    ) -> None:
+        delay = 3.0
+        try:
+            deadline = time.monotonic() + 90
+            if self.stop.is_set() or not allowed():
+                raise ContentShape("owner-changed")
+            rules: Rules | None
+            if kind == "import":
+                raw = self.gateway.content_controls(owner, self.stop, deadline, allowed)
+                rules = normalize_controls(raw, owner, uuid.uuid4().hex, int(time.time()))
+                if not self._authorized(owner, allowed):
+                    raise ContentShape("owner-changed")
+                with self.lock:
+                    self._write(self.rules_path, rules)
+                    self.rules, self.tag_cache, self.serial = rules, {}, uuid.uuid4().hex
+                    self.required = True
+                    self.deferred = {}
+            else:
+                with self.lock:
+                    rules, previous = self.rules, self.tag_cache
+                if rules is None or rules.owner != owner:
+                    raise ContentShape("controls-unavailable")
+                fresh: dict[int, ArtworkTags] = {}
+                missing = []
+                for offset in range(0, len(ids), 12):
+                    batch = ids[offset : offset + 12]
+                    observed = self.gateway.trait_batch(
+                        "tag.getVotableTags", batch, owner, self.stop, deadline, allowed
+                    )
+                    for ident, raw in zip(batch, observed, strict=True):
+                        if (known := normalize_artwork_tags(raw)) is not None:
+                            fresh[ident] = replace(known, observed=int(time.time()))
+                        else:
+                            missing.append(ident)
+                if not self._authorized(owner, allowed):
+                    raise ContentShape("owner-changed")
+                with self.lock:
+                    now = time.monotonic()
+                    retained = {
+                        ident: until for ident, until in self.deferred.items() if until > now
+                    }
+                    self.deferred = dict(
+                        list({**retained, **dict.fromkeys(missing, now + 300)}.items())[-MAX_TAGS:]
+                    )
+                if fresh:
+                    entries = dict(list({**previous, **fresh}.items())[-MAX_TAGS:])
+                    record = TagCache(
+                        owner=owner,
+                        rules=rules.generation,
+                        entries={
+                            ident: TagEntry(
+                                ids=item.ids, names=item.names, observed=item.observed or 0
+                            )
+                            for ident, item in entries.items()
+                        },
+                    )
+                    with self.lock:
+                        if self.rules is not rules:
+                            raise ContentShape("rules-changed")
+                        self._write(self.tags_path, record)
+                        self.tag_cache, self.serial = entries, uuid.uuid4().hex
+        except (SocialError, ContentShape, ValidationError, OSError) as error:
+            if isinstance(error, SocialError):
+                delay = max(delay, error.retry)
+            with self.lock:
+                self.failed_for = owner
+                if isinstance(error, SocialError):
+                    self.provider_retry_at = time.monotonic() + delay
+        finally:
+            with self.lock:
+                self.running_for = None
+                self.retry_at = time.monotonic() + delay
+                self.last_kind = kind
+
+    def _authorized(self, owner: int, allowed: Callable[[], bool]) -> bool:
+        if self.stop.is_set() or not allowed():
+            return False
+        credentials = self.gateway.credential()
+        return credentials is not None and credentials[0] == owner
+
+    @contextmanager
+    def lifecycle(self) -> Iterator[None]:
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.stop.set()
+                worker = self.worker
+            if worker is not None:
+                worker.join(timeout=8)

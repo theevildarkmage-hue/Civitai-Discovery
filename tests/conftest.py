@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import uvicorn
 from discovery_core.app_packages import PackageManager
+from discovery_core.content_mirror import ContentMirror
 from discovery_core.data_http import DataServices
 from discovery_core.identity import SessionState
 from discovery_core.identity_http import BrowserIdentity
@@ -30,6 +31,18 @@ class Harness:
     headers: dict[str, str]
 
 
+def bind_browser_port(sock: socket.socket) -> int:
+    # Port zero can allocate browser-blocked service ports on the Windows runners.
+    for _ in range(64):
+        port = 49152 + secrets.randbelow(16384)
+        try:
+            sock.bind(("127.0.0.1", port))
+            return port
+        except OSError:
+            continue
+    raise RuntimeError("No available high loopback port for the browser harness.")
+
+
 def serve(
     root: Path,
     *,
@@ -38,6 +51,7 @@ def serve(
     tls: bool = False,
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
+    content: ContentMirror | None = None,
     module_factory: Callable[[LocalServices], ModuleRegistry] | None = None,
     media: MediaRelay | None = None,
     package_factory: Callable[[ModuleRegistry], PackageManager] | None = None,
@@ -51,8 +65,7 @@ def serve(
         return approved
 
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+        port = bind_browser_port(sock)
         url = f"{'https' if tls else 'http'}://127.0.0.1:{port}"
         cert, key = self_signed(root) if tls else (None, None)
         network = (
@@ -65,6 +78,8 @@ def serve(
             services = replace(services, identity=identity_factory(url + "/oauth/callback"))
         if data is not None:
             services = replace(services, data=data)
+        if content is not None:
+            services = replace(services, content=content)
         if module_factory is not None:
             services = replace(services, modules=module_factory(services), media=media)
         if package_factory is not None and services.modules is not None:

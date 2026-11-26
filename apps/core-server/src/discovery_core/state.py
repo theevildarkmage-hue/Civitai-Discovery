@@ -71,6 +71,9 @@ class CorePreferences(BaseModel):
     preview_ratings: tuple[Literal["PG", "PG-13", "R", "X", "XXX"], ...] = ("PG", "PG-13")
     port: int = 8907
     collection_hours: Literal[12, 24] = 24
+    apply_account_filters: bool = True
+    apply_artwork_filters: bool = True
+    apply_tag_filters: bool = True
 
     @field_validator("preview_ratings")
     @classmethod

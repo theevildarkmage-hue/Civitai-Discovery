@@ -1,0 +1,111 @@
+from pathlib import Path
+
+import httpx
+import pytest
+from discovery_core.content_mirror import ContentMirror
+from discovery_core.content_policy import (
+    ArtworkTags,
+    Audience,
+    ContentShape,
+    Switches,
+    normalize_controls,
+)
+from discovery_core.social_gateway import SocialGateway
+from social_fixture import OWNER, credentials, envelope
+
+PAYLOAD = {
+    "__v": 2,
+    "hiddenUsers": [{"id": 111, "username": "Quiet User"}],
+    "blockedUsers": [{"id": 112}],
+    "blockedByUsers": [{"id": 113, "username": "Private Creator"}],
+    "hiddenImages": [21, {"id": 29, "hidden": False}],
+    "hiddenImagesImplicit": [
+        {"id": 22, "tagId": 88},
+        {"id": 23, "tagId": 89},
+        {"id": 24, "tagId": 90},
+        {"id": 25},
+        {"id": 26, "tagId": "corrupt"},
+    ],
+    "hiddenTags": [
+        {"id": 88, "name": "Private Topic"},
+        {"id": 89, "name": "Rating Gate", "nsfwLevel": 16, "hidden": False},
+    ],
+}
+
+
+def test_switches_keep_unknown_and_higher_rating_exclusions() -> None:
+    rules = normalize_controls(PAYLOAD, OWNER, "a" * 32, 10)
+    evidence = {
+        30: ArtworkTags(),
+        31: ArtworkTags(frozenset({88})),
+        32: ArtworkTags(
+            names=frozenset({"private topic"}),
+        ),
+    }
+    active = Audience.from_rules(rules, Switches(), 2, evidence)
+    assert not active.allows(30, 111, "Different")
+    assert not active.allows(30, 123, "PRIVATE CREATOR")
+    assert not active.allows(30, None, "No confirmation")
+    assert active.allows(30, 130, "Known OK")
+    assert not active.allows(31, 130, "Known OK")
+    assert not active.allows(32, 130, "Known OK")
+    assert not active.allows(33, 130, "No tags yet")
+    assert active.allows(33, 130, "No tags yet", skip_tags=True)
+
+    paused = Audience.from_rules(rules, Switches(False, False, False), 2, evidence)
+    assert paused.allows(21, 111, "Quiet User")
+    assert paused.allows(22, 111, "Quiet User")
+    assert paused.allows(29, 111, "Quiet User")
+    assert all(not paused.allows(ident, 111, "Quiet User") for ident in (23, 24, 25, 26))
+    tag_only = Audience.from_rules(rules, Switches(False, False, True), 2, evidence)
+    assert 21 not in tag_only.exclusions and 22 in tag_only.exclusions
+    direct_only = Audience.from_rules(rules, Switches(False, True, False), 2, evidence)
+    assert 21 in direct_only.exclusions and 22 not in direct_only.exclusions
+    with pytest.raises(ContentShape):
+        normalize_controls({**PAYLOAD, "blockedByUsers": None}, OWNER, "a" * 32, 10)
+
+
+def test_mirror_persists_empty_evidence_and_preserves_rules_on_denial(tmp_path: Path) -> None:
+    fail = [False]
+    calls: list[str] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        assert request.method == "GET" and "cookie" not in request.headers
+        if fail[0]:
+            return httpx.Response(403)
+        if request.url.path.endswith("getHidden"):
+            return envelope(PAYLOAD)
+        return httpx.Response(200, json=[{"result": {"data": {"json": []}}}])
+
+    wire = SocialGateway(credentials, httpx.MockTransport(provider))
+    mirror = ContentMirror(tmp_path, wire)
+    with mirror.lifecycle():
+        assert mirror.audience(OWNER, Switches(), 2)[0].allows(30, 130, "Safe")
+        mirror.start(OWNER, "import", lambda: True)
+        assert mirror.worker
+        mirror.worker.join(timeout=4)
+        prior = mirror.rules
+        assert prior is not None and prior.owner == OWNER
+        assert not mirror.audience(OWNER, Switches(), 2)[0].allows(30, 130, "Safe")
+        mirror.retry_at = 0
+        mirror.start(OWNER, "tags", lambda: True, [30])
+        assert mirror.worker
+        mirror.worker.join(timeout=4)
+        assert mirror.audience(OWNER, Switches(), 2)[0].allows(30, 130, "Safe")
+        assert not mirror.audience(OWNER + 1, Switches(), 2)[0].allows(30, 130, "Safe")
+        fail[0] = True
+        mirror.retry_at = 0
+        mirror.start(OWNER, "import", lambda: True)
+        assert mirror.worker
+        mirror.worker.join(timeout=4)
+        assert mirror.rules == prior and mirror.status(OWNER)["failed"] is True
+    reopened = ContentMirror(tmp_path, wire)
+    assert reopened.rules == prior and reopened.audience(OWNER, Switches(), 2)[0].allows(
+        30, 130, "Safe"
+    )
+    assert len(calls) == 3
+    reopened.rules_path.write_text('{"broken":true}', encoding="utf-8")
+    assert (
+        not ContentMirror(tmp_path, wire).audience(OWNER, Switches(), 2)[0].allows(30, 130, "Safe")
+    )

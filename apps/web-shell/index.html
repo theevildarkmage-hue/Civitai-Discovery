@@ -143,6 +143,27 @@
               collected in this build.
             </p>
           </fieldset>
+          <fieldset id="account-content-controls" hidden>
+            <legend>Civitai content controls</legend>
+            <div class="content-switches">
+              <label
+                ><input id="apply-account-filters" type="checkbox" /> Exclude
+                hidden and blocked accounts</label
+              >
+              <label
+                ><input id="apply-artwork-filters" type="checkbox" /> Exclude
+                hidden artworks</label
+              >
+              <label
+                ><input id="apply-tag-filters" type="checkbox" /> Apply my tag
+                filters</label
+              >
+            </div>
+            <p id="content-control-status" class="hint" aria-live="polite"></p>
+            <button id="import-content-controls" type="button">
+              Import Civitai content controls
+            </button>
+          </fieldset>
           <div class="actions">
             <button class="action" type="submit">Save settings</button>
             <button class="secondary" type="button" id="reload-settings">

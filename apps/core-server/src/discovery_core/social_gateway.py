@@ -108,6 +108,8 @@ class SocialGateway:
         stop: Event,
         deadline: float,
         allowed: Callable[[], bool],
+        *,
+        body_limit: int = MAX_BODY,
     ) -> object:
         if stop.is_set() or time.monotonic() >= deadline:
             raise SocialError("request-budget")
@@ -149,7 +151,7 @@ class SocialGateway:
                     if (
                         stop.is_set()
                         or time.monotonic() >= deadline
-                        or len(body) + len(part) > MAX_BODY
+                        or len(body) + len(part) > body_limit
                     ):
                         raise SocialError("request-budget")
                     body.extend(part)
@@ -187,6 +189,25 @@ class SocialGateway:
         ):
             return {**value, "nextCursor": None}
         return value
+
+    def content_controls(
+        self,
+        owner: int,
+        stop: Event,
+        deadline: float,
+        allowed: Callable[[], bool],
+    ) -> object:
+        return self._extract(
+            self._wire(
+                "hiddenPreferences.getHidden",
+                {},
+                owner,
+                stop,
+                deadline,
+                allowed,
+                body_limit=16 * 1024 * 1024,
+            )
+        )
 
     def _read(
         self,

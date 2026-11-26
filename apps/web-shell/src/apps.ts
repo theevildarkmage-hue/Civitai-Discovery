@@ -6,6 +6,7 @@ type AppRow = {
   permissions: string[];
 };
 import {
+  appendGalleryWindow,
   galleryMedia,
   renderGallery,
   type GalleryWindow,
@@ -143,9 +144,8 @@ export function createAppPanel(request: RequestJson): () => void {
       const params = new URLSearchParams({
         app_id: app,
         artwork: String(artwork),
-        day: window.day,
-        segment: window.segment,
       });
+      appendGalleryWindow(params, window);
       try {
         const result = await request<Detail>(
           `/api/app-gallery-artwork?${params}`,
@@ -377,6 +377,9 @@ export function createAppPanel(request: RequestJson): () => void {
   document
     .getElementById("app-detail-close")!
     .addEventListener("click", () => details.close());
+  window.addEventListener("discovery-content-change", () => {
+    if (details.open) details.close();
+  });
   details.addEventListener("close", () => {
     ++detailGeneration;
     detailNav.replaceChildren();

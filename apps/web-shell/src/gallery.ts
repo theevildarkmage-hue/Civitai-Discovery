@@ -9,6 +9,14 @@ type PersonalStatus = {
   generation: string | null;
 };
 
+type GateStatus = {
+  needsTags?: boolean;
+  running: "import" | "tags" | null;
+  failed: boolean;
+  queued?: boolean;
+  generation: string | null;
+};
+
 type RecommendationStatus = {
   generation: string | null;
   ready: boolean;
@@ -32,7 +40,11 @@ const viewLabels: Record<View, string> = {
 
 type Segment = "all" | "morning" | "evening";
 
-export type GalleryWindow = { day: string; segment: Segment };
+export type GalleryWindow = {
+  day: string;
+  segment: Segment;
+  model: string | null;
+};
 
 export type GalleryCard = {
   id: number;
@@ -49,14 +61,25 @@ type GalleryPage = GalleryWindow & {
   hasNext: boolean;
   coverage: "missing" | "partial" | "complete";
   cards: GalleryCard[];
+  models: string[];
   personal?: PersonalStatus;
   recommendation?: RecommendationStatus;
+  content?: GateStatus | null;
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
+}
+
+export function appendGalleryWindow(
+  params: URLSearchParams,
+  window: GalleryWindow,
+) {
+  params.set("day", window.day);
+  params.set("segment", window.segment);
+  if (window.model) params.set("model", window.model);
 }
 
 export function galleryMedia(
@@ -66,10 +89,7 @@ export function galleryMedia(
   cover = false,
 ) {
   const params = new URLSearchParams({ app_id: app, artwork: String(id) });
-  if (window) {
-    params.set("day", window.day);
-    params.set("segment", window.segment);
-  }
+  if (window) appendGalleryWindow(params, window);
   if (cover) params.set("cover", "true");
   return `/api/app-media?${params}`;
 }
@@ -180,7 +200,25 @@ export function renderGallery(
   segmentLabel.append(segment);
   const submit = element("button", "Show artists");
   submit.type = "submit";
-  controls.append(dateLabel, segmentLabel, submit);
+  const modelChoice = element("select");
+  modelChoice.className = "gallery-model-choice";
+  const modelLabel = element("label", "Generation model");
+  modelLabel.append(modelChoice);
+  modelLabel.hidden = true;
+  controls.append(dateLabel, segmentLabel, modelLabel, submit);
+
+  function updateModels(selected: string | null, options: string[]): void {
+    const all = element("option", "All models");
+    all.value = "";
+    modelChoice.replaceChildren(all);
+    for (const name of new Set(selected ? [...options, selected] : options)) {
+      const option = element("option", name);
+      option.value = name;
+      modelChoice.append(option);
+    }
+    modelChoice.value = selected ?? "";
+    modelLabel.hidden = options.length === 0 && !selected;
+  }
   const status = element("p");
   status.setAttribute("role", "status");
   const results = element("div");
@@ -201,12 +239,28 @@ export function renderGallery(
   const prepare = element("button", "Prepare recommendations");
   prepare.type = "button";
   recommendations.append(recommendationInfo, prepare);
-  section.append(controls, personalTools, recommendations, status, results);
+  const contentControls = element("div");
+  contentControls.className = "gallery-personal";
+  contentControls.hidden = true;
+  const contentInfo = element("p");
+  contentInfo.setAttribute("role", "status");
+  const checkTags = element("button", "Check artwork tags");
+  checkTags.type = "button";
+  contentControls.append(contentInfo, checkTags);
+  section.append(
+    controls,
+    contentControls,
+    personalTools,
+    recommendations,
+    status,
+    results,
+  );
   let generation = 0;
   let clearCovers: (() => void) | undefined;
   let displayedSignals: string | null = null;
   let poll: number | undefined;
   let recommendationPoll: number | undefined;
+  let tagPoll: number | undefined;
   let activeWindow: GalleryWindow | undefined;
   const personalEndpoint = `/api/app-gallery-personal?app_id=${encodeURIComponent(app)}`;
 
@@ -275,6 +329,82 @@ export function renderGallery(
     }
   });
 
+  function updateContent(data: GateStatus, selected: GalleryWindow): void {
+    contentControls.hidden = false;
+    checkTags.disabled = Boolean(data.running);
+    contentInfo.textContent =
+      data.running === "tags"
+        ? "Checking artwork tags before showing previews."
+        : data.running === "import"
+          ? "Updating your Civitai controls."
+          : data.failed
+            ? "Tag checks could not finish. Unchecked artwork remains hidden."
+            : data.queued === false
+              ? "No additional artwork in this window needs a tag check."
+              : "Tag filtering is on. Discovery hides artwork until its tags are checked.";
+    window.clearTimeout(tagPoll);
+    if (data.running) {
+      tagPoll = window.setTimeout(() => {
+        if (section.isConnected && !section.closest("[hidden]")) {
+          void load(
+            selected.day,
+            selected.segment,
+            0,
+            undefined,
+            selected.model,
+          );
+        }
+      }, 1000);
+    }
+  }
+
+  checkTags.addEventListener("click", async () => {
+    const selected = activeWindow;
+    if (!selected) return;
+    checkTags.disabled = true;
+    try {
+      const params = new URLSearchParams({ app_id: app });
+      appendGalleryWindow(params, selected);
+      const data = await request<GateStatus>(
+        `/api/app-gallery-tags?${params}`,
+        {},
+      );
+      if (section.isConnected && activeWindow === selected) {
+        if (data.queued && !data.running)
+          await load(
+            selected.day,
+            selected.segment,
+            0,
+            undefined,
+            selected.model,
+          );
+        else updateContent(data, selected);
+      }
+    } catch {
+      if (activeWindow === selected) {
+        checkTags.disabled = false;
+        contentInfo.textContent = "Tag checks could not start.";
+      }
+    }
+  });
+
+  const refreshForPolicy = () => {
+    if (section.isConnected && !section.closest("[hidden]")) {
+      void load(date.value, segment.value, 0);
+    }
+  };
+  window.addEventListener("discovery-content-change", refreshForPolicy);
+  const policyLifecycle = new MutationObserver(() => {
+    if (!section.isConnected) {
+      window.removeEventListener("discovery-content-change", refreshForPolicy);
+      policyLifecycle.disconnect();
+    }
+  });
+  queueMicrotask(() => {
+    if (section.parentElement)
+      policyLifecycle.observe(section.parentElement, { childList: true });
+  });
+
   function updateRecommendation(
     current: RecommendationStatus,
     selected: GalleryWindow,
@@ -304,7 +434,13 @@ export function renderGallery(
           !section.closest("[hidden]") &&
           isRecommendation(openView())
         ) {
-          void load(selected.day, selected.segment, 0);
+          void load(
+            selected.day,
+            selected.segment,
+            0,
+            undefined,
+            selected.model,
+          );
         }
       }, 1400);
     }
@@ -320,16 +456,21 @@ export function renderGallery(
       const query = new URLSearchParams({
         app_id: app,
         view,
-        day: selected.day,
-        segment: selected.segment,
       });
+      appendGalleryWindow(query, selected);
       await request<unknown>(`/api/app-gallery-recommendation?${query}`, {});
       if (
         section.isConnected &&
         isRecommendation(openView()) &&
         activeWindow === selected
       ) {
-        await load(selected.day, selected.segment, 0);
+        await load(
+          selected.day,
+          selected.segment,
+          0,
+          undefined,
+          selected.model,
+        );
       }
     } catch {
       if (section.isConnected && activeWindow === selected) {
@@ -345,10 +486,13 @@ export function renderGallery(
     period: string,
     offset: number,
     snapshot?: string,
+    selectedModel: string | null = modelChoice.value || null,
   ) {
     const view = openView();
     window.clearTimeout(poll);
     window.clearTimeout(recommendationPoll);
+    window.clearTimeout(tagPoll);
+    contentControls.hidden = true;
     recommendations.hidden = true;
     activeWindow = undefined;
     personalTools.hidden = view === "popular";
@@ -370,12 +514,18 @@ export function renderGallery(
       offset: String(offset),
     });
     if (day) params.set("day", day);
+    if (selectedModel) params.set("model", selectedModel);
     if (view !== "popular") params.set("view", view);
     if (snapshot) params.set("generation", snapshot);
     try {
       const data = await request<GalleryPage>(`/api/app-gallery?${params}`);
       if (current !== generation || !section.isConnected) return;
-      const selected = { day: data.day, segment: data.segment };
+      const selected = {
+        day: data.day,
+        segment: data.segment,
+        model: data.model,
+      };
+      updateModels(data.model, data.models);
       activeWindow = selected;
       date.value = data.day;
       segment.value = data.segment;
@@ -383,6 +533,7 @@ export function renderGallery(
         displayedSignals = data.personal.generation;
         updatePersonal(data.personal);
       }
+      if (data.content) updateContent(data.content, selected);
       if (data.recommendation)
         updateRecommendation(data.recommendation, selected);
       const coverage = {
@@ -480,6 +631,10 @@ export function renderGallery(
   }
 
   viewChoice.addEventListener(
+    "change",
+    () => void load(date.value, segment.value, 0),
+  );
+  modelChoice.addEventListener(
     "change",
     () => void load(date.value, segment.value, 0),
   );

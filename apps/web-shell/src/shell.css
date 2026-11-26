@@ -591,3 +591,12 @@ input[type="date"] {
 .gallery-personal p {
   margin: 0 0 0.5rem;
 }
+
+.gallery-model-choice {
+  max-inline-size: min(12rem, 100%);
+}
+
+.content-switches {
+  display: grid;
+  gap: 0.55rem;
+}
