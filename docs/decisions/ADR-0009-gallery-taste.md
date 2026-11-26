@@ -1,0 +1,9 @@
+# ADR-0009 — Recommendation scoring separate from provider and archive I/O
+
+Status: pure ordering and weight functions implemented. For You and Emerging are not yet exposed in Daily Gallery.
+
+The pinned v3.0.2 inputs are `day_view_order` and `balance_posting_volume` in `server.py`, `creator_quality_scores` in `discovery/history.py` and `_tag_stats` in `discovery/taste.py`. Earlier collection, provider enrichment, and rendering remain independent. The regression fixtures adapt `foryou_volume_balance.py`, `reaction_weighted_taste.py` and `gallery_views.py`.
+
+The ranker accepts a candidate for each visible creator with the exact artwork to show, reaction and recent-work match components for that artwork, model share, affinity, and an optional known follower count. It keeps the legacy caps and coefficients, preserves each ranking lane through volume spacing, and balances newer discoveries with familiar and emerging creators. Emerging reuses this ordering on the narrowed set. Zero is a known count, exactly 1,000 is not emerging, and unknown or stale counts are not eligible. It never looks up data, invents default follower counts, or makes a provider request.
+
+Next connect the input pipeline. Keep timestamped follower counts separate from private owner taste. Persist distinct positive reaction counts and scoped evidence for tag weights, use the owner’s recent art for recent-style and model scores, and baseline tags for distinctiveness. Select the effective representative before fetching its traits so hidden art cannot affect the visible card. Partial trait coverage gets the quality and affinity fallback in the ranker. Provider denial must not become known-empty trait data. Pin a bounded ranked selection per viewer, date, filters and signal/trait generations through paging, and test expiry and refresh without mixing pages. Only advertise and enable these modes after the provider-to-browser composition is verified.
