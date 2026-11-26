@@ -131,6 +131,20 @@ def test_vault_rejects_tampering_and_colocated_key(tmp_path: Path) -> None:
         auth.vault.load()
 
 
+def test_access_only_provider_requires_relogin_at_expiry(tmp_path: Path) -> None:
+    fake = ProviderFixture(issue_refresh=False)
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    browser = authorize(auth, fake)
+    grant = auth.vault.load().civitai
+    assert grant is not None and grant.refresh is None
+    fake.clock = grant.expires_at - 1
+    assert auth.status(browser).authenticated
+    fake.clock += 1
+    assert auth.status(browser).blocked == "verification-required"
+    assert auth.collection_credential() is None
+    assert fake.refreshes == 0
+
+
 def test_remote_callback_is_exact_and_never_legacy_loopback(tmp_path: Path) -> None:
     network = NetworkPolicy.remote("https://discovery.test", tls=False, port=8907)
     for redirect in ("http://localhost:8765/oauth/callback", "https://other.test/oauth/callback"):

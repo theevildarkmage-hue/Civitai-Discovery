@@ -2,6 +2,7 @@ export const pages = [
   { id: "overview", title: "Workspace" },
   { id: "apps", title: "App Manager" },
   { id: "settings", title: "Settings" },
+  { id: "data", title: "Storage" },
   { id: "diagnostics", title: "Diagnostics" },
 ] as const;
 

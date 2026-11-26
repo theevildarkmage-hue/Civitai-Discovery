@@ -28,7 +28,12 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
         first = client.get("/api/settings").json()
         assert first == {
             "revision": 0,
-            "values": {"theme": "system", "preview_ratings": ["PG", "PG-13"], "port": 8907},
+            "values": {
+                "theme": "system",
+                "preview_ratings": ["PG", "PG-13"],
+                "port": 8907,
+                "collection_hours": 24,
+            },
             "listenerMode": "loopback",
         }
         body = {
@@ -159,5 +164,10 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
         with httpx.Client(base_url=app.url, headers=app.headers, trust_env=False) as client:
             state = client.get("/api/settings").json()
             assert state["revision"] == 1
-            assert state["values"] == {"theme": "dark", "port": 8919, "preview_ratings": ["PG"]}
+            assert state["values"] == {
+                "theme": "dark",
+                "port": 8919,
+                "preview_ratings": ["PG"],
+                "collection_hours": 24,
+            }
             assert client.get("/api/apps").json() == {"optional": [], "safeMode": True}

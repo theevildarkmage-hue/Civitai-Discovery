@@ -150,7 +150,7 @@ class Civitai:
                 "response_type": "code",
                 "client_id": self.client_id,
                 "redirect_uri": self.redirect_uri,
-                "scope": str(SCOPE),
+                "scope": f"openid offline_access {SCOPE}",
                 "state": state,
                 "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()),
                 "code_challenge_method": "S256",
@@ -173,6 +173,8 @@ class Civitai:
         return self._grant(data, None), token(data.get("id_token"), ASSERTION)
 
     def refresh(self, grant: CivitaiGrant) -> CivitaiGrant:
+        if grant.refresh is None:
+            raise IdentityDenied("Civitai requires a new sign-in.")
         data = self.transport.exchange(
             "POST",
             f"{AUTH}/token",
@@ -188,9 +190,10 @@ class Civitai:
         duration = data.get("expires_in", 3600)
         if type(duration) is not int or not 0 < duration <= 86400:
             raise IdentityDenied("The provider grant expires at an unexpected time.")
+        refresh = data.get("refresh_token", existing)
         return CivitaiGrant(
             access=token(data.get("access_token")),
-            refresh=token(data.get("refresh_token", existing)),
+            refresh=None if refresh is None else token(refresh),
             expires_at=int(time.time()) + duration,
         )
 
@@ -208,6 +211,8 @@ class Civitai:
 
     def revoke(self, grant: CivitaiGrant) -> None:
         for kind, value in (("refresh_token", grant.refresh), ("access_token", grant.access)):
+            if value is None:
+                continue
             try:
                 self.transport.exchange(
                     "POST",

@@ -1,6 +1,6 @@
 # P3 — Identity checkpoint and live gate
 
-Gate: BLOCKED on live provider acceptance, not on implementation. The OAuth client, platform session and credential boundary are locally implemented. P4 is not started because the playbook requires the live gate to be resolved before advancing.
+Hosted Supabase acceptance: deferred by the owner. Local identity implementation remains verified and the enrollment security gate is unchanged. P4 independent work is authorized to proceed. Live Civitai provider evidence is recorded below.
 
 ## Locally verified
 
@@ -26,3 +26,7 @@ The owner authorized interactive testing with their signed-in Civitai account an
 1. Resume the existing Development project in Supabase or identify the active non-production branch endpoint if it has moved. Retry the identity challenge against that endpoint and verify that it matches the configured OAuth audience before opening the interactive Civitai flow. The legacy registration and fixed localhost callback are already documented. Do not request tokens, client secrets, or a Supabase service-role credential in chat. Do not revoke the provider grant in the live test when the same user and OAuth client are shared with an existing installation. Revocation remains covered in synthetic tests.
 2. Follow [identity setup](../operations/identity.md) using a fresh data directory and separately protected vault key. Run the consent/return/reconnect/logout test and a browser on a second device via a registered HTTPS callback. If Civitai cannot register that redirect, record the provider result and ask the owner to resolve the remote-auth constraint. Do not swap in an insecure fallback.
 3. Record sanitized live outcomes and continue regression, documentation and commit for P3. Then begin P4. The suite already validates behavior with known synthetic IDs, but is not live OAuth or hosted Edge evidence. P9 still owns the Docker persistence and package matrix.
+
+## Provider-only follow-up
+
+In the signed-in browser, verified the registered localhost redirect, PKCE code redemption, returned ID assertion and successful Civitai UserInfo for a positive numeric account ID. Neither tokens nor personal identifiers were recorded. Zero Supabase calls, and no provider grant revocation. A separate request including offline_access also returned an access token and ID assertion but no refresh grant. Runtime now requests explicit openid and offline_access and treats an access-only grant as valid only until its normal expiry, then requires fresh sign-in. Serialized rotating refresh remains covered by fixtures. Remote registered HTTPS callback and live Supabase enrollment remain separate untested gates.

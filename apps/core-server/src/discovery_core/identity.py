@@ -169,7 +169,9 @@ class Identity:
             raise IdentityDenied("Civitai access is not signed in.")
         if self.civitai_until > now and grant.expires_at > now:
             return record
-        refreshed = grant.expires_at <= now + 120
+        if grant.refresh is None and grant.expires_at <= now:
+            raise IdentityDenied("Civitai requires a new sign-in.")
+        refreshed = grant.refresh is not None and grant.expires_at <= now + 120
         if refreshed:
             record = self._renew_civitai(record, grant)
             grant = record.civitai
@@ -177,7 +179,7 @@ class Identity:
         try:
             member, _ = self.provider.profile(grant)
         except IdentityDenied:
-            if refreshed:
+            if refreshed or grant.refresh is None:
                 raise
             record = self._renew_civitai(record, grant)
             grant = record.civitai
@@ -237,6 +239,29 @@ class Identity:
             self.cloud_until = self.cloud_retry = self.cloud_failures = 0
             return record.civitai, record.cloud
 
+    def collection_credential(self) -> tuple[int, str] | None:
+        """Trusted collection can run after the browser closes, until sign-out or denial."""
+        with self.lock:
+            try:
+                record = self._load()
+                now = int(self.clock())
+                owner = record.owner_id
+                if owner is None or record.civitai is None or record.cloud is None:
+                    return None
+                if self.civitai_retry > now:
+                    return None
+                record = self._civitai(record, now)
+                self._cloud(record, now)
+                if record.civitai is not None:
+                    return owner, record.civitai.access
+            except IdentityUnavailable:
+                self.civitai_retry = int(self.clock()) + 15
+            except IdentityDenied:
+                self._clear_browser()
+            except VaultError:
+                return None
+            return None
+
     def revoke(self, credentials: tuple[CivitaiGrant | None, CloudGrant | None]) -> None:
         civitai, cloud = credentials
         if cloud:
@@ -247,7 +272,7 @@ class Identity:
     def _clear_browser(self) -> None:
         try:
             record = self._load()
-            self._save(record.model_copy(update={"browser_sessions": {}}))
+            self._save(VaultRecord(owner_id=record.owner_id))
         except VaultError:
             return
 

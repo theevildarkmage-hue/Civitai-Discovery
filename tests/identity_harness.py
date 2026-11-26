@@ -15,7 +15,15 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from discovery_core.identity import Identity
-from discovery_core.identity_transport import AUTH, Civitai, DiscoveryEdge, Transport, b64, digest
+from discovery_core.identity_transport import (
+    AUTH,
+    SCOPE,
+    Civitai,
+    DiscoveryEdge,
+    Transport,
+    b64,
+    digest,
+)
 from discovery_core.vault import Vault
 
 EDGE = "https://synthetic-project.supabase.co/functions/v1/community-v1"
@@ -51,6 +59,7 @@ class ProviderFixture:
     civitai_down: bool = False
     denied: bool = False
     refreshes: int = 0
+    issue_refresh: bool = True
     profile_reads: int = 0
     challenge_calls: int = 0
     logout_calls: int = 0
@@ -81,6 +90,7 @@ class ProviderFixture:
         query = parse_qs(urlsplit(authorization).query)
         assert query["code_challenge_method"] == ["S256"]
         assert query["client_id"] == [CLIENT]
+        assert query["scope"] == [f"openid offline_access {SCOPE}"]
         code = secrets.token_urlsafe(32)
         self.codes[code] = (
             query["nonce"][0],
@@ -130,7 +140,7 @@ class ProviderFixture:
             200,
             json={
                 "access_token": ACCESS,
-                "refresh_token": REFRESH,
+                **({"refresh_token": REFRESH} if self.issue_refresh else {}),
                 "id_token": self.synthetic_assertion(nonce),
             },
         )

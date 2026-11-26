@@ -2,6 +2,7 @@
 
 import argparse
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
 from .identity import SessionState
 from .identity_http import (
@@ -26,7 +28,7 @@ from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore
 from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
-PRIVATE_ROUTES = ("/api/settings", "/api/apps", "/api/diagnostics", "/api/recovery")
+PRIVATE_ROUTES = ("/api/settings", "/api/apps", "/api/diagnostics", "/api/recovery", "/api/data")
 MAX_SETTINGS_BYTES = 4096
 
 
@@ -42,6 +44,7 @@ class LocalServices:
     network: NetworkPolicy
     authorize: Callable[[Request], bool] = signed_out
     identity: BrowserIdentity | None = None
+    data: DataServices | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -62,6 +65,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         services.identity.register(
             app, callback=services.identity.identity.provider.redirect_uri != LEGACY_CALLBACK
         )
+    if services.data:
+        register_data(app, services.data, bounded_json)
 
     async def session(request: Request) -> SessionState:
         if services.identity:
@@ -260,7 +265,13 @@ def main() -> None:
                 parser.error(str(error))
         services.recovery.begin(force=args.safe_mode)
         services.diagnostics.append("startup")
-        with legacy_callback_listener(browser):
+        data = DataServices(
+            args.data_dir,
+            services.settings,
+            browser.identity.collection_credential if browser else lambda: None,
+        )
+        services = replace(services, data=data)
+        with legacy_callback_listener(browser), data.running() if browser else nullcontext():
             uvicorn.run(
                 create_app(services),
                 host=network.bind_host,

@@ -115,6 +115,13 @@
               ></span>
             </label>
           </div>
+          <label class="field" for="collection-interval"
+            >Collection interval
+            <select name="collection-interval" id="collection-interval">
+              <option value="12">Every 12 hours</option>
+              <option value="24">Every 24 hours</option>
+            </select>
+          </label>
           <fieldset>
             <legend>Allowed preview ratings</legend>
             <div class="levels">
@@ -132,8 +139,8 @@
               >
             </div>
             <p class="hint">
-              Saved here for the shared filter service. No media is collected in
-              this build.
+              Applied to previews without recollecting metadata. Media is not
+              collected in this build.
             </p>
           </fieldset>
           <div class="actions">
@@ -144,6 +151,85 @@
           </div>
           <p id="settings-message" class="hint" aria-live="polite"></p>
         </form>
+      </section>
+
+      <section id="data" class="panel" aria-labelledby="archive-title" hidden>
+        <p class="eyebrow">Local metadata</p>
+        <h2 id="archive-title">Storage</h2>
+        <p id="archive-status" aria-live="polite">Reading archive…</p>
+        <p id="archive-feedback" class="notice" aria-live="polite"></p>
+        <div class="storage-section">
+          <h3>Collection coverage</h3>
+          <p class="hint">
+            Optional date for backfill. Leave blank to collect recent finished
+            periods.
+          </p>
+          <label class="field" for="archive-day"
+            >Backfill date
+            <input id="archive-day" type="date" />
+          </label>
+          <div class="actions">
+            <button class="action" type="button" data-operation="refresh">
+              Collect or resume
+            </button>
+            <button class="secondary" type="button" data-operation="pause">
+              Pause collection
+            </button>
+          </div>
+          <div id="archive-coverage" class="coverage"></div>
+          <p id="archive-notice" class="hint" hidden></p>
+        </div>
+        <div class="storage-section">
+          <h3>Manual backups</h3>
+          <p class="hint">
+            Backups stay on this device. They exclude OAuth credentials.
+          </p>
+          <button class="action" type="button" data-operation="backup">
+            Create backup
+          </button>
+          <label class="field" for="backup-select"
+            >Saved backup
+            <select id="backup-select">
+              <option value="">Select a local backup</option>
+            </select>
+          </label>
+          <label class="check"
+            ><input id="restore-confirm" type="checkbox" /> Replace the current
+            archive with the selected backup</label
+          >
+          <button class="secondary" type="button" data-operation="restore">
+            Restore backup
+          </button>
+          <label class="check"
+            ><input id="remove-confirm" type="checkbox" /> Permanently delete
+            the selected backup</label
+          >
+          <button
+            class="secondary"
+            type="button"
+            data-operation="delete-backup"
+          >
+            Delete backup
+          </button>
+        </div>
+        <div class="storage-section">
+          <h3>Retention preview</h3>
+          <p class="hint">
+            Records are kept indefinitely. Preview a cutoff without deleting
+            anything.
+          </p>
+          <label class="field" for="retention-day"
+            >Before date
+            <input id="retention-day" type="date" />
+          </label>
+          <button
+            class="secondary"
+            type="button"
+            data-operation="retention-preview"
+          >
+            Preview retention
+          </button>
+        </div>
       </section>
 
       <section id="apps" class="panel" aria-labelledby="apps-title" hidden>

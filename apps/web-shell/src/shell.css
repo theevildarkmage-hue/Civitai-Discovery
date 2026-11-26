@@ -338,3 +338,54 @@ fieldset p {
     display: none;
   }
 }
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-width: 21rem;
+  margin-block: 1rem;
+  font-weight: 650;
+}
+input[type="date"] {
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  padding: 0.4rem 0.7rem;
+  min-height: 2.75rem;
+  width: 100%;
+}
+.storage-section {
+  border-top: 1px solid var(--border);
+  padding-block: 1rem;
+  margin-top: 1rem;
+}
+.storage-section h3 {
+  margin: 0 0 0.3rem;
+  font-size: 1.1rem;
+}
+.storage-section p + button {
+  margin-top: 0.75rem;
+}
+.check {
+  display: flex;
+  gap: 0.55rem;
+  padding-block: 0.5rem;
+  align-items: start;
+}
+.coverage {
+  margin-top: 0.8rem;
+}
+.archive-row {
+  padding: 0.4rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+#archive-feedback:empty {
+  display: none;
+}
+
+#archive-feedback {
+  margin-block: 0.65rem 0;
+}

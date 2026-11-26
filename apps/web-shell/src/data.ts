@@ -1,0 +1,155 @@
+type DataDay = {
+  day: string;
+  feeds: number;
+  complete: number;
+  paused: number;
+  pages: number;
+  dayComplete: boolean;
+};
+type ArchiveState = {
+  records: number;
+  days: DataDay[];
+  backups: string[];
+  notices: string[];
+  collectionActive: boolean;
+};
+
+type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
+
+function control<T extends HTMLElement = HTMLElement>(id: string): T {
+  const item = document.getElementById(id);
+  if (!item) throw new Error("Missing archive control");
+  return item as T;
+}
+
+export function createDataPanel(request: RequestJson): () => void {
+  const panel = control("data");
+  const status = control("archive-status");
+  const feedback = control("archive-feedback");
+  const coverage = control("archive-coverage");
+  const dates = control<HTMLInputElement>("archive-day");
+  const retentionDate = control<HTMLInputElement>("retention-day");
+  const backup = control<HTMLSelectElement>("backup-select");
+  const confirm = control<HTMLInputElement>("restore-confirm");
+  const removeConfirm = control<HTMLInputElement>("remove-confirm");
+  const notice = control("archive-notice");
+  const actions = [
+    ...panel.querySelectorAll<HTMLButtonElement>("button[data-operation]"),
+  ];
+  let loading = false;
+  let busy = false;
+  let timer: number | undefined;
+
+  async function choose(
+    action: string,
+    button: HTMLButtonElement,
+  ): Promise<void> {
+    if (busy) return;
+    (button.closest(".actions") ?? button).after(feedback);
+    const selected = backup.value;
+    if (action === "restore" && (!selected || !confirm.checked)) {
+      feedback.textContent =
+        "Select a backup and confirm that it replaces the current archive.";
+      return;
+    }
+    if (action === "delete-backup" && (!selected || !removeConfirm.checked)) {
+      feedback.textContent =
+        "Confirm permanent deletion of the selected backup.";
+      return;
+    }
+    if (action === "retention-preview" && !retentionDate.value) {
+      feedback.textContent = "Choose a cutoff date.";
+      return;
+    }
+    busy = true;
+    for (const button of actions) button.disabled = true;
+    try {
+      const payload =
+        action === "refresh"
+          ? { day: dates.value || null }
+          : action === "retention-preview"
+            ? { day: retentionDate.value }
+            : action === "restore" || action === "delete-backup"
+              ? { name: selected, confirmation: selected }
+              : {};
+      const result = await request<{
+        queued?: number;
+        paused?: number;
+        backup?: string;
+        matched?: number;
+        restored?: boolean;
+        deleted?: boolean;
+      }>("/api/data", { action, ...payload });
+      if (result.queued !== undefined)
+        feedback.textContent =
+          "Collection queued. Incomplete periods stay visible.";
+      else if (result.paused !== undefined)
+        feedback.textContent = `Paused ${result.paused} feed checkpoints.`;
+      else if (result.backup) feedback.textContent = "Local backup saved.";
+      else if (result.restored) feedback.textContent = "Archive restored.";
+      else if (result.deleted)
+        feedback.textContent =
+          "Backup deleted. The current archive was not changed.";
+      else if (result.matched !== undefined)
+        feedback.textContent = `${result.matched} matching records. Nothing was deleted.`;
+      confirm.checked = false;
+      removeConfirm.checked = false;
+    } catch (error) {
+      feedback.textContent =
+        error instanceof Error ? error.message : "This data action failed.";
+    } finally {
+      for (const button of actions) button.disabled = false;
+      busy = false;
+      await load();
+    }
+  }
+
+  for (const button of actions) {
+    button.addEventListener("click", () => {
+      const action = button.dataset.operation;
+      if (action) void choose(action, button);
+    });
+  }
+
+  async function load(): Promise<void> {
+    if (timer !== undefined) window.clearTimeout(timer);
+    if (panel.hidden || loading) return;
+    loading = true;
+    try {
+      const result = await request<ArchiveState>("/api/data");
+      notice.hidden = result.notices.length === 0;
+      notice.textContent = result.notices.includes("provider-backoff")
+        ? "Civitai asked Discovery to slow down. Collection will retry from its checkpoint."
+        : "Some feeds did not cover the full period. Saved records are kept. Use Collect or resume to retry.";
+      const text = `${result.records.toLocaleString()} metadata records · ${result.collectionActive ? "Collecting" : "Idle"}`;
+      if (status.textContent !== text) status.textContent = text;
+      coverage.replaceChildren();
+      if (!result.days.length) {
+        const message = document.createElement("p");
+        message.textContent = "No collection periods yet.";
+        coverage.append(message);
+      }
+      for (const day of result.days) {
+        const row = document.createElement("p");
+        row.className = "archive-row";
+        row.textContent = `${day.day} · ${day.dayComplete ? "Complete" : "Incomplete"} · ${day.complete}/${day.feeds} feeds · ${day.paused} paused`;
+        coverage.append(row);
+      }
+      const selected = backup.value;
+      backup.replaceChildren(new Option("Select a local backup", ""));
+      for (const [index, file] of result.backups.entries()) {
+        backup.add(
+          new Option(`Backup ${index + 1} · ${file.slice(9, 17)}`, file),
+        );
+      }
+      if (result.backups.includes(selected)) backup.value = selected;
+    } catch {
+      status.textContent = "The local archive is unavailable.";
+    } finally {
+      loading = false;
+      if (!panel.hidden) timer = window.setTimeout(() => void load(), 2_000);
+    }
+  }
+
+  return () => void load();
+}

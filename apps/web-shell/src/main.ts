@@ -1,7 +1,13 @@
 import { buildNavigation, isPageId, pages, type PageId } from "./navigation";
+import { createDataPanel } from "./data";
 
 type Theme = "system" | "dark" | "light";
-type Preferences = { theme: Theme; port: number; preview_ratings: string[] };
+type Preferences = {
+  theme: Theme;
+  port: number;
+  preview_ratings: string[];
+  collection_hours: 12 | 24;
+};
 type Settings = { revision: number; values: Preferences; listenerMode: string };
 type Diagnostics = {
   events: { code: string; at: string }[];
@@ -48,6 +54,7 @@ const reload = element<HTMLButtonElement>("reload-settings");
 const settingsMessage = element("settings-message");
 const theme = element<HTMLSelectElement>("theme");
 const port = element<HTMLInputElement>("port");
+const interval = element<HTMLSelectElement>("collection-interval");
 const portError = element("port-error");
 const safe = element<HTMLButtonElement>("safe-mode");
 const report = element<HTMLButtonElement>("export");
@@ -77,6 +84,7 @@ async function loadSettings(): Promise<void> {
     settings = await request<Settings>("/api/settings");
     theme.value = settings.values.theme;
     port.value = String(settings.values.port);
+    interval.value = String(settings.values.collection_hours);
     for (const input of levelInputs)
       input.checked = settings.values.preview_ratings.includes(input.value);
     applyTheme(settings);
@@ -111,6 +119,7 @@ async function saveSettings(snapshot: Settings): Promise<void> {
         theme: theme.value,
         port: port.valueAsNumber,
         preview_ratings: selected,
+        collection_hours: Number(interval.value),
       },
     });
     applyTheme(settings);
@@ -309,6 +318,7 @@ async function boot(): Promise<void> {
 }
 
 function mountWorkspace(): void {
+  const openData = createDataPanel(request);
   const layout =
     new URLSearchParams(location.search).get("layout") === "stacked"
       ? "stack"
@@ -328,6 +338,7 @@ function mountWorkspace(): void {
       heading?.focus();
     }
     if (active === "settings") void loadSettings();
+    else if (active === "data") openData();
     else if (active === "diagnostics") void loadDiagnostics();
     else if (active === "apps") void loadApps();
   }

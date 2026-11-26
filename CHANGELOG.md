@@ -6,3 +6,4 @@
 - P1: introduced the loopback health shell and repository verification gates.
 - P2: added the responsive workspace, validated settings, fixed-origin HTTPS configuration, local diagnostics and Safe Mode.
 - P3: implemented the protected OAuth and verified identity boundary, tested with local fixtures. Live validation remains pending.
+- P4: added the local SQLite metadata archive, persistent collection, storage dashboard and manual verified snapshots. Updated OAuth to support provider grants without a refresh token.

@@ -1,0 +1,100 @@
+"""User-initiated, validated SQLite snapshots. Credentials are never part of the archive."""
+
+import os
+import sqlite3
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+from .archive import APP_ID, BACKUP_NAME, SCHEMA_VERSION, Archive, ArchiveError
+
+
+class Snapshots:
+    def __init__(self, archive: Archive, root: Path) -> None:
+        self.archive = archive
+        self.root = root
+
+    def names(self) -> list[str]:
+        if not self.root.is_dir():
+            return []
+        files = [
+            p
+            for p in self.root.iterdir()
+            if BACKUP_NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink()
+        ]
+        return [
+            p.name for p in sorted(files, key=lambda p: p.stat().st_mtime_ns, reverse=True)[:50]
+        ]
+
+    def create(self) -> str:
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        name = f"snapshot-{uuid.uuid4().hex}.sqlite"
+        target = self.root / name
+        staging = target.with_suffix(".tmp")
+        fd = os.open(staging, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        try:
+            with (
+                self.archive.writing,
+                self.archive.connection() as current,
+                closing(sqlite3.connect(staging, timeout=1.5)) as snapshot,
+            ):
+                current.backup(snapshot, pages=256)
+                snapshot.execute("PRAGMA journal_mode=DELETE")
+                self._validate(snapshot, self._schema(current))
+            os.replace(staging, target)
+        finally:
+            staging.unlink(missing_ok=True)
+        return name
+
+    def restore(self, name: str, confirmation: str) -> None:
+        if not BACKUP_NAME.fullmatch(name) or confirmation != name:
+            raise ArchiveError("Explicit confirmation of a saved backup is required.")
+        source = self.root / name
+        if source.is_symlink() or not source.is_file():
+            raise ArchiveError("Backup not found.")
+        try:
+            with (
+                self.archive.writing,
+                self.archive.connection() as current,
+                closing(
+                    sqlite3.connect(
+                        source.resolve().as_uri() + "?mode=ro&immutable=1", uri=True, timeout=1.5
+                    )
+                ) as snapshot,
+            ):
+                self._validate(snapshot, self._schema(current))
+                snapshot.backup(current, pages=256)
+        except sqlite3.Error:
+            raise ArchiveError("The backup database could not be validated or restored.") from None
+
+    def remove(self, name: str, confirmation: str) -> None:
+        if not BACKUP_NAME.fullmatch(name) or confirmation != name:
+            raise ArchiveError("Explicit confirmation of a saved backup is required.")
+        target = self.root / name
+        with self.archive.writing:
+            if target.is_symlink() or not target.is_file():
+                raise ArchiveError("Backup not found.")
+            target.unlink()
+
+    @staticmethod
+    def _schema(db: sqlite3.Connection) -> list[tuple[str, str, str]]:
+        return [
+            (row[0], row[1], row[2])
+            for row in db.execute(
+                """SELECT type,name,sql FROM sqlite_schema
+                WHERE sql IS NOT NULL ORDER BY type,name"""
+            )
+        ]
+
+    @classmethod
+    def _validate(cls, db: sqlite3.Connection, expected: list[tuple[str, str, str]]) -> None:
+        db.execute("PRAGMA trusted_schema=OFF")
+        if (
+            db.execute("PRAGMA application_id").fetchone()[0] != APP_ID
+            or db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION
+            or cls._schema(db) != expected
+            or db.execute("PRAGMA integrity_check(1)").fetchone()[0] != "ok"
+            or db.execute("PRAGMA foreign_key_check").fetchone() is not None
+        ):
+            raise ArchiveError("Backup format or integrity check failed.")

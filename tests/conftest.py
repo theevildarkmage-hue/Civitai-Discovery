@@ -5,11 +5,13 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 import uvicorn
+from discovery_core.data_http import DataServices
 from discovery_core.identity_http import BrowserIdentity
 from discovery_core.main import LocalServices, create_app
 from discovery_core.network import NetworkPolicy
@@ -30,6 +32,7 @@ def serve(
     fixtures: bool,
     tls: bool = False,
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
+    data: DataServices | None = None,
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
@@ -49,6 +52,8 @@ def serve(
             services = replace(services, authorize=authorized)
         if identity_factory:
             services = replace(services, identity=identity_factory(url + "/oauth/callback"))
+        if data is not None:
+            services = replace(services, data=data)
         services.recovery.begin()
         services.diagnostics.append("startup")
         server = uvicorn.Server(
@@ -68,7 +73,8 @@ def serve(
             while not server.started and thread.is_alive() and time.monotonic() < deadline:
                 time.sleep(0.02)
             assert server.started, "Owned loopback server not ready"
-            yield Harness(url, services, {"x-test-session": ticket})
+            with data.running() if data is not None else nullcontext():
+                yield Harness(url, services, {"x-test-session": ticket})
         finally:
             server.should_exit = True
             thread.join(timeout=10)

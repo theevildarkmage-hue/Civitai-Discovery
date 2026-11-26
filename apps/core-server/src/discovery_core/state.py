@@ -70,6 +70,7 @@ class CorePreferences(BaseModel):
     theme: Literal["system", "dark", "light"] = "system"
     preview_ratings: tuple[Literal["PG", "PG-13", "R", "X", "XXX"], ...] = ("PG", "PG-13")
     port: int = 8907
+    collection_hours: Literal[12, 24] = 24
 
     @field_validator("preview_ratings")
     @classmethod
