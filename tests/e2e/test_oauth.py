@@ -135,5 +135,6 @@ def test_browser_oauth_and_logout(tmp_path: Path, width: int, height: int, tls: 
         page.get_by_role("button", name="Sign out").click()
         expect(signin).to_be_visible()
         expect(page.get_by_role("navigation")).to_have_count(0)
+        assert page.request.get(app.url + "/api/account/avatar").status == 401
         assert not unexpected, unexpected
         browser.close()

@@ -30,7 +30,7 @@ type CardOptions = {
   avatar?: string;
   indicator?: string;
   openLabel?: string;
-  accountActions?: boolean;
+  accountActions?: (mount: HTMLElement, artwork: number) => void;
   displaySeen?: "show" | "dim" | "hide";
   seenArtwork?: (id: number) => boolean;
   menu?: ReadonlyArray<{ label: string; run: (artwork: Artwork) => void }>;
@@ -304,6 +304,7 @@ export function renderArtworkCard(
   let displayed = card;
   const openCurrent = () => {
     deck.stop();
+    closeAccountActions();
     options.open(
       displayed,
       action,
@@ -337,13 +338,37 @@ export function renderArtworkCard(
   const error = element("span");
   error.className = "artist-error";
   error.setAttribute("role", "status");
+  const inlineActions = element("div");
+  inlineActions.className = "artist-inline-actions";
+  inlineActions.hidden = true;
   const follow = deckButton(
     "Follow or react",
     "Account actions",
     "artist-account",
-    openCurrent,
+    () => {
+      if (!inlineActions.hidden) {
+        closeAccountActions(true);
+        return;
+      }
+      inlineActions.hidden = false;
+      follow.setAttribute("aria-expanded", "true");
+      options.accountActions?.(inlineActions, displayed.id);
+    },
   );
   follow.hidden = !options.accountActions;
+  follow.setAttribute("aria-expanded", "false");
+  function closeAccountActions(focus = false): void {
+    inlineActions.hidden = true;
+    inlineActions.replaceChildren();
+    follow.setAttribute("aria-expanded", "false");
+    if (focus) follow.focus();
+  }
+  inlineActions.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      closeAccountActions(true);
+    }
+  });
   const markerCount = Math.min(card.works, 22);
   const markers = Array.from({ length: markerCount }, (_, i) => {
     const index =
@@ -453,6 +478,7 @@ export function renderArtworkCard(
     )
       return null;
     moving = true;
+    closeAccountActions();
     error.textContent = "";
     try {
       if (!options.navigate) return null;
@@ -495,7 +521,7 @@ export function renderArtworkCard(
     stage.append(menu);
   }
   stats.append(breakdown, activity, info);
-  cell.append(stage, progress, positionPicker, stats, footer);
+  cell.append(stage, progress, positionPicker, stats, inlineActions, footer);
   cell.dataset.seenDisplay = options.displaySeen ?? "show";
   if (card.seenArtwork || card.seen) labelSeen(action, !!card.seenArtwork);
   paint(true);

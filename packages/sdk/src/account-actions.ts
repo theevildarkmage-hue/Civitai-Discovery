@@ -20,6 +20,7 @@ function button(label: string, run: () => void): HTMLButtonElement {
 export function accountActions(
   parent: HTMLElement,
   invoke: (command?: AccountActionCommand) => Promise<AccountActionState>,
+  loadImmediately = false,
 ): void {
   const area = document.createElement("section");
   area.className = "gallery-account-actions";
@@ -65,6 +66,11 @@ export function accountActions(
     command?: AccountActionCommand,
     focus?: string,
   ): Promise<void> {
+    const trigger = document.activeElement;
+    const ownsFocus = () =>
+      document.activeElement === trigger ||
+      document.activeElement === document.body ||
+      area.contains(document.activeElement);
     for (const control of controls.querySelectorAll("button"))
       control.disabled = true;
     status.textContent = command
@@ -78,7 +84,7 @@ export function accountActions(
           ? "Saved to Civitai."
           : "Already set on Civitai."
         : "These controls update your Civitai account.";
-      draw(state, focus ?? "follow");
+      draw(state, ownsFocus() ? (focus ?? "follow") : undefined);
     } catch (error) {
       if (!area.isConnected) return;
       status.textContent =
@@ -86,9 +92,10 @@ export function accountActions(
           ? error.message
           : "Account state could not be read.";
       launch("Reload account actions");
-      controls.querySelector("button")?.focus();
+      if (ownsFocus()) controls.querySelector("button")?.focus();
     }
   }
 
-  launch("Load account actions");
+  if (loadImmediately) void run();
+  else launch("Load account actions");
 }

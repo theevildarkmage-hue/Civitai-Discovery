@@ -1,4 +1,5 @@
 .artist-card {
+  align-self: start;
   overflow: hidden;
   border: 1px solid #4d395e;
   border-radius: 1rem;
@@ -234,6 +235,19 @@
 .artist-footer {
   position: relative;
   padding: 0.54rem 0.65rem;
+}
+.artist-inline-actions {
+  padding: 0.55rem 0.65rem;
+  background: var(--panel);
+  color: var(--text);
+  border-top: 1px solid var(--border);
+}
+.artist-inline-actions .actions {
+  gap: 0.3rem;
+}
+.artist-inline-actions button {
+  min-height: 2rem;
+  padding: 0.2rem 0.45rem;
 }
 .artist-reactions {
   display: flex;

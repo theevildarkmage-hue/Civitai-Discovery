@@ -119,6 +119,35 @@ def test_gallery_actions_use_an_explicit_permitted_transaction(
         page.screenshot(path=screenshots / f"actions-{width}.png")
         page.keyboard.press("Escape")
         expect(page.get_by_role("button", name="Open artwork by DailyTotal")).to_be_focused()
+        artist = page.locator(
+            ".artist-card", has=page.get_by_role("button", name="Open artwork by DailyTotal")
+        )
+        neighbor = page.locator(".artist-card").first
+        resting_height = neighbor.evaluate("card => card.getBoundingClientRect().height")
+        account_toggle = artist.get_by_role("button", name="Follow or react")
+        account_toggle.click()
+        drawer = artist.get_by_role("region", name="Civitai account actions")
+        expect(drawer.get_by_role("button", name="Heart", exact=True)).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        expect(drawer.get_by_role("button", name="Unfollow creator")).to_be_visible()
+        assert provider.writes == ["user.toggleFollow", "reaction.toggle"]
+        page.screenshot(path=screenshots / f"inline-{width}.png")
+        assert (
+            abs(neighbor.evaluate("card => card.getBoundingClientRect().height") - resting_height)
+            <= 1
+        )
+        artist.screenshot(path=screenshots / f"inline-card-{width}.png")
+        drawer.get_by_role("button", name="Unfollow creator").click()
+        if width == 768:
+            expect(drawer.get_by_text("Could not confirm the result.", exact=False)).to_be_visible()
+            assert provider.writes == ["user.toggleFollow", "reaction.toggle", "user.toggleFollow"]
+            drawer.get_by_role("button", name="Reload account actions").click()
+        expect(drawer.get_by_role("button", name="Follow creator", exact=True)).to_be_focused()
+        assert provider.writes == ["user.toggleFollow", "reaction.toggle", "user.toggleFollow"]
+        page.keyboard.press("Escape")
+        expect(drawer).to_have_count(0)
+        expect(account_toggle).to_be_focused()
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_role("button", name="Disable Daily Gallery").click()
         expect(page.get_by_role("button", name="Enable Daily Gallery")).to_be_visible()

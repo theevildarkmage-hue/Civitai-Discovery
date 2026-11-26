@@ -375,6 +375,8 @@ export function createAppPanel(
                 block.social_actions,
                 carousel,
               ),
+            (area, artwork, window) =>
+              accountActions(area, id, artwork, window, request, true),
           );
         } else if (block.kind === "profile") {
           renderProfile(section, id, request);

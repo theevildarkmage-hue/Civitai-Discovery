@@ -124,6 +124,11 @@ export function renderGallery(
     window: GalleryWindow,
     carousel?: ArtworkCarousel,
   ) => void,
+  openAccountActions?: (
+    area: HTMLElement,
+    artwork: number,
+    window: GalleryWindow,
+  ) => void,
 ): void {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
@@ -566,7 +571,10 @@ export function renderGallery(
             element: "li",
             subtitle: data.day,
             indicator: view === "emerging" ? "Emerging" : undefined,
-            accountActions: social,
+            accountActions:
+              social && openAccountActions
+                ? (area, artwork) => openAccountActions(area, artwork, selected)
+                : undefined,
             media: (id, cover) => galleryMedia(app, id, selected, cover),
             navigate: (id, destination) => {
               const query = new URLSearchParams({

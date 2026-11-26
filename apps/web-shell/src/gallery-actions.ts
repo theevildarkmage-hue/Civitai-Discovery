@@ -10,11 +10,18 @@ export function accountActions(
   artwork: number,
   window: GalleryWindow | undefined,
   request: <T>(path: string, body?: unknown) => Promise<T>,
+  loadImmediately = false,
 ): void {
   const params = new URLSearchParams({ app_id: app, artwork: String(artwork) });
   if (window) appendGalleryWindow(params, window);
   else params.set("history", "true");
-  renderAccountActions(parent, (command) =>
-    request<AccountActionState>(`/api/app-gallery-actions?${params}`, command),
+  renderAccountActions(
+    parent,
+    (command) =>
+      request<AccountActionState>(
+        `/api/app-gallery-actions?${params}`,
+        command,
+      ),
+    loadImmediately,
   );
 }
