@@ -1,0 +1,99 @@
+import hashlib
+import io
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+
+import httpx
+from conftest import serve
+from discovery_core.app_packages import PackageManager
+from discovery_core.archive_gallery import ArchiveGallery
+from discovery_core.gallery_seen import SeenStore
+from discovery_core.main import LocalServices
+from discovery_core.modules import ModuleRegistry
+from gallery_fixture import DAY, gallery_fixture
+from playwright.sync_api import expect, sync_playwright
+from social_fixture import OWNER
+
+
+def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path) -> None:
+    archive = gallery_fixture(tmp_path)
+    with archive.write() as db:
+        db.execute("UPDATE metadata SET thumbnail=NULL")
+    store = SeenStore(tmp_path / "seen.sqlite")
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as output:
+        output.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
+    prebuilt = package.getvalue()
+
+    def registry(services: LocalServices) -> ModuleRegistry:
+        return ModuleRegistry(
+            tmp_path,
+            services.settings,
+            services.recovery,
+            lambda _: [],
+            ArchiveGallery(archive),
+            seen=store,
+        )
+
+    with (
+        contextmanager(serve)(
+            tmp_path,
+            fixtures=True,
+            fixture_owner=OWNER,
+            module_factory=registry,
+            package_factory=lambda reg: PackageManager(tmp_path, reg),
+        ) as app,
+        httpx.Client(base_url=app.url, trust_env=False) as api,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": 390, "height": 620}, extra_http_headers=app.headers
+        )
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(error.message))
+        page.goto(app.url)
+        nav = page.get_by_role("navigation")
+        nav.get_by_role("button", name="App Manager").click()
+        page.get_by_text("Manage packages and reviewed releases").click()
+        page.get_by_label("Or choose a .cadapp file").set_input_files(
+            {"name": "daily-gallery.cadapp", "mimeType": "application/zip", "buffer": prebuilt}
+        )
+        page.get_by_label("Package SHA-256").fill(hashlib.sha256(prebuilt).hexdigest())
+        page.get_by_role("button", name="Install or update package").click()
+        page.get_by_role("button", name="Enable Daily Gallery").click()
+        page.get_by_role("button", name="Open Daily Gallery").click()
+        card = page.get_by_role("button", name="Open artwork by NewestTie", exact=True)
+        card.scroll_into_view_if_needed()
+        page.wait_for_timeout(720)  # The dwell threshold is part of the user workflow.
+        assert store.names(OWNER, DAY) == frozenset()
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        expect(card).not_to_be_in_viewport()
+        assert store.names(OWNER, DAY) == frozenset()
+
+        card.scroll_into_view_if_needed()
+        page.wait_for_timeout(720)
+        page.mouse.move(200, 380)
+        page.mouse.wheel(0, 1400)
+        expect(
+            page.get_by_role("button", name="Open artwork by NewestTie, seen", exact=True)
+        ).to_have_count(1)
+        assert "newesttie" in store.names(OWNER, DAY)
+        marks = api.put(
+            "/api/app-gallery-seen",
+            params={"app_id": "daily-gallery", "day": DAY.isoformat()},
+            headers={**app.headers, "Origin": app.url},
+            json={"artworks": [7, 8, 9]},
+        )
+        assert marks.status_code == 200 and marks.json() == {"marked": 0}
+
+        page.reload()
+        page.get_by_role("button", name="Open Daily Gallery").click()
+        seen = page.get_by_role("button", name="Open artwork by NewestTie, seen", exact=True)
+        expect(seen).to_be_visible()
+        screenshots = Path("artifacts/p7/gallery-history")
+        screenshots.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=screenshots / "phone.png", full_page=True)
+        assert not errors
+        browser.close()

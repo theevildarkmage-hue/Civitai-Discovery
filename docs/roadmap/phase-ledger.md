@@ -11,7 +11,7 @@ Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 | P4 — Data | PASSED | R05 R07 R08 R19 R25 | 2026-11-26 | 2026-11-26 / b42e658 |
 | P5 — SDK | PASSED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | 2026-11-26 | fdcc861 |
 | P6 — App Manager | PASSED | R01 R04 R05 R06 R10 R15 R20 R26 R28 | 2026-11-26 | 2026-11-26 / 6d44e46; hosted catalog deferred |
-| P7 — Official apps | IN_PROGRESS | R06 R09 R21 | 2026-11-26 | All five Daily Gallery views locally validated; filter and action parity pending |
+| P7 — Official apps | IN_PROGRESS | R06 R09 R21 | 2026-11-26 | Daily Gallery local checks; Time Machine next, hosted checks deferred |
 | P8 — Migration | NOT_STARTED | R13 R25 | — | — |
 | P9 — Distribution | NOT_STARTED | R02 R10 R15 R16 R17 R24 | — | — |
 | P10 — Transition | NOT_STARTED | R14 R30 | — | — |

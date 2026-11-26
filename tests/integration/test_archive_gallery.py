@@ -62,6 +62,7 @@ def test_gallery_package_requires_separate_capability_and_media_consent() -> Non
         ("gallery.personal", "Personal views require"),
         ("gallery.recommend", "Recommendation views require"),
         ("gallery.actions", "Gallery actions require"),
+        ("gallery.history", "Gallery history requires"),
     ):
         document = spec.model_dump(mode="json")
         document["permissions"].remove(permission)

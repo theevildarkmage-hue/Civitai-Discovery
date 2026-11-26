@@ -13,3 +13,5 @@ Gallery blocks can declare personal_views (followed or new) with separate galler
 For You and Emerging may be declared in personal_views with additional gallery.recommend permission. They require explicit preparation after personal import, return a separate recommendation generation and never expose raw provider traits. Prepared pages expire after 15 minutes and are invalidated by changes in package consent, personal signals, selected window or global ratings.
 
 Gallery blocks may set social_actions with gallery.actions permission. The trusted shell asks for fresh follow/reaction state and submits explicit user choices. Real Civitai SocialWrite is required separately. The broker checks visibility and consent, and never retries an unconfirmed write.
+
+Gallery blocks can declare seen_tracking with gallery.history permission. The shell reports only visible artwork IDs after user-driven scroll dwell. Core resolves creator keys and stores them locally by owner and Chicago day. Prepared taste results read a pinned seen snapshot.

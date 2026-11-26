@@ -4,7 +4,7 @@ import hashlib
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date
 from itertools import islice
@@ -17,6 +17,7 @@ from .archive_gallery import ArchiveGallery, GalleryOrder, GalleryWindow
 from .content_mirror import ContentMirror
 from .content_policy import Audience, Switches
 from .gallery_actions import ActionCommand, GalleryActions, Target
+from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
@@ -49,6 +50,7 @@ class ModuleRegistry:
         *,
         content: ContentMirror | None = None,
         actions: GalleryActions | None = None,
+        seen: SeenStore | None = None,
         filtered_previews: Callable[[int, Audience], list[dict[str, object]]] | None = None,
     ) -> None:
         self.root = root
@@ -60,6 +62,7 @@ class ModuleRegistry:
         self.recommendations = recommendations
         self.content = content
         self.actions = actions
+        self.seen = seen
         self.filtered_previews = filtered_previews
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
@@ -257,6 +260,68 @@ class ModuleRegistry:
                 content.start(owner, "tags", allowed, ids)
             return {"queued": bool(ids), **content.status(owner)}
 
+    def _has_seen(self, app: str, viewer: SessionState | None) -> bool:
+        package = self.packages[app]
+        return (
+            self.seen is not None
+            and viewer is not None
+            and viewer.authenticated
+            and viewer.owner_id is not None
+            and "gallery.history" in package.permissions
+            and any(block.kind == "gallery" and block.seen_tracking for block in package.screen)
+        )
+
+    def _seen_set(self, app: str, viewer: SessionState | None, day: date) -> frozenset[str]:
+        if (
+            self.seen is None
+            or viewer is None
+            or viewer.owner_id is None
+            or not self._has_seen(app, viewer)
+        ):
+            return frozenset()
+        return self.seen.names(viewer.owner_id, day)
+
+    def mark_gallery_seen(
+        self,
+        app: str,
+        window: GalleryWindow,
+        artworks: Sequence[int],
+        viewer: SessionState,
+    ) -> int:
+        if (
+            self.seen is None
+            or viewer.owner_id is None
+            or window.day is None
+            or len(artworks) > MAX_MARK
+        ):
+            raise ModuleUnavailable("Gallery history is unavailable.")
+        with self.lock:
+            gallery, _ = self._gallery_for(app)
+            if not self._has_seen(app, viewer):
+                raise ModuleUnavailable("Gallery history is unavailable.")
+            names = gallery.visible_creators(
+                self._scoped_window(window, viewer),
+                self.settings.read().core.preview_ratings,
+                artworks,
+            )
+            return self.seen.mark(viewer.owner_id, window.day, names)
+
+    def _decorate_seen(
+        self,
+        app: str,
+        viewer: SessionState | None,
+        result: dict[str, object],
+    ) -> dict[str, object]:
+        if not self._has_seen(app, viewer):
+            return result
+        seen = self._seen_set(app, viewer, date.fromisoformat(str(result["day"])))
+        cards = result.get("cards")
+        if isinstance(cards, list):
+            result["cards"] = [
+                {**row, "seen": str(row.get("creator", "")).casefold() in seen} for row in cards
+            ]
+        return result
+
     def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:
         if not self._enabled(app) or self.archive_gallery is None:
             raise ModuleUnavailable("App gallery is unavailable.")
@@ -351,7 +416,14 @@ class ModuleRegistry:
                     except ModuleUnavailable:
                         return False
 
-            service.begin(scope, snap, viewer.owner_name, allowed)
+            assert scope.window.day is not None
+            service.begin(
+                scope,
+                snap,
+                viewer.owner_name,
+                allowed,
+                self._seen_set(app, viewer, scope.window.day),
+            )
 
     def gallery(
         self,
@@ -376,7 +448,11 @@ class ModuleRegistry:
                 else None
             )
             if view is None:
-                return {**gallery.popular(window, ratings, offset, media), "content": content}
+                return self._decorate_seen(
+                    app,
+                    viewer,
+                    {**gallery.popular(window, ratings, offset, media), "content": content},
+                )
             if viewer is None or not viewer.authenticated or viewer.owner_id is None:
                 raise ModuleUnavailable("Personal gallery is unavailable.")
             social = self._personal_for(app, view)
@@ -387,7 +463,9 @@ class ModuleRegistry:
                     raise ModuleUnavailable("Recommendations are unavailable.")
                 result = gallery.popular(window, ratings, offset, media, metadata_only=True)
                 if snap is None:
-                    return {**result, "personal": status, "content": content}
+                    return self._decorate_seen(
+                        app, viewer, {**result, "personal": status, "content": content}
+                    )
                 scope = Scope(
                     app,
                     self._approval(self.packages[app]),
@@ -402,14 +480,18 @@ class ModuleRegistry:
                     )
                 except RecommendationOutdated as error:
                     raise GalleryOutdated("Prepared recommendations changed.") from error
-                return {
-                    **result,
-                    "cards": cards,
-                    "hasNext": has_next,
-                    "personal": status,
-                    "recommendation": recommendation,
-                    "content": content,
-                }
+                return self._decorate_seen(
+                    app,
+                    viewer,
+                    {
+                        **result,
+                        "cards": cards,
+                        "hasNext": has_next,
+                        "personal": status,
+                        "recommendation": recommendation,
+                        "content": content,
+                    },
+                )
             if (
                 generation is not None
                 and generation != status["generation"]
@@ -428,7 +510,9 @@ class ModuleRegistry:
                     viewer.owner_name,
                 ),
             )
-            return {**result, "personal": status, "content": content}
+            return self._decorate_seen(
+                app, viewer, {**result, "personal": status, "content": content}
+            )
 
     def gallery_action(
         self,
@@ -565,6 +649,7 @@ class ModuleRegistry:
             for block in package.screen:
                 rendered = block.model_dump(mode="json")
                 if block.kind == "gallery":
+                    rendered["seen_tracking"] = block.seen_tracking and self._has_seen(app, viewer)
                     rendered["social_actions"] = (
                         block.social_actions
                         and self.actions is not None

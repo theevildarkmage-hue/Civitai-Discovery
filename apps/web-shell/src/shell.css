@@ -613,3 +613,8 @@ input[type="date"] {
   background: var(--accent);
   color: var(--accent-text);
 }
+
+.seen-badge {
+  color: var(--muted);
+  font-size: 0.8rem;
+}

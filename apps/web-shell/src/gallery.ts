@@ -1,3 +1,5 @@
+import { labelSeen, watchSeen } from "./gallery-seen";
+
 export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
 
@@ -44,6 +46,7 @@ export type GalleryWindow = {
   day: string;
   segment: Segment;
   model: string | null;
+  selectedModels: string[];
 };
 
 export type GalleryCard = {
@@ -53,6 +56,7 @@ export type GalleryCard = {
   hasMedia: boolean;
   reactions: number;
   works: number;
+  seen?: boolean;
 };
 
 type GalleryPage = GalleryWindow & {
@@ -79,7 +83,7 @@ export function appendGalleryWindow(
 ) {
   params.set("day", window.day);
   params.set("segment", window.segment);
-  if (window.model) params.set("model", window.model);
+  window.selectedModels.forEach((model) => params.append("model", model));
 }
 
 export function galleryMedia(
@@ -164,6 +168,7 @@ function watchCovers(
 export function renderGallery(
   section: HTMLElement,
   views: PersonalView[],
+  trackSeen: boolean,
   app: string,
   request: <T>(path: string, body?: unknown) => Promise<T>,
   open: (card: GalleryCard, window: GalleryWindow) => void,
@@ -202,22 +207,33 @@ export function renderGallery(
   submit.type = "submit";
   const modelChoice = element("select");
   modelChoice.className = "gallery-model-choice";
+  modelChoice.multiple = true;
+  modelChoice.size = 3;
   const modelLabel = element("label", "Generation model");
+  modelChoice.setAttribute("title", "Choose one or more generation models");
   modelLabel.append(modelChoice);
   modelLabel.hidden = true;
   controls.append(dateLabel, segmentLabel, modelLabel, submit);
 
-  function updateModels(selected: string | null, options: string[]): void {
+  function currentModels(): string[] {
+    return [...modelChoice.selectedOptions]
+      .map((option) => option.value)
+      .filter(Boolean)
+      .slice(0, 8);
+  }
+
+  function updateModels(selected: string[], options: string[]): void {
     const all = element("option", "All models");
     all.value = "";
+    all.selected = selected.length === 0;
     modelChoice.replaceChildren(all);
-    for (const name of new Set(selected ? [...options, selected] : options)) {
+    for (const name of new Set([...options, ...selected])) {
       const option = element("option", name);
       option.value = name;
+      option.selected = selected.includes(name);
       modelChoice.append(option);
     }
-    modelChoice.value = selected ?? "";
-    modelLabel.hidden = options.length === 0 && !selected;
+    modelLabel.hidden = options.length === 0 && selected.length === 0;
   }
   const status = element("p");
   status.setAttribute("role", "status");
@@ -257,6 +273,7 @@ export function renderGallery(
   );
   let generation = 0;
   let clearCovers: (() => void) | undefined;
+  let stopSeen: (() => void) | undefined;
   let displayedSignals: string | null = null;
   let poll: number | undefined;
   let recommendationPoll: number | undefined;
@@ -351,7 +368,7 @@ export function renderGallery(
             selected.segment,
             0,
             undefined,
-            selected.model,
+            selected.selectedModels,
           );
         }
       }, 1000);
@@ -376,7 +393,7 @@ export function renderGallery(
             selected.segment,
             0,
             undefined,
-            selected.model,
+            selected.selectedModels,
           );
         else updateContent(data, selected);
       }
@@ -397,6 +414,7 @@ export function renderGallery(
   const policyLifecycle = new MutationObserver(() => {
     if (!section.isConnected) {
       window.removeEventListener("discovery-content-change", refreshForPolicy);
+      stopSeen?.();
       policyLifecycle.disconnect();
     }
   });
@@ -439,7 +457,7 @@ export function renderGallery(
             selected.segment,
             0,
             undefined,
-            selected.model,
+            selected.selectedModels,
           );
         }
       }, 1400);
@@ -469,7 +487,7 @@ export function renderGallery(
           selected.segment,
           0,
           undefined,
-          selected.model,
+          selected.selectedModels,
         );
       }
     } catch {
@@ -486,7 +504,7 @@ export function renderGallery(
     period: string,
     offset: number,
     snapshot?: string,
-    selectedModel: string | null = modelChoice.value || null,
+    selectedModels: string[] = currentModels(),
   ) {
     const view = openView();
     window.clearTimeout(poll);
@@ -505,6 +523,7 @@ export function renderGallery(
         view === "popular" ? previousHeading : viewLabels[view];
     const current = ++generation;
     clearCovers?.();
+    stopSeen?.();
     status.textContent = "Loading artists…";
     results.setAttribute("aria-busy", "true");
     results.replaceChildren();
@@ -514,7 +533,7 @@ export function renderGallery(
       offset: String(offset),
     });
     if (day) params.set("day", day);
-    if (selectedModel) params.set("model", selectedModel);
+    selectedModels.forEach((model) => params.append("model", model));
     if (view !== "popular") params.set("view", view);
     if (snapshot) params.set("generation", snapshot);
     try {
@@ -524,8 +543,9 @@ export function renderGallery(
         day: data.day,
         segment: data.segment,
         model: data.model,
+        selectedModels: data.selectedModels,
       };
-      updateModels(data.model, data.models);
+      updateModels(data.selectedModels, data.models);
       activeWindow = selected;
       date.value = data.day;
       segment.value = data.segment;
@@ -552,6 +572,7 @@ export function renderGallery(
               : `No artists match this window and your global filters. ${coverage}`;
       const cards = element("ol");
       const sources = new Map<HTMLElement, string>();
+      const unseen = new Map<HTMLElement, number>();
       cards.className = "gallery-cards";
       cards.start = data.offset + 1;
       for (const card of data.cards) {
@@ -577,12 +598,21 @@ export function renderGallery(
         );
         activity.className = "gallery-activity";
         action.append(preview, title, activity);
+        if (card.seen) labelSeen(action);
+        else if (trackSeen) unseen.set(action, card.id);
         action.addEventListener("click", () => open(card, selected));
         cell.append(action);
         cards.append(cell);
       }
       if (data.cards.length) results.append(cards);
       if (sources.size) clearCovers = watchCovers(section, sources);
+      if (trackSeen) {
+        const seenQuery = new URLSearchParams({ app_id: app });
+        appendGalleryWindow(seenQuery, selected);
+        stopSeen = watchSeen(unseen, (artworks) =>
+          request(`/api/app-gallery-seen?${seenQuery}`, { artworks }),
+        );
+      }
       const pages = element("div");
       pages.className = "actions";
       function pageButton(title: string, next: number) {

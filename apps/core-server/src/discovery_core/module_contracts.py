@@ -14,6 +14,7 @@ Permission = Literal[
     "gallery.personal",
     "gallery.recommend",
     "gallery.actions",
+    "gallery.history",
     "archive.media",
     "events.publish",
     "events.subscribe",
@@ -48,6 +49,7 @@ class GalleryBlock(Spec):
     media: bool = False
     personal_views: tuple[PersonalView, ...] = Field(default=(), max_length=4)
     social_actions: bool = False
+    seen_tracking: bool = False
 
 
 class LinkBlock(Spec):
@@ -79,7 +81,7 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=10)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=11)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
@@ -124,6 +126,12 @@ class ModulePackage(Spec):
             ):
                 raise ValueError("Gallery actions require separate write permission.")
             if (
+                block.kind == "gallery"
+                and block.seen_tracking
+                and "gallery.history" not in self.permissions
+            ):
+                raise ValueError("Gallery history requires separate permission.")
+            if (
                 block.kind in ("archive", "gallery")
                 and block.media
                 and "archive.media" not in self.permissions
@@ -137,7 +145,7 @@ class ModulePackage(Spec):
 class ModuleCommand(Spec):
     op: Literal["enable", "disable", "settings", "publish"]
     app: AppId
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=10)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=11)
     compact: bool | None = None
     topic: Capability | None = None
 

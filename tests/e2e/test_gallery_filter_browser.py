@@ -85,6 +85,23 @@ def test_generation_model_applies_to_cover_counts_and_carousel(tmp_path: Path) -
             )
             assert result.status_code == 404
         page.keyboard.press("Escape")
+
+        selector.select_option(["Illustrious", "YuE2-3B"])
+        expect(page.locator(".gallery-card")).to_have_count(1)
+        expect(page.get_by_text("120 reactions", exact=False)).to_be_visible()
+        results = client.get(
+            "/api/app-gallery",
+            params=[
+                ("app_id", "daily-gallery"),
+                ("day", DAY.isoformat()),
+                ("model", "YuE2-3B"),
+                ("model", "Illustrious"),
+            ],
+            headers=app.headers,
+        ).json()
+        assert results["selectedModels"] == ["Illustrious", "YuE2-3B"]
+        assert results["cards"][0]["id"] == 2 and results["cards"][0]["works"] == 2
+        page.screenshot(path=target / "tablet-multiple.png", full_page=True)
         selector.select_option("")
         expect(page.locator(".gallery-card")).to_have_count(12)
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")

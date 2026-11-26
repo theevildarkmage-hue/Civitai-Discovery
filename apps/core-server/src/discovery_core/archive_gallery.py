@@ -24,15 +24,21 @@ MAX_OFFSET = 12_000
 class GalleryWindow:
     day: date | None
     segment: Segment
-    model: str | None = None
+    model: str | tuple[str, ...] | None = None
     audience: Audience | None = field(default=None, compare=False, repr=False)
     policy_key: str = ""
 
+    @property
+    def selected_models(self) -> tuple[str, ...]:
+        if isinstance(self.model, str):
+            return (self.model,)
+        return tuple(sorted(set(self.model or ())))
+
     def resolved(self, day: date) -> GalleryWindow:
-        return replace(self, day=day)
+        return replace(self, day=day, model=self.selected_models)
 
     def bind_filters(self, db: sqlite3.Connection) -> None:
-        audience, model = self.audience, self.model
+        audience, model = self.audience, self.selected_models
 
         def permitted(ident: int, author: int | None, name: str | None) -> bool:
             return audience is None or audience.allows(ident, author, name)
@@ -141,7 +147,8 @@ class ArchiveGallery:
             response: dict[str, object] = {
                 "day": day.isoformat(),
                 "segment": window.segment,
-                "model": window.model,
+                "model": window.selected_models[0] if len(window.selected_models) == 1 else None,
+                "selectedModels": list(window.selected_models),
                 "models": [],
                 "offset": offset,
                 "pageSize": PAGE_SIZE,
@@ -414,6 +421,36 @@ class ArchiveGallery:
             "newer": neighbors[0],
             "older": neighbors[1],
         }
+
+    def visible_creators(
+        self,
+        window: GalleryWindow,
+        ratings: Sequence[str],
+        artworks: Sequence[int],
+    ) -> tuple[str, ...]:
+        day = window.day
+        if (
+            day is None
+            or not date(2000, 1, 1) <= day <= datetime.now(CHICAGO).date()
+            or not artworks
+            or not ratings
+        ):
+            return ()
+        levels = tuple(dict.fromkeys(LEVELS[rating] for rating in ratings))
+        holes = ",".join("?" for _ in levels)
+        ids = ",".join("?" for _ in artworks)
+        with self.archive.connection() as db:
+            window.bind_filters(db)
+            return tuple(
+                row[0]
+                for row in db.execute(
+                    f"""SELECT DISTINCT creator FROM metadata WHERE id IN ({ids})
+                    AND rating IN ({holes}) AND created_ms>=? AND created_ms<? AND availability='available'
+                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')
+                    AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
+                    (*artworks, *levels, *visible_window(day, window.segment)),
+                )
+            )
 
     def action_target(
         self, window: GalleryWindow, ratings: Sequence[str], artwork: int

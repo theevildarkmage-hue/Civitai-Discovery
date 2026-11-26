@@ -34,6 +34,7 @@ type ScreenBlock =
       title: string;
       personal_views: PersonalView[];
       social_actions: boolean;
+      seen_tracking: boolean;
     }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
@@ -51,6 +52,7 @@ type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
   "gallery.recommend": "Prepare artist recommendations from read-only activity",
+  "gallery.history": "Remember artists you scroll past, on this device",
   "gallery.actions": "Follow creators and set reactions when you choose",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
@@ -346,6 +348,7 @@ export function createAppPanel(request: RequestJson): () => void {
           renderGallery(
             section,
             block.personal_views,
+            block.seen_tracking,
             id,
             request,
             (card, window) =>

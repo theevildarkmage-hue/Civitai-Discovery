@@ -81,5 +81,5 @@ def model_labels(raw: str | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(choices[0])) if len(choices) == 1 else (label,)
 
 
-def matches_model(value: str | None, requested: str | None) -> bool:
-    return requested is None or requested in model_labels(value)
+def matches_model(value: str | None, requested: tuple[str, ...]) -> bool:
+    return not requested or not set(model_labels(value)).isdisjoint(requested)

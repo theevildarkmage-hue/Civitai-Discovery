@@ -103,6 +103,11 @@
           "default": false,
           "title": "Social Actions",
           "type": "boolean"
+        },
+        "seen_tracking": {
+          "default": false,
+          "title": "Seen Tracking",
+          "type": "boolean"
         }
       },
       "required": [
@@ -242,6 +247,7 @@
           "gallery.personal",
           "gallery.recommend",
           "gallery.actions",
+          "gallery.history",
           "archive.media",
           "events.publish",
           "events.subscribe",
@@ -250,7 +256,7 @@
         ],
         "type": "string"
       },
-      "maxItems": 10,
+      "maxItems": 11,
       "title": "Permissions",
       "type": "array"
     },

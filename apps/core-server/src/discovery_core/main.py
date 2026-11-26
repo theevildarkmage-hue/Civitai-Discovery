@@ -6,12 +6,13 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
+from typing import Annotated
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .action_transport import ActionWire
@@ -23,6 +24,7 @@ from .content_mirror import ContentMirror
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
 from .gallery_actions import ActionCommand, ActionRejected, ActionUncertain, GalleryActions
+from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
 from .identity_http import (
     CALLBACK_PATH,
@@ -52,6 +54,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-personal",
     "/api/app-gallery-tags",
     "/api/app-gallery-actions",
+    "/api/app-gallery-seen",
     "/api/content-controls",
     "/api/app-gallery-recommendation",
     "/api/app-media",
@@ -61,6 +64,20 @@ PRIVATE_ROUTES = (
     "/api/data",
 )
 MAX_SETTINGS_BYTES = 4096
+
+
+ModelQuery = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=200)]] | None,
+    Query(max_length=8),
+]
+
+
+class SeenUpdate(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    artworks: tuple[Annotated[int, Field(gt=0, le=2**53 - 1)], ...] = Field(
+        min_length=1,
+        max_length=MAX_MARK,
+    )
 
 
 def signed_out(_: Request) -> bool:
@@ -258,7 +275,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         app_id: str,
         day: date | None = None,
         segment: Segment = "all",
-        model: str | None = Query(default=None, min_length=1, max_length=200),
+        model: ModelQuery = None,
         offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
         view: PersonalView | None = None,
         generation: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
@@ -269,7 +286,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         try:
             return registry.gallery(
                 app_id,
-                GalleryWindow(day, segment, model),
+                GalleryWindow(day, segment, tuple(model or ())),
                 offset,
                 view,
                 request.state.discovery_viewer,
@@ -330,14 +347,16 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         app_id: str,
         day: date | None = None,
         segment: Segment = "all",
-        model: str | None = Query(default=None, min_length=1, max_length=200),
+        model: ModelQuery = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App gallery is unavailable.")
         try:
             return registry.prepare_gallery_tags(
-                app_id, GalleryWindow(day, segment, model), request.state.discovery_viewer
+                app_id,
+                GalleryWindow(day, segment, tuple(model or ())),
+                request.state.discovery_viewer,
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="App gallery is unavailable.") from None
@@ -351,14 +370,17 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         view: PlanView,
         day: date | None = None,
         segment: Segment = "all",
-        model: str | None = Query(default=None, min_length=1, max_length=200),
+        model: ModelQuery = None,
     ) -> dict[str, bool]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Recommendations are unavailable.")
         try:
             registry.prepare_gallery(
-                app_id, GalleryWindow(day, segment, model), view, request.state.discovery_viewer
+                app_id,
+                GalleryWindow(day, segment, tuple(model or ())),
+                view,
+                request.state.discovery_viewer,
             )
             return {"accepted": True}
         except ModuleUnavailable:
@@ -375,7 +397,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date,
         artwork: int,
         segment: Segment = "all",
-        model: str | None = Query(default=None, min_length=1, max_length=200),
+        model: ModelQuery = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork <= 2**53 - 1:
@@ -390,7 +412,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             return await run_in_threadpool(
                 registry.gallery_action,
                 app_id,
-                GalleryWindow(day, segment, model),
+                GalleryWindow(day, segment, tuple(model or ())),
                 artwork,
                 request.state.discovery_viewer,
                 command,
@@ -410,6 +432,32 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 status_code=503, detail="Account state could not be read."
             ) from None
 
+    @app.put("/api/app-gallery-seen")
+    async def gallery_seen(
+        request: Request,
+        app_id: str,
+        day: date,
+        segment: Segment = "all",
+        model: ModelQuery = None,
+    ) -> dict[str, int]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Gallery history is unavailable.")
+        try:
+            update = SeenUpdate.model_validate_json(await bounded_json(request))
+            saved = await run_in_threadpool(
+                registry.mark_gallery_seen,
+                app_id,
+                GalleryWindow(day, segment, tuple(model or ())),
+                update.artworks,
+                request.state.discovery_viewer,
+            )
+            return {"marked": saved}
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Invalid gallery history update.") from None
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="Gallery history is unavailable.") from None
+
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(
         request: Request,
@@ -417,14 +465,17 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date,
         artwork: int,
         segment: Segment = "all",
-        model: str | None = Query(default=None, min_length=1, max_length=200),
+        model: ModelQuery = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork < 2**63:
             raise HTTPException(status_code=404, detail="Artwork is unavailable.")
         try:
             return registry.gallery_artwork(
-                app_id, GalleryWindow(day, segment, model), artwork, request.state.discovery_viewer
+                app_id,
+                GalleryWindow(day, segment, tuple(model or ())),
+                artwork,
+                request.state.discovery_viewer,
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Artwork is unavailable.") from None
@@ -436,13 +487,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         artwork: int,
         day: date | None = None,
         segment: Segment = "all",
-        model: str | None = Query(default=None, min_length=1, max_length=200),
+        model: ModelQuery = None,
         cover: bool = False,
     ) -> Response:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or not 0 < artwork < 2**63 or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App media is unavailable.")
-        window = GalleryWindow(day, segment, model) if day is not None else None
+        window = GalleryWindow(day, segment, tuple(model or ())) if day is not None else None
         if window is None and (cover or model is not None):
             raise HTTPException(status_code=404, detail="App media is unavailable.")
         try:
@@ -617,6 +668,7 @@ def main() -> None:
             recommendations,
             content=content,
             actions=actions,
+            seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
             filtered_previews=lambda count, audience: data.archive.previews(
                 services.settings.read().core.preview_ratings,
                 limit=count,

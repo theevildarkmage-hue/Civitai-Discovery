@@ -231,6 +231,7 @@ def prepare_candidates(
     scope: Scope,
     signals: SocialSnapshot,
     owner_name: str | None,
+    seen: frozenset[str],
 ) -> tuple[list[Candidate], bool]:
     reacted = context.sample(reactions=REACTIONS)
     recent = context.sample(userId=scope.owner, publishedOnly=True, includeBaseModel=True)
@@ -322,6 +323,7 @@ def prepare_candidates(
                 affinity,
                 author in signals.followed,
                 own,
+                cover.key in seen,
             )
         )
     return candidates, partial
@@ -351,6 +353,7 @@ class Recommendations:
         signals: SocialSnapshot,
         owner_name: str | None,
         allowed: Callable[[], bool],
+        seen: frozenset[str] = frozenset(),
     ) -> None:
         with self.lock:
             if self.stop.is_set() or self.in_progress is not None or self.clock() < self.retry_at:
@@ -359,7 +362,7 @@ class Recommendations:
             self.failed = None
             self.worker = threading.Thread(
                 target=self._prepare,
-                args=(scope, signals, owner_name, allowed),
+                args=(scope, signals, owner_name, allowed, seen),
                 daemon=True,
                 name="gallery-recommendations",
             )
@@ -371,6 +374,7 @@ class Recommendations:
         signals: SocialSnapshot,
         owner_name: str | None,
         allowed: Callable[[], bool],
+        seen: frozenset[str],
     ) -> None:
         delay = 15.0
         try:
@@ -386,6 +390,7 @@ class Recommendations:
                     scope,
                     signals,
                     owner_name,
+                    seen,
                 )
                 if rows
                 else ([], False)
