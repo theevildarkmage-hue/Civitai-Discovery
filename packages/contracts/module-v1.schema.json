@@ -177,6 +177,33 @@
       "title": "LinkBlock",
       "type": "object"
     },
+    "ProfileBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "profile",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "social_actions": {
+          "default": false,
+          "title": "Social Actions",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "ProfileBlock",
+      "type": "object"
+    },
     "SummaryJob": {
       "additionalProperties": false,
       "properties": {
@@ -281,6 +308,7 @@
           "gallery.actions",
           "gallery.history",
           "history.walk",
+          "profile.insights",
           "archive.media",
           "events.publish",
           "events.subscribe",
@@ -289,7 +317,7 @@
         ],
         "type": "string"
       },
-      "maxItems": 12,
+      "maxItems": 13,
       "title": "Permissions",
       "type": "array"
     },
@@ -322,6 +350,7 @@
             "event": "#/$defs/EventBlock",
             "gallery": "#/$defs/GalleryBlock",
             "history": "#/$defs/HistoryBlock",
+            "profile": "#/$defs/ProfileBlock",
             "text": "#/$defs/TextBlock"
           },
           "propertyName": "kind"
@@ -338,6 +367,9 @@
           },
           {
             "$ref": "#/$defs/HistoryBlock"
+          },
+          {
+            "$ref": "#/$defs/ProfileBlock"
           },
           {
             "$ref": "#/$defs/LinkBlock"

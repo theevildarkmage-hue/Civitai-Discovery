@@ -16,6 +16,7 @@ Permission = Literal[
     "gallery.actions",
     "gallery.history",
     "history.walk",
+    "profile.insights",
     "archive.media",
     "events.publish",
     "events.subscribe",
@@ -60,6 +61,12 @@ class HistoryBlock(Spec):
     social_actions: bool = False
 
 
+class ProfileBlock(Spec):
+    kind: Literal["profile"]
+    title: ShortText
+    social_actions: bool = False
+
+
 class LinkBlock(Spec):
     kind: Literal["capability"]
     title: ShortText
@@ -73,7 +80,7 @@ class EventBlock(Spec):
 
 
 Block = Annotated[
-    TextBlock | ArchiveBlock | GalleryBlock | HistoryBlock | LinkBlock | EventBlock,
+    TextBlock | ArchiveBlock | GalleryBlock | HistoryBlock | ProfileBlock | LinkBlock | EventBlock,
     Field(discriminator="kind"),
 ]
 
@@ -90,7 +97,7 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=12)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=13)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
@@ -129,7 +136,7 @@ class ModulePackage(Spec):
             ):
                 raise ValueError("Recommendation views require separate recommendation permission.")
             if (
-                block.kind in ("gallery", "history")
+                block.kind in ("gallery", "history", "profile")
                 and block.social_actions
                 and "gallery.actions" not in self.permissions
             ):
@@ -144,6 +151,10 @@ class ModulePackage(Spec):
                 self.permissions
             ):
                 raise ValueError("Time Machine requires history and personal read permission.")
+            if block.kind == "profile" and not {"profile.insights", "gallery.personal"}.issubset(
+                self.permissions
+            ):
+                raise ValueError("Profile requires profile and personal read permission.")
             if (
                 block.kind in ("archive", "gallery", "history")
                 and block.media
@@ -158,7 +169,7 @@ class ModulePackage(Spec):
 class ModuleCommand(Spec):
     op: Literal["enable", "disable", "settings", "publish"]
     app: AppId
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=12)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=13)
     compact: bool | None = None
     topic: Capability | None = None
 

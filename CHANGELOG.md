@@ -17,3 +17,4 @@
 - P7 checkpoint: added exact generation-model filtering and read-only Civitai content controls with independent local switches.
 - P7 checkpoint: added explicit Civitai follow and reaction controls with scope checks and no automatic mutation replay.
 - P7 checkpoint: added the independent Time Machine creator walk and history browser.
+- P7 checkpoint: added My Profile totals, reaction mix, Worth Following, and explicit sampled taste analysis.

@@ -18,6 +18,9 @@ class ActionWire(SocialGateway):
         allowed: Callable[[], bool],
     ) -> tuple[bool | None, frozenset[str]]:
         stop, deadline = Event(), time.monotonic() + 10
+        if artwork == 0 and creator is not None and creator != owner:
+            listed = self._read("user.getFollowingUsers", None, owner, stop, deadline, allowed)
+            return creator in following(listed), frozenset()
         response = self._extract(
             self._wire(
                 "reaction.getMyImageReactions",

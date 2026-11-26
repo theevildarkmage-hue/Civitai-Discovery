@@ -2,6 +2,7 @@
 
 import json
 import time
+from collections import Counter
 from collections.abc import Callable
 from threading import Event
 from typing import Literal
@@ -47,7 +48,7 @@ def following(value: object) -> frozenset[int]:
 
 def reaction_page(
     value: object, owner: int
-) -> tuple[list[tuple[int, int, str | None, bool]], Cursor | None]:
+) -> tuple[list[tuple[int, int, str | None, frozenset[str]]], Cursor | None]:
     if not isinstance(value, dict) or not isinstance(items := value.get("items"), list):
         raise SocialError("provider-shape")
     if len(items) > PAGE_SIZE or "nextCursor" not in value:
@@ -85,7 +86,7 @@ def reaction_page(
                 ident,
                 creator,
                 bounded_text(author.get("username"), 200),
-                not viewer_reactions.isdisjoint(POSITIVE_REACTIONS),
+                frozenset(viewer_reactions),
             )
         )
     return result, cursor
@@ -281,6 +282,7 @@ class SocialGateway:
         stop: Event,
         allowed: Callable[[], bool],
         record_counts: Callable[[dict[int, int]], object] | None = None,
+        record_profile: Callable[[dict[int, str], dict[str, int]], object] | None = None,
     ) -> tuple[frozenset[int], frozenset[int], frozenset[str], int]:
         deadline = time.monotonic() + 180
         followed = following(
@@ -290,6 +292,8 @@ class SocialGateway:
         authors: set[int] = set()
         names: set[str] = set()
         positive_images: dict[int, int] = {}
+        reactions_per_image: dict[int, frozenset[str]] = {}
+        display_names: dict[int, str] = {}
         cursors: set[str] = set()
         cursor: Cursor | None = None
         stagnant = 0
@@ -309,20 +313,30 @@ class SocialGateway:
                 self._read("image.getInfinite", payload, owner, stop, deadline, allowed), owner
             )
             before = len(images)
-            for image, creator, name, positive in rows:
+            for image, creator, name, reactions in rows:
                 if images.setdefault(image, creator) != creator:
                     raise SocialError("provider-shape")
-                if positive:
+                if record_profile is not None:
+                    reactions_per_image[image] = (
+                        reactions_per_image.get(image, frozenset()) | reactions
+                    )
+                if not reactions.isdisjoint(POSITIVE_REACTIONS):
                     authors.add(creator)
                     positive_images[image] = creator
                     if name is not None:
                         names.add(name.casefold())
+                        display_names.setdefault(creator, name)
             if cursor is None:
                 if record_counts is not None:
                     counts: dict[int, int] = {}
                     for ident in positive_images.values():
                         counts[ident] = counts.get(ident, 0) + 1
                     record_counts(counts)
+                if record_profile is not None:
+                    totals = Counter(
+                        reaction for entry in reactions_per_image.values() for reaction in entry
+                    )
+                    record_profile(display_names, dict(totals))
                 return followed, frozenset(authors), frozenset(names), len(images)
             stagnant = stagnant + 1 if len(images) == before else 0
             token = str(cursor)

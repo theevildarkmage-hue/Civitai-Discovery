@@ -11,7 +11,7 @@ Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 | P4 — Data | PASSED | R05 R07 R08 R19 R25 | 2026-11-26 | 2026-11-26 / b42e658 |
 | P5 — SDK | PASSED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | 2026-11-26 | fdcc861 |
 | P6 — App Manager | PASSED | R01 R04 R05 R06 R10 R15 R20 R26 R28 | 2026-11-26 | 2026-11-26 / 6d44e46; hosted catalog deferred |
-| P7 — Official apps | IN_PROGRESS | R06 R09 R21 | 2026-11-26 | Daily Gallery and Time Machine local checks; My Profile next, hosted checks deferred |
+| P7 — Official apps | IN_PROGRESS | R06 R09 R21 | 2026-11-26 | Daily Gallery, Time Machine and My Profile local checks; Community and hosted acceptance pending |
 | P8 — Migration | NOT_STARTED | R13 R25 | — | — |
 | P9 — Distribution | NOT_STARTED | R02 R10 R15 R16 R17 R24 | — | — |
 | P10 — Transition | NOT_STARTED | R14 R30 | — | — |
@@ -62,4 +62,4 @@ See the [P6 report](p6-report.md) for the signed catalog, installer, browser val
 
 ## P7 working plan and evidence
 
-See the [P7 interim parity matrix and resume actions](p7-report.md). All five Daily Gallery views have local evidence; filter and action parity and later P7 apps remain in progress.
+See the [P7 interim parity matrix](p7-report.md) and the [Community handoff](p7-community-handoff.md). Daily Gallery, Time Machine and My Profile have local feature evidence. Community implementation and hosted acceptance remain open.

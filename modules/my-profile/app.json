@@ -1,0 +1,16 @@
+{
+  "sdk": 1,
+  "id": "my-profile",
+  "name": "My Profile",
+  "version": "0.1.0",
+  "summary": "See what you react to, create, and might want to follow.",
+  "theme": "violet",
+  "permissions": ["profile.insights", "gallery.personal", "gallery.actions"],
+  "screen": [
+    {
+      "kind": "profile",
+      "title": "Your Civitai activity",
+      "social_actions": true
+    }
+  ]
+}

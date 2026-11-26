@@ -38,6 +38,7 @@ from .module_media import MediaError, MediaRelay
 from .modules import GalleryOutdated, ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
 from .package_format import PackageError
+from .profile_features import ProfileFeatures
 from .recommendations import PlanView, Recommendations
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
@@ -58,6 +59,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-actions",
     "/api/app-gallery-seen",
     "/api/app-history",
+    "/api/app-profile",
     "/api/content-controls",
     "/api/app-gallery-recommendation",
     "/api/app-media",
@@ -90,6 +92,13 @@ class HistoryUpdate(BaseModel):
         default=(),
         max_length=MAX_MARK,
     )
+
+
+class ProfileUpdate(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    action: Literal["import", "analyze", "follow"]
+    creator: int | None = Field(default=None, gt=0, le=2**53 - 1)
+    desired: bool | None = None
 
 
 def signed_out(_: Request) -> bool:
@@ -513,6 +522,35 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except HistoryConflict, SocialError:
             raise HTTPException(status_code=409, detail="Time Machine data changed.") from None
 
+    @app.api_route("/api/app-profile", methods=["GET", "PUT"])
+    async def app_profile(request: Request, app_id: str) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="My Profile is unavailable.")
+        command = None
+        if request.method == "PUT":
+            try:
+                command = ProfileUpdate.model_validate_json(await bounded_json(request))
+            except ValidationError:
+                raise HTTPException(status_code=422, detail="Invalid profile operation.") from None
+        try:
+            return await run_in_threadpool(
+                registry.profile,
+                app_id,
+                request.state.discovery_viewer,
+                command.action if command else "",
+                command.creator if command else None,
+                command.desired if command else None,
+            )
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="My Profile is unavailable.") from None
+        except ActionRejected as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except SocialError, ActionUncertain:
+            raise HTTPException(
+                status_code=503, detail="Could not confirm the result. Refresh your profile."
+            ) from None
+
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(
         request: Request,
@@ -706,6 +744,7 @@ def main() -> None:
         gallery = ArchiveGallery(data.archive)
         recommendations = Recommendations(gallery, social_wire)
         content = ContentMirror(args.data_dir, social_wire)
+        profile = ProfileFeatures(social_wire)
         history = TimeMachineJobs(
             TimeMachine(args.data_dir / "creator-history.sqlite"),
             social_wire,
@@ -736,6 +775,7 @@ def main() -> None:
             actions=actions,
             seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
             time_machine=history,
+            profile_features=profile,
             filtered_previews=lambda count, audience: data.archive.previews(
                 services.settings.read().core.preview_ratings,
                 limit=count,
@@ -783,6 +823,7 @@ def main() -> None:
             recommendations.running(),
             content.lifecycle(),
             history.lifecycle(),
+            profile.lifecycle(),
         ):
             uvicorn.run(
                 create_app(services),

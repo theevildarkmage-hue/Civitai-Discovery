@@ -1,7 +1,9 @@
 """Serve real production assembly on a process-owned socket for tests."""
 
+import asyncio
 import secrets
 import socket
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -29,6 +31,11 @@ class Harness:
     url: str
     services: LocalServices
     headers: dict[str, str]
+
+
+def windows_browser_event_loop() -> asyncio.AbstractEventLoop:
+    # Chromium's canceled routed requests can reset sockets during Proactor teardown.
+    return asyncio.SelectorEventLoop()
 
 
 def bind_browser_port(sock: socket.socket) -> int:
@@ -93,6 +100,7 @@ def serve(
                 log_level="warning",
                 proxy_headers=False,
                 lifespan="off",
+                loop="conftest:windows_browser_event_loop" if sys.platform == "win32" else "auto",
                 ssl_certfile=cert,
                 ssl_keyfile=key,
             )

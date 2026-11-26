@@ -17,3 +17,5 @@ Gallery blocks may set social_actions with gallery.actions permission. The trust
 Gallery blocks can declare seen_tracking with gallery.history permission. The shell reports only visible artwork IDs after user-driven scroll dwell. Core resolves creator keys and stores them locally by owner and Chicago day. Prepared taste results read a pinned seen snapshot.
 
 A history block uses history.walk and gallery.personal. It displays an owner-only, oldest-first walk and saved creator history. Optional mediated media and account actions still require their own permissions. It never exposes raw provider cursors or media URLs.
+
+A profile block requires profile.insights and gallery.personal. Its output is bounded owner-only aggregation. Optional suggestions may use gallery.actions after a current provider write grant and an explicit owner choice.

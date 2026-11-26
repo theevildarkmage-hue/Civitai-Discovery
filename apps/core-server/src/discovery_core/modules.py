@@ -21,6 +21,8 @@ from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
+from .profile_features import ProfileFeatures
+from .profile_summary import WORTH_FOLLOWING, profile_summary
 from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
 from .social_snapshots import SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
@@ -53,6 +55,7 @@ class ModuleRegistry:
         actions: GalleryActions | None = None,
         seen: SeenStore | None = None,
         time_machine: TimeMachineJobs | None = None,
+        profile_features: ProfileFeatures | None = None,
         filtered_previews: Callable[[int, Audience], list[dict[str, object]]] | None = None,
     ) -> None:
         self.root = root
@@ -66,6 +69,7 @@ class ModuleRegistry:
         self.actions = actions
         self.seen = seen
         self.time_machine = time_machine
+        self.profile_features = profile_features
         self.filtered_previews = filtered_previews
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
@@ -442,6 +446,123 @@ class ModuleRegistry:
                 if row is not None and isinstance(row["thumbnail"], str):
                     return row["thumbnail"], row["media"]
             raise ModuleUnavailable("History media is unavailable.")
+
+    def _profile_for(
+        self, app: str, viewer: SessionState
+    ) -> tuple[int, SocialSnapshots, ProfileFeatures, bool]:
+        if (
+            not self._enabled(app)
+            or not viewer.authenticated
+            or viewer.owner_id is None
+            or self.social is None
+            or self.profile_features is None
+        ):
+            raise ModuleUnavailable("My Profile is unavailable.")
+        package = self.packages[app]
+        blocks = [block for block in package.screen if block.kind == "profile"]
+        if not blocks or not {"profile.insights", "gallery.personal"}.issubset(package.permissions):
+            raise ModuleUnavailable("My Profile is unavailable.")
+        return (
+            viewer.owner_id,
+            self.social,
+            self.profile_features,
+            viewer.social_write
+            and self.actions is not None
+            and "gallery.actions" in package.permissions
+            and any(block.social_actions for block in blocks),
+        )
+
+    def profile(
+        self,
+        app: str,
+        viewer: SessionState,
+        action: str = "",
+        creator: int | None = None,
+        desired: bool | None = None,
+    ) -> dict[str, object]:
+        with self.lock:
+            owner, social, features, write = self._profile_for(app, viewer)
+            approval = self._approval(self.packages[app])
+            snap, personal = social.read(owner)
+            audience, policy = self._audience(viewer)
+            ratings = tuple(self.settings.read().core.preview_ratings)
+            scope = repr((approval, personal["generation"], ratings, policy))
+
+            def approved() -> bool:
+                with self.lock:
+                    try:
+                        return (
+                            self._profile_for(app, viewer)[0] == owner
+                            and self._approval(self.packages[app]) == approval
+                        )
+                    except ModuleUnavailable:
+                        return False
+
+            if action == "import":
+                social.begin(owner, approved)
+                _, personal = social.read(owner)
+            if action == "analyze" and snap is not None and ratings:
+
+                def current() -> bool:
+                    with self.lock:
+                        return (
+                            approved()
+                            and social.read(owner)[1]["generation"] == personal["generation"]
+                            and self.settings.read().core.preview_ratings == ratings
+                            and self._audience(viewer)[1] == policy
+                        )
+
+                omitted = (
+                    audience.rules.tag_names
+                    if audience and audience.rules and audience.switches.tags
+                    else frozenset()
+                )
+                features.begin(owner, scope, ratings, omitted, current)
+
+            def is_visible(ident: int, name: str) -> bool:
+                current, _ = self._audience(viewer)
+                return current is None or current.allows(0, ident, name, skip_tags=True)
+
+            summary = profile_summary(snap)
+            for key in ("worthFollowing", "topCreators"):
+                rows = summary.get(key)
+                if isinstance(rows, list):
+                    summary[key] = [row for row in rows if is_visible(row["id"], row["name"])]
+            if action != "follow":
+                return {
+                    **summary,
+                    "personal": personal,
+                    "analysis": features.status(owner, scope),
+                    "canFollow": write,
+                }
+            actions = self.actions
+            if actions is None or not write or snap is None or creator is None or desired is None:
+                raise ModuleUnavailable("Follow action is unavailable.")
+            name = snap.creator_names.get(creator)
+            if (
+                not name
+                or creator == owner
+                or snap.reaction_counts.get(creator, 0) < WORTH_FOLLOWING
+                or not is_visible(creator, name)
+            ):
+                raise ModuleUnavailable("Follow action is unavailable.")
+
+        def still_allowed() -> bool:
+            with self.lock:
+                current, state = social.read(owner)
+                return (
+                    approved()
+                    and state["generation"] == personal["generation"]
+                    and bool(
+                        current
+                        and current.reaction_counts.get(creator, 0) >= WORTH_FOLLOWING
+                        and is_visible(creator, name)
+                    )
+                )
+
+        return actions.apply(
+            owner, Target(0, creator), ActionCommand(kind="follow", desired=desired), still_allowed
+        )
 
     def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:
         if not self._enabled(app) or self.archive_gallery is None:
