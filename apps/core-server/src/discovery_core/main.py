@@ -28,11 +28,13 @@ from .identity_http import (
     legacy_callback_listener,
     make_identity,
 )
-from .module_contracts import ModuleCommand
+from .module_contracts import ModuleCommand, PersonalView
 from .module_media import MediaError, MediaRelay
-from .modules import ModuleRegistry, ModuleUnavailable
+from .modules import GalleryOutdated, ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
 from .package_format import PackageError
+from .social_gateway import SocialError, SocialGateway
+from .social_snapshots import SocialSnapshots
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
 from .vault import VaultError
 
@@ -43,6 +45,7 @@ PRIVATE_ROUTES = (
     "/api/app-screen",
     "/api/app-gallery",
     "/api/app-gallery-artwork",
+    "/api/app-gallery-personal",
     "/api/app-media",
     "/api/packages",
     "/api/diagnostics",
@@ -62,7 +65,7 @@ class LocalServices:
     recovery: Recovery
     diagnostics: Diagnostics
     network: NetworkPolicy
-    authorize: Callable[[Request], bool] = signed_out
+    authorize: Callable[[Request], bool | SessionState] = signed_out
     identity: BrowserIdentity | None = None
     data: DataServices | None = None
     modules: ModuleRegistry | None = None
@@ -94,7 +97,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     async def session(request: Request) -> SessionState:
         if services.identity:
             return await run_in_threadpool(services.identity.state, request)
-        return SessionState(await run_in_threadpool(services.authorize, request))
+        authorized = await run_in_threadpool(services.authorize, request)
+        return SessionState(authorized) if isinstance(authorized, bool) else authorized
 
     @app.middleware("http")
     async def protect(
@@ -122,8 +126,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             )
         ):
             response = JSONResponse({"error": "Request origin denied."}, status_code=403)
-        elif request.url.path in PRIVATE_ROUTES and not (await session(request)).authenticated:
-            response = JSONResponse({"error": "Sign-in required."}, status_code=401)
+        elif request.url.path in PRIVATE_ROUTES:
+            viewer = await session(request)
+            request.state.discovery_viewer = viewer
+            if not viewer.authenticated:
+                response = JSONResponse({"error": "Sign-in required."}, status_code=401)
+            else:
+                response = await call_next(request)
         else:
             response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -236,20 +245,58 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
 
     @app.get("/api/app-gallery")
     def app_gallery(
+        request: Request,
         app_id: str,
         day: date | None = None,
         segment: Segment = "all",
         offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+        view: PersonalView | None = None,
+        generation: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App gallery is unavailable.")
         try:
-            return registry.gallery(app_id, GalleryWindow(day, segment), offset)
+            return registry.gallery(
+                app_id,
+                GalleryWindow(day, segment),
+                offset,
+                view,
+                request.state.discovery_viewer,
+                generation,
+            )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="App gallery is unavailable.") from None
+        except GalleryOutdated:
+            raise HTTPException(
+                status_code=409, detail="Personal gallery changed. Start again on page one."
+            ) from None
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid gallery window.") from None
+
+    @app.get("/api/app-gallery-personal")
+    def personal_gallery_status(request: Request, app_id: str) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Personal gallery is unavailable.")
+        try:
+            return registry.gallery_personal_status(app_id, request.state.discovery_viewer)
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Personal gallery is unavailable."
+            ) from None
+
+    @app.put("/api/app-gallery-personal")
+    def refresh_personal_gallery(request: Request, app_id: str) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Personal gallery is unavailable.")
+        try:
+            return registry.refresh_gallery(app_id, request.state.discovery_viewer)
+        except ModuleUnavailable, SocialError:
+            raise HTTPException(
+                status_code=404, detail="Personal gallery is unavailable."
+            ) from None
 
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(
@@ -419,6 +466,9 @@ def main() -> None:
             services.settings,
             browser.identity.collection_credential if browser else lambda: None,
         )
+        social = SocialSnapshots(
+            args.data_dir / "social-signals.json", SocialGateway(data.credential)
+        )
         modules = ModuleRegistry(
             args.data_dir,
             services.settings,
@@ -427,6 +477,7 @@ def main() -> None:
                 services.settings.read().core.preview_ratings, limit=count
             ),
             ArchiveGallery(data.archive),
+            social,
         )
         catalog = None
         wire = None
@@ -457,7 +508,11 @@ def main() -> None:
         services = replace(
             services, data=data, modules=modules, media=MediaRelay(), packages=packages
         )
-        with legacy_callback_listener(browser), data.running() if browser else nullcontext():
+        with (
+            legacy_callback_listener(browser),
+            data.running() if browser else nullcontext(),
+            social.running(),
+        ):
             uvicorn.run(
                 create_app(services),
                 host=network.bind_host,

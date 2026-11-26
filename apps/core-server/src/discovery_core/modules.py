@@ -10,9 +10,11 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .archive_gallery import ArchiveGallery, GalleryWindow
-from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences
+from .archive_gallery import ArchiveGallery, GalleryOrder, GalleryWindow
+from .identity import SessionState
+from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
+from .social_snapshots import SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
 
 MAX_PACKAGE_BYTES = 48 * 1024
@@ -20,6 +22,10 @@ MAX_PACKAGES = 64
 
 
 class ModuleUnavailable(ValueError):
+    pass
+
+
+class GalleryOutdated(ValueError):
     pass
 
 
@@ -31,12 +37,14 @@ class ModuleRegistry:
         recovery: Recovery,
         previews: Callable[[int], list[dict[str, object]]],
         gallery: ArchiveGallery | None = None,
+        social: SocialSnapshots | None = None,
     ) -> None:
         self.root = root
         self.settings = settings
         self.recovery = recovery
         self.previews = previews
         self.archive_gallery = gallery
+        self.social = social
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
         self.jobs = JobLedger(self.root / "module-jobs.json")
@@ -183,10 +191,87 @@ class ModuleRegistry:
             raise ModuleUnavailable("App gallery is unavailable.")
         return self.archive_gallery, any(block.media for block in blocks)
 
-    def gallery(self, app: str, window: GalleryWindow, offset: int) -> dict[str, object]:
+    def _personal_for(self, app: str, view: PersonalView | None) -> SocialSnapshots:
+        self._gallery_for(app)
+        package = self.packages[app]
+        if (
+            self.social is None
+            or "gallery.personal" not in package.permissions
+            or not any(
+                block.kind == "gallery"
+                and block.personal_views
+                and (view is None or view in block.personal_views)
+                for block in package.screen
+            )
+        ):
+            raise ModuleUnavailable("Personal gallery is unavailable.")
+        return self.social
+
+    def gallery_personal_status(self, app: str, viewer: SessionState) -> dict[str, object]:
+        owner = viewer.owner_id
+        if not viewer.authenticated or owner is None:
+            raise ModuleUnavailable("Personal gallery is unavailable.")
+        with self.lock:
+            return self._personal_for(app, None).read(owner)[1]
+
+    def refresh_gallery(self, app: str, viewer: SessionState) -> dict[str, object]:
+        owner = viewer.owner_id
+        if not viewer.authenticated or owner is None:
+            raise ModuleUnavailable("Personal gallery is unavailable.")
+        with self.lock:
+            social = self._personal_for(app, None)
+            expected = self._approval(self.packages[app])
+
+            def allowed() -> bool:
+                with self.lock:
+                    try:
+                        return (
+                            self._personal_for(app, None) is social
+                            and self._approval(self.packages[app]) == expected
+                        )
+                    except ModuleUnavailable:
+                        return False
+
+            social.begin(owner, allowed)
+            return social.read(owner)[1]
+
+    def gallery(
+        self,
+        app: str,
+        window: GalleryWindow,
+        offset: int,
+        view: PersonalView | None = None,
+        viewer: SessionState | None = None,
+        generation: str | None = None,
+    ) -> dict[str, object]:
         with self.lock:
             gallery, media = self._gallery_for(app)
-            return gallery.popular(window, self.settings.read().core.preview_ratings, offset, media)
+            ratings = self.settings.read().core.preview_ratings
+            if view is None:
+                return gallery.popular(window, ratings, offset, media)
+            if viewer is None or not viewer.authenticated or viewer.owner_id is None:
+                raise ModuleUnavailable("Personal gallery is unavailable.")
+            social = self._personal_for(app, view)
+            snap, status = social.read(viewer.owner_id)
+            if (
+                generation is not None
+                and generation != status["generation"]
+                or offset
+                and not generation
+            ):
+                raise GalleryOutdated("Personal signals changed.")
+            result = gallery.popular(
+                window,
+                ratings,
+                offset,
+                media,
+                GalleryOrder(
+                    view,
+                    snap,
+                    viewer.owner_name,
+                ),
+            )
+            return {**result, "personal": status}
 
     def gallery_artwork(self, app: str, window: GalleryWindow, artwork: int) -> dict[str, object]:
         with self.lock:

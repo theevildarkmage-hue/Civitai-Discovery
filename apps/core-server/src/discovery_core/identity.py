@@ -40,6 +40,8 @@ class SessionState:
     authenticated: bool = False
     cloud: Literal["online", "unavailable", "signed-out"] = "signed-out"
     blocked: Literal["", "civitai-unavailable", "verification-required"] = ""
+    owner_id: int | None = field(default=None, repr=False)
+    owner_name: str | None = field(default=None, repr=False)
 
 
 class Identity:
@@ -161,7 +163,12 @@ class Identity:
                 return SessionState(blocked="verification-required")
             except VaultError:
                 return SessionState(blocked="verification-required")
-            return SessionState(True, "online" if cloud_ok else "unavailable")
+            return SessionState(
+                True,
+                "online" if cloud_ok else "unavailable",
+                owner_id=record.owner_id,
+                owner_name=record.username,
+            )
 
     def _civitai(self, record: VaultRecord, now: int) -> VaultRecord:
         grant = record.civitai

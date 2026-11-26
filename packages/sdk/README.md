@@ -7,3 +7,5 @@ A valid development package contains exactly one app.json. Package layout, ident
 App authors can build the independent template with Node and create a prebuilt archive using the package guide in docs/operations/app-packages.md.
 
 A gallery block requests archive.gallery to show Popular creator cards for a Chicago full day or half day. The broker chooses a default archive date, applies global filters before ranking and returns at most 12 creators per page. With separate archive.media approval and media enabled on the block, the shell can request preview bytes for allowed records in that window through the same-origin media relay.
+
+Gallery blocks can declare personal_views (followed or new) with separate gallery.personal permission. Only a verified local owner can see the resulting order or explicitly import the signal snapshot. No module reads raw follows, reactions or credentials. Preserve the returned snapshot generation when paging and restart from the first page if the server returns 409.

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -55,11 +56,12 @@ def test_gallery_package_requires_separate_capability_and_media_consent() -> Non
     data = Path("modules/daily-gallery/app.json").read_bytes()
     spec = ModulePackage.model_validate_json(data)
     assert spec.screen[0].kind == "gallery"
-    with pytest.raises(ValidationError, match="Gallery blocks require"):
-        ModulePackage.model_validate_json(
-            data.replace(b', "archive.media"', b"").replace(
-                b'"archive.gallery"', b'"archive.media"'
-            )
-        )
-    with pytest.raises(ValidationError, match="Media-enabled blocks require"):
-        ModulePackage.model_validate_json(data.replace(b', "archive.media"', b""))
+    for permission, message in (
+        ("archive.gallery", "Gallery blocks require"),
+        ("archive.media", "Media-enabled blocks require"),
+        ("gallery.personal", "Personal views require"),
+    ):
+        document = spec.model_dump(mode="json")
+        document["permissions"].remove(permission)
+        with pytest.raises(ValidationError, match=message):
+            ModulePackage.model_validate_json(json.dumps(document))

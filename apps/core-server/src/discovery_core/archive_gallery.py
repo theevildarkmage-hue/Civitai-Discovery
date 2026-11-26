@@ -6,6 +6,8 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 
 from .archive import CHICAGO, LEVELS, Archive, Window
+from .module_contracts import PersonalView
+from .social_snapshots import SocialSnapshot
 
 Segment = Literal["all", "morning", "evening"]
 PAGE_SIZE = 12
@@ -25,12 +27,38 @@ def visible_window(day: date, segment: Segment) -> tuple[int, int]:
     return Window.on(day, "morning").start_ms, Window.on(day, "evening").end_ms
 
 
+@dataclass(frozen=True)
+class GalleryOrder:
+    view: PersonalView
+    signals: SocialSnapshot | None
+    owner_name: str | None
+
+    def tier(self, creator_id: int | None, key: str) -> int:
+        signals = self.signals
+        if signals is None or not (signals.followed or signals.reacted or signals.names):
+            return 3
+        if creator_id == signals.owner or (
+            creator_id is None and self.owner_name is not None and key == self.owner_name.casefold()
+        ):
+            return 0
+        if creator_id in signals.followed:
+            return 1
+        if creator_id in signals.reacted or (creator_id is None and key in signals.names):
+            return 2
+        return 3
+
+
 class ArchiveGallery:
     def __init__(self, archive: Archive):
         self.archive = archive
 
     def popular(
-        self, window: GalleryWindow, ratings: Sequence[str], offset: int, media: bool
+        self,
+        window: GalleryWindow,
+        ratings: Sequence[str],
+        offset: int,
+        media: bool,
+        order: GalleryOrder | None = None,
     ) -> dict[str, object]:
         if not 0 <= offset <= MAX_OFFSET:
             raise ValueError("Gallery offset is out of range.")
@@ -71,7 +99,7 @@ class ArchiveGallery:
                 "coverage": "missing",
                 "cards": [],
             }
-            if not levels:
+            if not levels or order is not None and order.signals is None:
                 return response
             complete, known = db.execute(
                 f"""SELECT COUNT(*) FILTER (WHERE status='complete'), COUNT(*)
@@ -84,10 +112,16 @@ class ArchiveGallery:
             elif known:
                 response["coverage"] = "partial"
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
+            db.create_function(
+                "signal_tier",
+                2,
+                order.tier if order else lambda _ident, _name: 3,
+                deterministic=True,
+            )
             start, end = visible_window(day, window.segment)
             rows = db.execute(
                 f"""WITH visible AS (
-                    SELECT id, creator, media_type, thumbnail IS NOT NULL AS preview,
+                    SELECT id, creator, creator_id, media_type, thumbnail IS NOT NULL AS preview,
                     creator_key(creator) AS name_key, created_ms, max(0,reactions) AS reactions
                     FROM metadata WHERE rating IN ({placeholders}) AND created_ms>=?
                     AND created_ms<? AND availability='available' AND creator IS NOT NULL
@@ -99,14 +133,27 @@ class ArchiveGallery:
                     first_value(creator) OVER (
                         PARTITION BY name_key ORDER BY created_ms DESC,id DESC
                     ) AS display_name,
+                    first_value(creator_id) OVER (
+                        PARTITION BY name_key
+                        ORDER BY creator_id IS NULL,created_ms DESC,id DESC
+                    ) AS author,
                     row_number() OVER (
                         PARTITION BY name_key ORDER BY reactions DESC,created_ms DESC,id DESC
                     ) AS cover_order
                     FROM visible WINDOW creator_group AS (PARTITION BY name_key)
                 ) SELECT id,display_name,media_type,preview,score,works
                     FROM representatives WHERE cover_order=1
-                    ORDER BY score DESC,newest DESC,name_key LIMIT ? OFFSET ?""",  # noqa: S608
-                (*levels, start, end, PAGE_SIZE + 1, offset),
+                    AND signal_tier(author,name_key)>=?
+                    ORDER BY signal_tier(author,name_key),score DESC,newest DESC,name_key
+                    LIMIT ? OFFSET ?""",  # noqa: S608
+                (
+                    *levels,
+                    start,
+                    end,
+                    3 if order and order.view == "new" else 0,
+                    PAGE_SIZE + 1,
+                    offset,
+                ),
             ).fetchall()
             response["hasNext"] = len(rows) > PAGE_SIZE and offset + PAGE_SIZE <= MAX_OFFSET
             response["cards"] = [

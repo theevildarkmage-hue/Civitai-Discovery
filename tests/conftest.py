@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from discovery_core.app_packages import PackageManager
 from discovery_core.data_http import DataServices
+from discovery_core.identity import SessionState
 from discovery_core.identity_http import BrowserIdentity
 from discovery_core.main import LocalServices, create_app
 from discovery_core.module_media import MediaRelay
@@ -33,6 +34,7 @@ def serve(
     root: Path,
     *,
     fixtures: bool,
+    fixture_owner: int | None = None,
     tls: bool = False,
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
@@ -42,8 +44,11 @@ def serve(
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
-    def authorized(request: Request) -> bool:
-        return secrets.compare_digest(request.headers.get("x-test-session", ""), ticket)
+    def authorized(request: Request) -> bool | SessionState:
+        approved = secrets.compare_digest(request.headers.get("x-test-session", ""), ticket)
+        if approved and fixture_owner is not None:
+            return SessionState(True, "online", owner_id=fixture_owner)
+        return approved
 
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

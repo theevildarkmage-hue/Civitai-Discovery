@@ -12,7 +12,7 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R06 | Every optional app can be disabled; core auth, filters, network, settings and App Manager remain. | 2,5 | Optional modules and generation-bound consent | P2 and P5/P6 lifecycle regressions | LOCAL EVIDENCE |
 | R07 | Hybrid shared SQLite; main DB strongly preferred; module data isolated by access layer. | 4–5 | P4 archive, gateway and Storage UI | P4 report / archive and storage tests | P4 LOCAL EVIDENCE |
 | R08 | Core collects new metadata every configurable 12 or 24 hours; modules reuse it. | 4 | P4 archive, gateway and Storage UI | P4 report / archive and storage tests | P4 LOCAL EVIDENCE |
-| R09 | Strong official design system with custom module UI allowed. | 5,7 | Typed module blocks and Daily Gallery | P5 media; P7 Popular screenshots and parity in progress | IN_PROGRESS |
+| R09 | Strong official design system with custom module UI allowed. | 5,7 | Typed module blocks and Daily Gallery | P5 media; P7 Popular and personal-view browser evidence; parity in progress | IN_PROGRESS |
 | R10 | Independent core/module updates; manual default, configurable auto-update. | 6,9 | Manual module update, rollback and reviewed staging | P6 package tests; core updater pending P9 | P6 LOCAL EVIDENCE |
 | R11 | Stack priorities: maintainability, performance, installation, contributor ease, ecosystem maturity, in that order. | 0 | ADR-0001 | P0 stack comparison | P0 EVIDENCE |
 | R12 | AI-first repo, enforced boundaries and regression protection; privacy and documentation gates. | 1 onward | guards / checks workflow | P1 negative controls | P1 EVIDENCE |

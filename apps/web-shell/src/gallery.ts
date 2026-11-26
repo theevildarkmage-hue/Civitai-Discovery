@@ -1,3 +1,20 @@
+export type PersonalView = "followed" | "new";
+type View = "popular" | PersonalView;
+
+type PersonalStatus = {
+  state: "missing" | "ready" | "stale";
+  refreshing: boolean;
+  failed: boolean;
+  retryAfter: number;
+  generation: string | null;
+};
+
+const viewLabels: Record<View, string> = {
+  popular: "Popular",
+  followed: "Followed First",
+  new: "New to You",
+};
+
 type Segment = "all" | "morning" | "evening";
 
 export type GalleryWindow = { day: string; segment: Segment };
@@ -17,6 +34,7 @@ type GalleryPage = GalleryWindow & {
   hasNext: boolean;
   coverage: "missing" | "partial" | "complete";
   cards: GalleryCard[];
+  personal?: PersonalStatus;
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -109,11 +127,23 @@ function watchCovers(
 
 export function renderGallery(
   section: HTMLElement,
+  views: PersonalView[],
   app: string,
-  request: <T>(path: string) => Promise<T>,
+  request: <T>(path: string, body?: unknown) => Promise<T>,
   open: (card: GalleryCard, window: GalleryWindow) => void,
 ): void {
   const controls = element("form");
+  const heading = section.querySelector("h4");
+  const previousHeading = heading?.textContent ?? "Popular artists";
+  const viewChoice = element("select");
+  const viewLabel = element("label", "Gallery view");
+  for (const id of ["popular", ...views] as View[]) {
+    const option = element("option", viewLabels[id]);
+    option.value = id;
+    viewChoice.append(option);
+  }
+  viewLabel.append(viewChoice);
+  if (views.length) controls.append(viewLabel);
   controls.className = "gallery-controls";
   const date = element("input");
   date.type = "date";
@@ -139,11 +169,97 @@ export function renderGallery(
   status.setAttribute("role", "status");
   const results = element("div");
   results.className = "gallery-results";
-  section.append(controls, status, results);
+  const personalTools = element("div");
+  personalTools.className = "gallery-personal";
+  personalTools.hidden = true;
+  const info = element("p");
+  info.setAttribute("role", "status");
+  const refresh = element("button", "Refresh follows and reactions");
+  refresh.type = "button";
+  personalTools.append(info, refresh);
+  section.append(controls, personalTools, status, results);
   let generation = 0;
   let clearCovers: (() => void) | undefined;
+  let displayedSignals: string | null = null;
+  let poll: number | undefined;
+  const personalEndpoint = `/api/app-gallery-personal?app_id=${encodeURIComponent(app)}`;
 
-  async function load(day: string, period: string, offset: number) {
+  function openView(): View {
+    const choice = viewChoice.value;
+    return choice === "followed" || choice === "new" ? choice : "popular";
+  }
+
+  function updatePersonal(current: PersonalStatus): void {
+    refresh.disabled = current.refreshing;
+    refresh.textContent =
+      current.state === "missing"
+        ? "Import follows and reactions"
+        : "Refresh follows and reactions";
+    info.textContent = current.refreshing
+      ? "Reading your follows and reactions from Civitai. You can keep browsing."
+      : current.failed
+        ? current.state === "missing"
+          ? "The import did not finish. No personal data was saved."
+          : "The import did not finish. Using your previous complete data."
+        : current.state === "ready"
+          ? "Using your saved follows and reactions."
+          : current.state === "stale"
+            ? "Your saved follows and reactions may be out of date."
+            : "Import your follows and reactions to use this view. Discovery only reads this data.";
+    if (current.failed && current.retryAfter > 0)
+      info.textContent += ` Try again in about ${current.retryAfter} seconds.`;
+
+    window.clearTimeout(poll);
+    if (current.refreshing) {
+      poll = window.setTimeout(async () => {
+        if (
+          !section.isConnected ||
+          section.closest("[hidden]") ||
+          openView() === "popular"
+        )
+          return;
+        try {
+          const latest = await request<PersonalStatus>(personalEndpoint);
+          if (!section.isConnected || openView() === "popular") return;
+          if (!latest.refreshing && latest.generation !== displayedSignals) {
+            await load(date.value, segment.value, 0);
+          } else updatePersonal(latest);
+        } catch {
+          refresh.disabled = false;
+          info.textContent = "Refresh status could not be checked.";
+        }
+      }, 1200);
+    }
+  }
+
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    try {
+      const current = await request<PersonalStatus>(personalEndpoint, {});
+      if (section.isConnected && openView() !== "popular")
+        updatePersonal(current);
+    } catch {
+      refresh.disabled = false;
+      info.textContent = "Personal data could not be refreshed.";
+    }
+  });
+
+  async function load(
+    day: string,
+    period: string,
+    offset: number,
+    snapshot?: string,
+  ) {
+    const view = openView();
+    window.clearTimeout(poll);
+    personalTools.hidden = view === "popular";
+    if (!personalTools.hidden) {
+      refresh.disabled = true;
+      info.textContent = "Checking saved follows and reactions.";
+    }
+    if (heading)
+      heading.textContent =
+        view === "popular" ? previousHeading : viewLabels[view];
     const current = ++generation;
     clearCovers?.();
     status.textContent = "Loading artists…";
@@ -155,20 +271,29 @@ export function renderGallery(
       offset: String(offset),
     });
     if (day) params.set("day", day);
+    if (view !== "popular") params.set("view", view);
+    if (snapshot) params.set("generation", snapshot);
     try {
       const data = await request<GalleryPage>(`/api/app-gallery?${params}`);
       if (current !== generation || !section.isConnected) return;
       const selected = { day: data.day, segment: data.segment };
       date.value = data.day;
       segment.value = data.segment;
+      if (data.personal) {
+        displayedSignals = data.personal.generation;
+        updatePersonal(data.personal);
+      }
       const coverage = {
         complete: "Archive coverage complete for your allowed ratings.",
         partial: "Archive coverage is partial for your allowed ratings.",
         missing: "No collection coverage recorded for this window.",
       }[data.coverage];
-      status.textContent = data.cards.length
-        ? `Artists ${data.offset + 1}–${data.offset + data.cards.length}. ${coverage}`
-        : `No artists match this window and your global filters. ${coverage}`;
+      status.textContent =
+        data.personal?.state === "missing"
+          ? ""
+          : data.cards.length
+            ? `Artists ${data.offset + 1}–${data.offset + data.cards.length}. ${coverage}`
+            : `No artists match this window and your global filters. ${coverage}`;
       const cards = element("ol");
       const sources = new Map<HTMLElement, string>();
       cards.className = "gallery-cards";
@@ -210,7 +335,12 @@ export function renderGallery(
         button.addEventListener("click", () => {
           status.tabIndex = -1;
           status.focus();
-          void load(data.day, data.segment, next);
+          void load(
+            data.day,
+            data.segment,
+            next,
+            data.personal?.generation ?? undefined,
+          );
         });
         pages.append(button);
       }
@@ -221,15 +351,30 @@ export function renderGallery(
     } catch {
       if (current !== generation || !section.isConnected) return;
       status.textContent = "The gallery could not be loaded.";
-      const retry = element("button", "Try again");
+      if (view !== "popular") {
+        refresh.disabled = false;
+        info.textContent = "Saved personal data could not be loaded.";
+      }
+      const restart = view !== "popular" && offset > 0;
+      const retry = element(
+        "button",
+        restart ? "Back to first page" : "Try again",
+      );
       retry.type = "button";
-      retry.addEventListener("click", () => void load(day, period, offset));
+      retry.addEventListener(
+        "click",
+        () => void load(day, period, restart ? 0 : offset),
+      );
       results.append(retry);
     } finally {
       if (current === generation) results.removeAttribute("aria-busy");
     }
   }
 
+  viewChoice.addEventListener(
+    "change",
+    () => void load(date.value, segment.value, 0),
+  );
   controls.addEventListener("submit", (event) => {
     event.preventDefault();
     void load(date.value, segment.value, 0);

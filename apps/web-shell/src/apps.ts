@@ -5,7 +5,12 @@ type AppRow = {
   enabled: boolean;
   permissions: string[];
 };
-import { galleryMedia, renderGallery, type GalleryWindow } from "./gallery";
+import {
+  galleryMedia,
+  renderGallery,
+  type GalleryWindow,
+  type PersonalView,
+} from "./gallery";
 import { createPackagePanel } from "./packages";
 
 type Registry = {
@@ -22,7 +27,7 @@ type Card = {
 };
 type ScreenBlock =
   | { kind: "text"; title: string; body: string }
-  | { kind: "gallery"; title: string }
+  | { kind: "gallery"; title: string; personal_views: PersonalView[] }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
   | { kind: "capability"; title: string; resolved: string | null };
@@ -38,6 +43,7 @@ type Screen = {
 type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
+  "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
   "archive.read": "Read allowed archive previews",
   "archive.media": "Display allowed photos and videos",
@@ -323,8 +329,12 @@ export function createAppPanel(request: RequestJson): () => void {
         section.append(node("h4", block.title));
         if (block.kind === "text") section.append(node("p", block.body));
         else if (block.kind === "gallery") {
-          renderGallery(section, id, request, (card, window) =>
-            openCard(id, card, card.creator, window),
+          renderGallery(
+            section,
+            block.personal_views,
+            id,
+            request,
+            (card, window) => openCard(id, card, card.creator, window),
           );
         } else if (block.kind === "archive") {
           const cards = node("div");
