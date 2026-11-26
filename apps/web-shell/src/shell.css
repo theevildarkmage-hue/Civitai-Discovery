@@ -16,6 +16,7 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
+  --brand-background: #171421;
   --bg: #eff5f7;
   --panel: #fff;
   --field: #f5fafb;
@@ -30,6 +31,7 @@
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] {
     color-scheme: light;
+    --brand-background: #171421;
     --bg: #eff5f7;
     --panel: #fff;
     --field: #f5fafb;
@@ -77,6 +79,8 @@ body {
   display: block;
   width: clamp(8.8rem, 14vw, 13.5rem);
   height: auto;
+  border-radius: 0.45rem;
+  background-color: var(--brand-background, transparent);
 }
 .version {
   color: var(--muted);
@@ -1033,17 +1037,32 @@ input[type="date"] {
 .artist-progress {
   display: flex;
   gap: 0.2rem;
-  padding: 0.35rem 0.6rem;
+  padding-inline: 0.6rem;
   background: #0e0c17;
 }
-.artist-progress > span {
+.artist-progress > .artist-marker {
   flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.artist-marker::after {
+  content: "";
+  display: block;
   border-radius: 0.5rem;
   height: 0.22rem;
   background: #50445e;
 }
-.artist-progress > .current {
+.artist-marker.current::after,
+.artist-marker:hover::after {
   background: #d9a1ff;
+}
+.artist-marker:focus-visible {
+  outline: 2px solid #d9a1ff;
+  outline-offset: -2px;
 }
 .artist-stats,
 .artist-footer {

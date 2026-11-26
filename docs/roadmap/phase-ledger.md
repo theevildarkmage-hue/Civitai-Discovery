@@ -77,3 +77,5 @@ The [v3 behavioral parity register](../V3_FEATURE_PARITY.md) now owns the granul
 See the [P7 interim parity matrix](p7-report.md) and the [Community handoff](p7-community-handoff.md). Daily Gallery, Time Machine and My Profile have local feature evidence. Community implementation and hosted acceptance remain open.
 
 The artist-first design checkpoint keeps P7 open. It adds the v4 workspace tabs and v3-style Daily Gallery while preserving app permissions and media boundaries. See [ADR-0014](../decisions/ADR-0014-artist-first-workspace.md) for the isolated read-only archive preview.
+
+The behavioral audit executed 42 selected legacy regressions and inspected synthetic comparison captures at desktop and tablet. The v4 parity checkpoint verified Daily Gallery's inline wraparound and position controls and corrected light-theme logo contrast. The complete v4 gate passed 136 tests, with a fresh four-viewport carousel/decode replay. Next: D09, followed by the remaining card, ranking and history gaps. Hosted Supabase acceptance remains paused. P7 is not complete.

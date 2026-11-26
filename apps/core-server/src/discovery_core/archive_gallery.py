@@ -16,6 +16,7 @@ from .module_contracts import PersonalView
 from .social_snapshots import SocialSnapshot
 
 Segment = Literal["all", "morning", "evening"]
+GalleryNavigation = Literal["newer", "older"] | int
 PAGE_SIZE = 12
 MAX_OFFSET = 12_000
 
@@ -403,7 +404,12 @@ class ArchiveGallery:
             }
 
     def artwork(
-        self, window: GalleryWindow, ratings: Sequence[str], artwork: int, media: bool
+        self,
+        window: GalleryWindow,
+        ratings: Sequence[str],
+        artwork: int,
+        media: bool,
+        navigation: GalleryNavigation | None = None,
     ) -> dict[str, object] | None:
         day = window.day
         if day is None or not date(2000, 1, 1) <= day <= datetime.now(CHICAGO).date():
@@ -428,19 +434,53 @@ class ArchiveGallery:
             ).fetchone()
             if row is None:
                 return None
+            creator_key = row["creator"].casefold()
+            if navigation is not None:
+                # The anchor must itself be allowed. A navigation target can only
+                # come from that same creator and the currently allowed window.
+                columns = (
+                    "id, created_ms, creator, media_type, stats, thumbnail IS NOT NULL AS preview"
+                )
+                scope = f"{allowed} AND creator_key(creator)=?"
+                values = (*params, creator_key)
+                if isinstance(navigation, int):
+                    if navigation < 1:
+                        return None
+                    row = db.execute(
+                        f"""SELECT {columns} FROM metadata WHERE {scope}
+                        ORDER BY created_ms DESC,id DESC LIMIT 1 OFFSET ?""",  # noqa: S608
+                        (*values, navigation - 1),
+                    ).fetchone()
+                else:
+                    comparison, order = (">", "ASC") if navigation == "newer" else ("<", "DESC")
+                    row = db.execute(
+                        f"""SELECT {columns} FROM metadata WHERE {scope}
+                        AND (created_ms,id) {comparison} (?,?)
+                        ORDER BY created_ms {order},id {order} LIMIT 1""",  # noqa: S608
+                        (*values, row["created_ms"], artwork),
+                    ).fetchone()
+                    if row is None:
+                        row = db.execute(
+                            f"""SELECT {columns} FROM metadata WHERE {scope}
+                            ORDER BY created_ms {order},id {order} LIMIT 1""",  # noqa: S608
+                            values,
+                        ).fetchone()
+                if row is None:
+                    return None
+                artwork = row["id"]
             neighbors = []
             for comparison, order in ((">", "ASC"), ("<", "DESC")):
                 neighbor = db.execute(
                     f"""SELECT id FROM metadata WHERE {allowed} AND creator_key(creator)=?
                         AND (created_ms,id) {comparison} (?,?)
                         ORDER BY created_ms {order},id {order} LIMIT 1""",  # noqa: S608
-                    (*params, row["creator"].casefold(), row["created_ms"], artwork),
+                    (*params, creator_key, row["created_ms"], artwork),
                 ).fetchone()
                 neighbors.append(neighbor["id"] if neighbor is not None else None)
             position = db.execute(
                 f"""SELECT count(*)+1 FROM metadata WHERE {allowed} AND creator_key(creator)=?
                     AND (created_ms,id)>(?,?)""",  # noqa: S608 - placeholders only
-                (*params, row["creator"].casefold(), row["created_ms"], artwork),
+                (*params, creator_key, row["created_ms"], artwork),
             ).fetchone()[0]
         return {
             "id": artwork,

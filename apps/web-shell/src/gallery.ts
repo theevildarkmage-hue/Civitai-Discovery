@@ -752,7 +752,8 @@ export function renderGallery(
         breakdown.className = "artist-reactions";
         const progress = element("div");
         progress.className = "artist-progress";
-        progress.setAttribute("aria-hidden", "true");
+        progress.setAttribute("role", "group");
+        progress.setAttribute("aria-label", "Artwork carousel positions");
         const footer = element("div");
         footer.className = "artist-footer";
         const position = element("span");
@@ -814,11 +815,19 @@ export function renderGallery(
           openCurrent,
         );
         follow.hidden = !social;
-        const markers = Array.from({ length: Math.min(card.works, 22) }, () =>
-          element("span"),
-        );
+        const markerCount = Math.min(card.works, 22);
+        const markers = Array.from({ length: markerCount }, (_, i) => {
+          const index =
+            1 +
+            Math.round((i * (card.works - 1)) / Math.max(1, markerCount - 1));
+          return deckButton(
+            `Show artwork ${index} of ${card.works}`,
+            "",
+            "artist-marker",
+            () => void move(index),
+          );
+        });
         progress.append(...markers);
-        let navigated = false;
         let moving = false;
         function paint(initial = false) {
           kind.textContent =
@@ -832,16 +841,23 @@ export function renderGallery(
           const marker = Math.round(
             ((index - 1) / Math.max(1, card.works - 1)) * (markers.length - 1),
           );
-          markers.forEach((part, i) =>
-            part.classList.toggle("current", i === marker),
-          );
+          markers.forEach((part, i) => {
+            part.classList.toggle("current", i === marker);
+            if (
+              i === marker &&
+              part.getAttribute("aria-label") ===
+                `Show artwork ${index} of ${card.works}`
+            )
+              part.setAttribute("aria-current", "true");
+            else part.removeAttribute("aria-current");
+          });
           position.textContent = `${index} of ${card.works} · ${displayed.media_type === "video" ? "video" : "image"}`;
           external.href = `https://civitai.com/images/${displayed.id}`;
           older.hidden = newer.hidden = card.works < 2;
-          older.disabled = navigated
-            ? displayed.older === null
-            : index >= card.works;
-          newer.disabled = navigated ? displayed.newer === null : index <= 1;
+          if (card.works < 2)
+            markers.forEach((part) => {
+              part.disabled = true;
+            });
           breakdown.replaceChildren();
           for (const [key, symbol, label] of [
             ["likeCount", "👍", "Likes"],
@@ -879,29 +895,30 @@ export function renderGallery(
             }
           }
         }
-        async function lookup(id: number): Promise<ArtworkDetail> {
+        async function move(
+          destination: "newer" | "older" | number,
+        ): Promise<void> {
+          if (moving || destination === displayed.position) return;
           const query = new URLSearchParams({
             app_id: app,
-            artwork: String(id),
+            artwork: String(displayed.id),
           });
+          query.set(
+            typeof destination === "number" ? "position" : "step",
+            String(destination),
+          );
           appendGalleryWindow(query, selected);
-          return request<ArtworkDetail>(`/api/app-gallery-artwork?${query}`);
-        }
-        async function move(direction: "newer" | "older"): Promise<void> {
-          if (moving) return;
           moving = true;
           error.textContent = "";
           try {
-            const details = navigated ? displayed : await lookup(displayed.id);
-            const next = details[direction];
-            if (next === null || !stage.isConnected) return;
-            const updated = await lookup(next);
+            const updated = await request<ArtworkDetail>(
+              `/api/app-gallery-artwork?${query}`,
+            );
             if (!stage.isConnected) return;
             deck.stop(stage);
             sources.delete(preview);
             preview.replaceChildren();
             displayed = updated;
-            navigated = true;
             paint();
           } catch {
             if (stage.isConnected)

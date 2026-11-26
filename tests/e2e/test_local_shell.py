@@ -56,6 +56,8 @@ def test_workspace(local_app: Harness, width: int, height: int) -> None:
         expect(page.get_by_label("Theme")).to_have_value("light")
         expect(page.get_by_role("checkbox", name="PG-13")).not_to_be_checked()
         expect(page.locator("html")).to_have_attribute("data-theme", "light")
+        expect(page.locator(".brand-lockup")).to_have_css("background-color", "rgb(23, 20, 33)")
+        page.screenshot(path=ARTIFACTS / f"settings-light-{width}.png", full_page=True)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not [status for status in responses if status >= 400]
         assert not failures, failures

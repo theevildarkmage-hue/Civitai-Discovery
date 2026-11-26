@@ -2,7 +2,12 @@ import json
 from pathlib import Path
 
 import pytest
-from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow, reaction_counts
+from discovery_core.archive_gallery import (
+    ArchiveGallery,
+    GalleryNavigation,
+    GalleryWindow,
+    reaction_counts,
+)
 from discovery_core.module_contracts import ModulePackage
 from gallery_fixture import CDN, DAY, gallery_fixture
 from pydantic import ValidationError
@@ -59,6 +64,27 @@ def test_popular_is_total_first_cover_is_best_and_filters_precede_paging(tmp_pat
     assert gallery.media(GalleryWindow(DAY, "all"), ["XXX"], 7) == (CDN, "image")
     assert gallery.media(GalleryWindow(DAY, "all"), ["PG"], 9) is None
     assert gallery.popular(GalleryWindow(DAY, "all"), [], 0, True)["cards"] == []
+
+
+def test_carousel_is_scoped_to_current_creator_window_and_policy(tmp_path: Path) -> None:
+    archive = gallery_fixture(tmp_path)
+    with archive.write() as db:
+        db.execute("UPDATE metadata SET creator='DAILYTOTAL' WHERE id=7")
+    gallery = ArchiveGallery(archive)
+    window = GalleryWindow(DAY, "all")
+
+    cases: tuple[tuple[int, GalleryNavigation, int], ...] = (
+        (2, "newer", 1),
+        (1, "older", 2),
+        (2, 2, 1),
+        (1, 1, 2),
+    )
+    for anchor, navigation, expected in cases:
+        target = gallery.artwork(window, ["PG"], anchor, True, navigation)
+        assert target is not None and target["id"] == expected
+    assert gallery.artwork(window, ["PG"], 2, True, 3) is None
+    assert gallery.artwork(window, ["PG"], 7, True, 1) is None
+    assert gallery.artwork(GalleryWindow(DAY, "evening"), ["PG"], 2, True, "older") is None
 
 
 def test_gallery_package_requires_separate_capability_and_media_consent() -> None:

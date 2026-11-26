@@ -13,7 +13,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .archive import LEVELS
-from .archive_gallery import ArchiveGallery, GalleryOrder, GalleryWindow
+from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
 from .community import Community, CommunityCommand, CommunityScope
 from .community_wire import CommunityError
 from .content_mirror import ContentMirror
@@ -881,7 +881,13 @@ class ModuleRegistry:
         )
 
     def gallery_artwork(
-        self, app: str, window: GalleryWindow, artwork: int, viewer: SessionState | None = None
+        self,
+        app: str,
+        window: GalleryWindow,
+        artwork: int,
+        viewer: SessionState | None = None,
+        *,
+        navigation: GalleryNavigation | None = None,
     ) -> dict[str, object]:
         with self.lock:
             gallery, media = self._gallery_for(app)
@@ -890,6 +896,7 @@ class ModuleRegistry:
                 self.settings.read().core.preview_ratings,
                 artwork,
                 media,
+                navigation,
             )
             if selected is None:
                 raise ModuleUnavailable("Artwork is unavailable.")

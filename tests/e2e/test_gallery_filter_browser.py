@@ -89,6 +89,24 @@ def test_generation_model_applies_to_cover_counts_and_carousel(
                 headers=app.headers,
             )
             assert result.status_code == 404
+        carousel: dict[str, str | int] = {
+            "app_id": "daily-gallery",
+            "artwork": 1,
+            "day": DAY.isoformat(),
+            "model": "YuE2-3B",
+        }
+        endpoint = "/api/app-gallery-artwork"
+        wrap = client.get(endpoint, params={**carousel, "step": "newer"}, headers=app.headers)
+        assert wrap.status_code == 200 and wrap.json()["id"] == 1
+        invalid: tuple[tuple[dict[str, str | int], int], ...] = (
+            ({"position": 2}, 404),
+            ({"artwork": 2, "step": "newer"}, 404),
+            ({"position": 0}, 422),
+            ({"position": 1, "step": "older"}, 422),
+        )
+        for changes, status in invalid:
+            rejected = client.get(endpoint, params={**carousel, **changes}, headers=app.headers)
+            assert rejected.status_code == status
         page.keyboard.press("Escape")
 
         selector.select_option(["Illustrious", "YuE2-3B"])

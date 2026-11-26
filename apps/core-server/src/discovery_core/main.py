@@ -602,16 +602,21 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         artwork: int,
         segment: Segment = "all",
         model: ModelQuery = None,
+        step: Literal["newer", "older"] | None = None,
+        position: int | None = Query(default=None, ge=1, le=1_000_000),
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork < 2**63:
             raise HTTPException(status_code=404, detail="Artwork is unavailable.")
+        if step is not None and position is not None:
+            raise HTTPException(status_code=422, detail="Choose one carousel navigation action.")
         try:
             return registry.gallery_artwork(
                 app_id,
                 GalleryWindow(day, segment, tuple(model or ())),
                 artwork,
                 request.state.discovery_viewer,
+                navigation=step if step is not None else position,
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Artwork is unavailable.") from None
