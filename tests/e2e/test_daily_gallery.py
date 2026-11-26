@@ -191,7 +191,34 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         page.keyboard.press("Escape")
         expect(player).to_have_count(0)
         expect(card).to_have_count(0)
+        page.get_by_role("button", name="Filters", exact=True).click()
+        media_choice = page.get_by_label("Media type")
+        media_choice.select_option("image")
+        expect(page.get_by_text("No artists match this window", exact=False)).to_be_visible()
+        media_choice.select_option("video")
+        expect(video_card).to_be_visible()
+        expect(page.locator(".artist-card")).to_have_count(1)
+        page.screenshot(path=artifact / f"media-filter-{width}.png")
+        for filtered_endpoint in ("/api/app-gallery-artwork", "/api/app-media"):
+            hidden_image = page.request.get(
+                f"{app.url}{filtered_endpoint}",
+                params={
+                    "app_id": "daily-gallery",
+                    "artwork": 2,
+                    "day": DAY.isoformat(),
+                    "media_filter": "video",
+                },
+            )
+            assert hidden_image.status == 404
+        page.reload()
+        expect(video_card).to_be_visible()
+        expect(page.locator(".artist-card")).to_have_count(1)
+        page.get_by_role("button", name="Filters · 1", exact=True).click()
+        expect(media_choice).to_have_value("video")
+        media_choice.select_option("all")
+        expect(card).to_be_visible()
         page.get_by_label("Archive date").fill("2024-11-04")
+        page.get_by_label("Chicago time").select_option("evening")
         page.get_by_role("button", name="Show artists").click()
         expect(page.get_by_text("No artists match this window", exact=False)).to_be_visible()
         page.get_by_role("button", name="Back to installed apps").click()

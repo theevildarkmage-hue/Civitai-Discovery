@@ -97,6 +97,7 @@ def test_recommendations_use_provider_data_from_allowed_covers_and_pin_pages(
             replace(scope, signal="1" * 32),
             replace(scope, approval="updated"),
             replace(scope, window=GalleryWindow(DAY, "morning")),
+            replace(scope, window=GalleryWindow(DAY, "all", media_type="video")),
         ):
             with pytest.raises(RecommendationOutdated):
                 service.read(different, "for-you", 12, token, False)

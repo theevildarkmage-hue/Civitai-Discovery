@@ -87,6 +87,60 @@ def test_carousel_is_scoped_to_current_creator_window_and_policy(tmp_path: Path)
     assert gallery.artwork(GalleryWindow(DAY, "evening"), ["PG"], 2, True, "older") is None
 
 
+def test_media_projection_precedes_rank_covers_navigation_and_delivery(tmp_path: Path) -> None:
+    archive = gallery_fixture(tmp_path)
+    with archive.write() as db:
+        db.execute("UPDATE metadata SET media_type='video',base_model='Synthetic video' WHERE id=1")
+        db.execute("UPDATE metadata SET base_model='Synthetic still' WHERE id=2")
+    gallery = ArchiveGallery(archive)
+    video = GalleryWindow(DAY, "all", media_type="video")
+    images = GalleryWindow(DAY, "all", media_type="image")
+    ratings = ["PG"]
+    result = gallery.popular(video, ratings, 0, True)
+    assert result["mediaFilter"] == "video"
+    assert result["models"] == ["Synthetic video"]
+    cards = result["cards"]
+    assert isinstance(cards, list)
+    assert [(row["id"], row["works"], row["reactions"]) for row in cards] == [(1, 1, 60), (5, 1, 5)]
+    assert [cover.artwork for cover in gallery.covers(video, ratings)] == [1, 5]
+    assert gallery.artwork(video, ratings, 2, True) is None
+    assert gallery.artwork(video, ratings, 1, True, 2) is None
+    assert gallery.visible_artworks(video, ratings, [1, 2]) == ((1, "DAILYTOTAL"),)
+    assert gallery.action_target(video, ratings, 2) is None
+    assert gallery.media(images, ratings, 5) is None
+    still = gallery.popular(images, ratings, 0, True)
+    assert still["models"] == ["Synthetic still"]
+    assert isinstance(still["cards"], list)
+    assert next(row for row in still["cards"] if row["id"] == 2)["reactions"] == 60
+
+
+def test_media_filter_matches_the_v3_mixed_creator_oracle(tmp_path: Path) -> None:
+    # First five synthetic rows of pinned v3 tests/gallery_selection.py. Irrelevant
+    # v4 fixture rows are excluded by the same explicit model filter.
+    archive = gallery_fixture(tmp_path)
+    with archive.write() as db:
+        db.executemany(
+            "UPDATE metadata SET creator=?,media_type=?,base_model=?,reactions=?,rating=? WHERE id=?",
+            [
+                ("Mixed", "image", "Foo", 1000, 1, 1),
+                ("Mixed", "video", "Foo", 1, 1, 2),
+                ("Mixed", "video", "Bar", 100, 1, 3),
+                ("VideoBest", "video", "Foo", 20, 1, 4),
+                ("AboveRating", "video", "Foo", 999, 8, 5),
+            ],
+        )
+    gallery = ArchiveGallery(archive)
+    for selection, expected in (
+        (GalleryWindow(DAY, "all", "Foo", media_type="video"), [(4, 1, 20), (2, 1, 1)]),
+        (GalleryWindow(DAY, "all", "Foo", media_type="image"), [(1, 1, 1000)]),
+        (GalleryWindow(DAY, "all", "Foo"), [(1, 2, 1001), (4, 1, 20)]),
+        (GalleryWindow(DAY, "all", ("Foo", "Bar"), media_type="video"), [(3, 2, 101), (4, 1, 20)]),
+    ):
+        rows = gallery.popular(selection, ["PG"], 0, False)["cards"]
+        assert isinstance(rows, list)
+        assert [(row["id"], row["works"], row["reactions"]) for row in rows] == expected
+
+
 def test_gallery_package_requires_separate_capability_and_media_consent() -> None:
     data = Path("modules/daily-gallery/app.json").read_bytes()
     spec = ModulePackage.model_validate_json(data)

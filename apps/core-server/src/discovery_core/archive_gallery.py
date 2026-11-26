@@ -17,6 +17,7 @@ from .social_snapshots import SocialSnapshot
 
 Segment = Literal["all", "morning", "evening"]
 GalleryNavigation = Literal["newer", "older"] | int
+GalleryMediaType = Literal["all", "image", "video"]
 PAGE_SIZE = 12
 MAX_OFFSET = 12_000
 
@@ -42,6 +43,7 @@ class GalleryWindow:
     model: str | tuple[str, ...] | None = None
     audience: Audience | None = field(default=None, compare=False, repr=False)
     policy_key: str = ""
+    media_type: GalleryMediaType = "all"
 
     @property
     def selected_models(self) -> tuple[str, ...]:
@@ -60,6 +62,13 @@ class GalleryWindow:
 
         db.create_function(
             "gallery_model", 1, lambda raw: matches_model(raw, model), deterministic=True
+        )
+        media = self.media_type
+        db.create_function(
+            "gallery_media",
+            1,
+            lambda kind: kind in ("image", "video") and (media == "all" or kind == media),
+            deterministic=True,
         )
         db.create_function("gallery_permitted", 3, permitted, deterministic=True)
 
@@ -166,6 +175,7 @@ class ArchiveGallery:
             response: dict[str, object] = {
                 "day": day.isoformat(),
                 "segment": window.segment,
+                "mediaFilter": window.media_type,
                 "model": window.selected_models[0] if len(window.selected_models) == 1 else None,
                 "selectedModels": list(window.selected_models),
                 "models": [],
@@ -193,7 +203,7 @@ class ArchiveGallery:
                 f"""SELECT base_model, count(*) AS uses FROM metadata
                 WHERE rating IN ({placeholders}) AND created_ms>=? AND created_ms<?
                 AND availability='available' AND creator IS NOT NULL AND creator<>''
-                AND media_type IN ('image','video') AND base_model IS NOT NULL
+                AND gallery_media(media_type) AND base_model IS NOT NULL
                 AND gallery_permitted(id,creator_id,creator)
                 GROUP BY base_model ORDER BY uses DESC,base_model LIMIT 256""",  # noqa: S608
                 (*levels, start, end),
@@ -221,7 +231,7 @@ class ArchiveGallery:
                     creator_key(creator) AS name_key, created_ms, max(0,reactions) AS reactions, stats
                     FROM metadata WHERE rating IN ({placeholders}) AND created_ms>=?
                     AND created_ms<? AND availability='available' AND creator IS NOT NULL
-                    AND creator<>'' AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
+                    AND creator<>'' AND gallery_media(media_type) AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
                 ), representatives AS (
                     SELECT *, total(reactions) OVER creator_group AS score,
                     max(created_ms) OVER creator_group AS newest,
@@ -283,7 +293,7 @@ class ArchiveGallery:
                     thumbnail IS NOT NULL AS preview, created_ms, max(0,reactions) AS reactions, stats
                     FROM metadata WHERE rating IN ({holes}) AND created_ms>=? AND created_ms<?
                     AND availability='available' AND creator IS NOT NULL AND creator<>''
-                    AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
+                    AND gallery_media(media_type) AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)
                 ), ranked AS (
                     SELECT *, avg(reactions) over () AS prior,
                     row_number() OVER (PARTITION BY name_key ORDER BY created_ms DESC,id DESC) AS position,
@@ -352,7 +362,7 @@ class ArchiveGallery:
                 for row in db.execute(
                     f"""SELECT id FROM metadata WHERE rating IN ({holes}) AND created_ms>=?
                     AND created_ms<? AND availability='available' AND creator IS NOT NULL
-                    AND creator<>'' AND media_type IN ('image','video') AND gallery_model(base_model)
+                    AND creator<>'' AND gallery_media(media_type) AND gallery_model(base_model)
                     AND needs_check(id,creator_id,creator) ORDER BY created_ms DESC,id DESC
                     LIMIT 240""",  # noqa: S608 - placeholders only
                     (*levels, *visible_window(window.day, window.segment)),
@@ -397,7 +407,7 @@ class ArchiveGallery:
                 for row in db.execute(
                     f"""SELECT id FROM metadata WHERE id IN ({id_sql}) AND rating IN ({ratings_sql})
                     AND created_ms>=? AND created_ms<? AND availability='available'
-                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')
+                    AND creator IS NOT NULL AND creator<>'' AND gallery_media(media_type)
                     AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
                     (*ids, *levels, *visible_window(window.day, window.segment)),
                 )
@@ -422,7 +432,7 @@ class ArchiveGallery:
         params = (*levels, start, end)
         allowed = f"""rating IN ({placeholders}) AND created_ms>=? AND created_ms<?
             AND availability='available' AND creator IS NOT NULL AND creator<>''
-            AND media_type IN ('image','video') AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)"""
+            AND gallery_media(media_type) AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)"""
         with self.archive.connection() as db:
             db.execute("BEGIN")
             window.bind_filters(db)
@@ -517,7 +527,7 @@ class ArchiveGallery:
                 for row in db.execute(
                     f"""SELECT id,creator FROM metadata WHERE id IN ({ids})
                     AND rating IN ({holes}) AND created_ms>=? AND created_ms<? AND availability='available'
-                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')
+                    AND creator IS NOT NULL AND creator<>'' AND gallery_media(media_type)
                     AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
                     (*artworks, *levels, *visible_window(day, window.segment)),
                 )
@@ -541,7 +551,7 @@ class ArchiveGallery:
                 f"""SELECT id,creator_id FROM metadata WHERE id=?
                     AND created_ms>=? AND created_ms<? AND rating IN ({holes})
                     AND availability='available' AND creator IS NOT NULL AND creator<>''
-                    AND media_type IN ('image','video') AND gallery_model(base_model)
+                    AND gallery_media(media_type) AND gallery_model(base_model)
                     AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
                 (artwork, *visible_window(day, window.segment), *levels),
             ).fetchone()
@@ -563,7 +573,7 @@ class ArchiveGallery:
                 f"""SELECT thumbnail,media_type FROM metadata WHERE id=?
                     AND created_ms>=? AND created_ms<? AND rating IN ({placeholders})
                     AND availability='available' AND thumbnail IS NOT NULL
-                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')
+                    AND creator IS NOT NULL AND creator<>'' AND gallery_media(media_type)
                     AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
                 (artwork, *visible_window(day, window.segment), *levels),
             ).fetchone()

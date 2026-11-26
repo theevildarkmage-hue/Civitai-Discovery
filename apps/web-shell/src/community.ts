@@ -3,6 +3,10 @@ import {
   renderArtworkCard,
 } from "../../../packages/sdk/src/artwork-card";
 import {
+  mediaFilter,
+  type MediaSelection,
+} from "../../../packages/sdk/src/content-controls";
+import {
   openArtworkDialog,
   renderArtworkDetailMedia,
 } from "../../../packages/sdk/src/artwork-detail";
@@ -95,7 +99,7 @@ export function renderCommunity(
   section.append(status, controls, browse, contribution);
   const endpoint = `/api/app-community?app_id=${encodeURIComponent(app)}`;
   let generation = 0;
-  let localFilter = "all";
+  let localFilter: MediaSelection = "all";
   let disposeCards: (() => void) | undefined;
 
   async function execute(path: string, body?: unknown): Promise<State> {
@@ -263,22 +267,10 @@ export function renderCommunity(
     ]
       .filter(Boolean)
       .join(" ");
-    const filter = node("select");
-    const label = node("label", "Media on this page");
-    for (const [value, text] of [
-      ["all", "All media"],
-      ["image", "Images"],
-      ["video", "Videos"],
-    ] as const) {
-      const option = node("option", text);
-      option.value = value;
-      filter.append(option);
-    }
-    filter.value = localFilter;
-    label.append(filter);
+    const filter = mediaFilter("Media on this page", localFilter);
     controls.className = "community-controls";
     controls.append(
-      label,
+      filter.label,
       button(
         cursor ? "Start over" : "Refresh recommendations",
         () => void load(null),
@@ -322,8 +314,8 @@ export function renderCommunity(
           ),
         );
     }
-    filter.addEventListener("change", () => {
-      localFilter = filter.value;
+    filter.select.addEventListener("change", () => {
+      localFilter = filter.value();
       paint();
     });
     paint();

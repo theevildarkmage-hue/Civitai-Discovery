@@ -1,4 +1,9 @@
 import {
+  mediaFilter,
+  mediaSelection,
+  type MediaSelection,
+} from "../../../packages/sdk/src/content-controls";
+import {
   ArtworkDeck,
   renderArtworkCard,
   watchArtworkCovers,
@@ -56,6 +61,7 @@ export type GalleryWindow = {
   segment: Segment;
   model: string | null;
   selectedModels: string[];
+  mediaFilter: MediaSelection;
 };
 
 export type GalleryCard = ArtistArtwork;
@@ -85,6 +91,8 @@ export function appendGalleryWindow(
   params.set("day", window.day);
   params.set("segment", window.segment);
   window.selectedModels.forEach((model) => params.append("model", model));
+  if (window.mediaFilter !== "all")
+    params.set("media_filter", window.mediaFilter);
 }
 
 export function galleryMedia(
@@ -147,21 +155,31 @@ export function renderGallery(
   modelChoice.multiple = true;
   modelChoice.size = 4;
   const modelLabel = element("label", "Generation model");
+  const mediaPreferenceKey = `discovery-display-media:${app}`;
+  let preferredMedia: MediaSelection = "all";
+  try {
+    preferredMedia = mediaSelection(localStorage.getItem(mediaPreferenceKey));
+  } catch {
+    /* Storage may be unavailable. */
+  }
+  const mediaChoice = mediaFilter("Media type", preferredMedia);
   modelChoice.setAttribute("title", "Choose one or more generation models");
   modelLabel.append(modelChoice);
-  modelLabel.hidden = true;
+  const filterPanel = element("div");
+  filterPanel.className = "gallery-filter-panel";
+  filterPanel.hidden = true;
+  filterPanel.append(mediaChoice.label, modelLabel);
   let modelPanelOpen = false;
   const filterToggle = element("button", "Filters");
   filterToggle.type = "button";
   filterToggle.className = "gallery-filter-toggle";
   filterToggle.addEventListener("click", () => {
     modelPanelOpen = !modelPanelOpen;
-    modelLabel.hidden = !modelPanelOpen;
+    filterPanel.hidden = !modelPanelOpen;
     filterToggle.setAttribute("aria-expanded", String(modelPanelOpen));
   });
   filterToggle.setAttribute("aria-expanded", "false");
-  filterToggle.hidden = true;
-  controls.append(dateLabel, segmentLabel, filterToggle, submit, modelLabel);
+  controls.append(dateLabel, segmentLabel, filterToggle, submit, filterPanel);
 
   function currentModels(): string[] {
     return [...modelChoice.selectedOptions]
@@ -181,11 +199,9 @@ export function renderGallery(
       option.selected = selected.includes(name);
       modelChoice.append(option);
     }
-    filterToggle.hidden = options.length === 0 && selected.length === 0;
-    filterToggle.textContent = selected.length
-      ? `Filters · ${selected.length}`
-      : "Filters";
-    modelLabel.hidden = filterToggle.hidden || !modelPanelOpen;
+    const count = selected.length + Number(mediaChoice.value() !== "all");
+    filterToggle.textContent = count ? `Filters · ${count}` : "Filters";
+    modelLabel.hidden = options.length === 0 && selected.length === 0;
   }
   const status = element("p");
   status.setAttribute("role", "status");
@@ -487,6 +503,8 @@ export function renderGallery(
       offset: String(offset),
     });
     if (day) params.set("day", day);
+    if (mediaChoice.value() !== "all")
+      params.set("media_filter", mediaChoice.value());
     selectedModels.forEach((model) => params.append("model", model));
     if (view !== "popular") params.set("view", view);
     if (snapshot) params.set("generation", snapshot);
@@ -498,6 +516,7 @@ export function renderGallery(
         segment: data.segment,
         model: data.model,
         selectedModels: data.selectedModels,
+        mediaFilter: data.mediaFilter,
       };
       updateModels(data.selectedModels, data.models);
       activeWindow = selected;
@@ -637,4 +656,12 @@ export function renderGallery(
   });
   // Append the block before dispatching the initial read.
   queueMicrotask(() => void load("", "all", 0));
+  mediaChoice.select.addEventListener("change", () => {
+    try {
+      localStorage.setItem(mediaPreferenceKey, mediaChoice.value());
+    } catch {
+      /* Storage may be unavailable. */
+    }
+    void load(date.value, segment.value, 0);
+  });
 }

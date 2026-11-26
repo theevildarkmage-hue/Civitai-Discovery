@@ -511,6 +511,14 @@ input[type="date"] {
   gap: 0.35rem;
 }
 
+.gallery-filter-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.65rem;
+  flex-basis: 100%;
+}
+
 .gallery-controls input,
 .gallery-controls select {
   max-width: 100%;

@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
-from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryWindow, Segment
+from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
 from .catalog_wire import CatalogWire
 from .community import Community, CommunityCommand
 from .community_wire import CommunityArtwork, CommunityError, CommunityWire
@@ -308,6 +308,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
         offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
         view: PersonalView | None = None,
         generation: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
@@ -318,7 +319,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         try:
             return registry.gallery(
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ())),
+                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
                 offset,
                 view,
                 request.state.discovery_viewer,
@@ -380,6 +381,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -387,7 +389,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         try:
             return registry.prepare_gallery_tags(
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ())),
+                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
                 request.state.discovery_viewer,
             )
         except ModuleUnavailable:
@@ -403,6 +405,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
     ) -> dict[str, bool]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -410,7 +413,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         try:
             registry.prepare_gallery(
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ())),
+                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
                 view,
                 request.state.discovery_viewer,
             )
@@ -431,13 +434,20 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         history: bool = False,
         segment: Segment = "all",
         model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork <= 2**53 - 1:
             raise HTTPException(status_code=404, detail="Account actions are unavailable.")
-        if (history and (day is not None or model is not None)) or (not history and day is None):
+        if (history and (day is not None or model is not None or media_filter != "all")) or (
+            not history and day is None
+        ):
             raise HTTPException(status_code=404, detail="Account actions are unavailable.")
-        window = None if history else GalleryWindow(day, segment, tuple(model or ()))
+        window = (
+            None
+            if history
+            else GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+        )
         command = None
         if request.method == "PUT":
             try:
@@ -475,6 +485,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date,
         segment: Segment = "all",
         model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -484,7 +495,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             saved, ids = await run_in_threadpool(
                 registry.mark_gallery_seen,
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ())),
+                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
                 update.artworks,
                 request.state.discovery_viewer,
             )
@@ -602,6 +613,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         artwork: int,
         segment: Segment = "all",
         model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
         step: Literal["newer", "older"] | None = None,
         position: int | None = Query(default=None, ge=1, le=1_000_000),
     ) -> dict[str, object]:
@@ -613,7 +625,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         try:
             return registry.gallery_artwork(
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ())),
+                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
                 artwork,
                 request.state.discovery_viewer,
                 navigation=step if step is not None else position,
@@ -629,6 +641,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
         cover: bool = False,
         history: bool = False,
         community: bool = False,
@@ -637,10 +650,18 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or not 0 < artwork < 2**63 or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App media is unavailable.")
-        window = GalleryWindow(day, segment, tuple(model or ())) if day is not None else None
+        window = (
+            GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+            if day is not None
+            else None
+        )
         if (
-            (not (history or community) and window is None and (cover or model is not None))
-            or ((history or community) and (window or model))
+            (
+                not (history or community)
+                and window is None
+                and (cover or model is not None or media_filter != "all")
+            )
+            or ((history or community) and (window or model or media_filter != "all"))
             or (community and history)
             or (intent is not None and (not community or cover))
         ):
