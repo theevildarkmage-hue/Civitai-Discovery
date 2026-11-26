@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryWindow, Segment
@@ -21,6 +22,7 @@ from .catalog_wire import CatalogWire
 from .content_mirror import ContentMirror
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
+from .gallery_actions import ActionCommand, ActionRejected, ActionUncertain, GalleryActions
 from .identity import SessionState
 from .identity_http import (
     CALLBACK_PATH,
@@ -49,6 +51,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-artwork",
     "/api/app-gallery-personal",
     "/api/app-gallery-tags",
+    "/api/app-gallery-actions",
     "/api/content-controls",
     "/api/app-gallery-recommendation",
     "/api/app-media",
@@ -365,6 +368,48 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid gallery window.") from None
 
+    @app.api_route("/api/app-gallery-actions", methods=["GET", "PUT"])
+    async def gallery_actions(
+        request: Request,
+        app_id: str,
+        day: date,
+        artwork: int,
+        segment: Segment = "all",
+        model: str | None = Query(default=None, min_length=1, max_length=200),
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40 or not 0 < artwork <= 2**53 - 1:
+            raise HTTPException(status_code=404, detail="Account actions are unavailable.")
+        command = None
+        if request.method == "PUT":
+            try:
+                command = ActionCommand.model_validate_json(await bounded_json(request))
+            except ValidationError:
+                raise HTTPException(status_code=422, detail="Invalid account action.") from None
+        try:
+            return await run_in_threadpool(
+                registry.gallery_action,
+                app_id,
+                GalleryWindow(day, segment, model),
+                artwork,
+                request.state.discovery_viewer,
+                command,
+            )
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Account actions are unavailable."
+            ) from None
+        except ActionRejected as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except ActionUncertain:
+            raise HTTPException(
+                status_code=503, detail="Could not confirm the result. Reload account actions."
+            ) from None
+        except SocialError:
+            raise HTTPException(
+                status_code=503, detail="Account state could not be read."
+            ) from None
+
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(
         request: Request,
@@ -550,6 +595,16 @@ def main() -> None:
         gallery = ArchiveGallery(data.archive)
         recommendations = Recommendations(gallery, social_wire)
         content = ContentMirror(args.data_dir, social_wire)
+        social_identity = browser.identity if browser else None
+        actions = GalleryActions(
+            ActionWire(
+                lambda: (
+                    social_identity.collection_credential(require_social=True)
+                    if social_identity
+                    else None
+                )
+            )
+        )
         modules = ModuleRegistry(
             args.data_dir,
             services.settings,
@@ -561,6 +616,7 @@ def main() -> None:
             social,
             recommendations,
             content=content,
+            actions=actions,
             filtered_previews=lambda count, audience: data.archive.previews(
                 services.settings.read().core.preview_ratings,
                 limit=count,

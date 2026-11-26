@@ -16,7 +16,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 from .identity_models import CivitaiGrant, CloudGrant, Renewal
 
 AUTH = "https://auth.civitai.com/api/auth/oauth"
-SCOPE = 1 | 32 | (1 << 1) | (1 << 17) | (1 << 18) | (1 << 19)
+SOCIAL_WRITE = 1 << 19
+SCOPE = 1 | 32 | (1 << 1) | (1 << 17) | (1 << 18) | SOCIAL_WRITE
 RANDOM_ID = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION = re.compile(r"sdc_[A-Za-z0-9_-]{43}")
 RENEWAL = re.compile(r"sdr_[A-Za-z0-9_-]{43}")
@@ -184,17 +185,32 @@ class Civitai:
                 "client_id": self.client_id,
             },
         )
-        return self._grant(data, grant.refresh)
+        return self._grant(data, grant.refresh, existing_social=grant.social_write)
 
-    def _grant(self, data: dict[str, object], existing: str | None) -> CivitaiGrant:
+    def _grant(
+        self,
+        data: dict[str, object],
+        existing: str | None,
+        *,
+        existing_social: bool = False,
+    ) -> CivitaiGrant:
         duration = data.get("expires_in", 3600)
         if type(duration) is not int or not 0 < duration <= 86400:
             raise IdentityDenied("The provider grant expires at an unexpected time.")
         refresh = data.get("refresh_token", existing)
+        mask = data.get("scope")
+        if isinstance(mask, str) and len(mask) <= 12 and mask.isascii() and mask.isdecimal():
+            mask = int(mask)
+        social_write = (
+            existing_social
+            if "scope" not in data
+            else (type(mask) is int and 0 <= mask < 2**53 and bool(mask & SOCIAL_WRITE))
+        )
         return CivitaiGrant(
             access=token(data.get("access_token")),
             refresh=None if refresh is None else token(refresh),
             expires_at=int(time.time()) + duration,
+            social_write=social_write,
         )
 
     def profile(self, grant: CivitaiGrant) -> tuple[int, str]:

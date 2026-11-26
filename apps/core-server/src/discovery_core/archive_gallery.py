@@ -415,6 +415,30 @@ class ArchiveGallery:
             "older": neighbors[1],
         }
 
+    def action_target(
+        self, window: GalleryWindow, ratings: Sequence[str], artwork: int
+    ) -> tuple[int, int | None] | None:
+        day = window.day
+        if (
+            day is None
+            or not date(2000, 1, 1) <= day <= datetime.now(CHICAGO).date()
+            or not ratings
+        ):
+            return None
+        levels = tuple(dict.fromkeys(LEVELS[rating] for rating in ratings))
+        holes = ",".join("?" for _ in levels)
+        with self.archive.connection() as db:
+            window.bind_filters(db)
+            row = db.execute(
+                f"""SELECT id,creator_id FROM metadata WHERE id=?
+                    AND created_ms>=? AND created_ms<? AND rating IN ({holes})
+                    AND availability='available' AND creator IS NOT NULL AND creator<>''
+                    AND media_type IN ('image','video') AND gallery_model(base_model)
+                    AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608
+                (artwork, *visible_window(day, window.segment), *levels),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
     def media(
         self, window: GalleryWindow, ratings: Sequence[str], artwork: int
     ) -> tuple[str, str] | None:

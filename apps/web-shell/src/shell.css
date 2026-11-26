@@ -600,3 +600,16 @@ input[type="date"] {
   display: grid;
   gap: 0.55rem;
 }
+
+.gallery-account-actions {
+  margin-block: 0.75rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+.gallery-account-actions p:empty {
+  display: none;
+}
+.gallery-account-actions button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+}

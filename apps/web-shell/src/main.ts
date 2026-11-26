@@ -28,7 +28,9 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     cache: "no-store",
-    signal: AbortSignal.timeout(5_000),
+    signal: AbortSignal.timeout(
+      path.startsWith("/api/app-gallery-actions?") ? 20_000 : 5_000,
+    ),
     ...(body === undefined
       ? {}
       : {

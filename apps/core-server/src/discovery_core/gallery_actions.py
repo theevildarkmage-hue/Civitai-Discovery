@@ -1,0 +1,134 @@
+"""Explicit desired-state follow and reaction actions with no automatic write retry."""
+
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from threading import Lock
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from .social_gateway import SocialError
+
+Reaction = Literal["Like", "Dislike", "Laugh", "Cry", "Heart"]
+ActionKind = Literal["follow", "reaction"]
+
+
+class ActionRejected(ValueError):
+    pass
+
+
+class ActionUncertain(RuntimeError):
+    pass
+
+
+class ActionCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    kind: ActionKind
+    desired: bool
+    reaction: Reaction | None = None
+
+
+@dataclass(frozen=True)
+class Target:
+    artwork: int
+    creator: int | None
+
+
+class ActionTransport(Protocol):
+    def action_read(
+        self,
+        owner: int,
+        artwork: int,
+        creator: int | None,
+        allowed: Callable[[], bool],
+    ) -> tuple[bool | None, frozenset[str]]: ...
+
+    def action_toggle(
+        self,
+        owner: int,
+        artwork: int,
+        creator: int | None,
+        command: ActionCommand,
+        allowed: Callable[[], bool],
+    ) -> None: ...
+
+
+class GalleryActions:
+    def __init__(self, wire: ActionTransport, clock: Callable[[], float] = time.monotonic):
+        self.wire = wire
+        self.clock = clock
+        self.lock = Lock()
+        self.rate = Lock()
+        self.reads: deque[float] = deque()
+        self.changes: deque[float] = deque()
+
+    def _reserve(self, events: deque[float], cap: int) -> None:
+        with self.rate:
+            stamp = self.clock()
+            while events and events[0] <= stamp - 10:
+                events.popleft()
+            if len(events) >= cap:
+                raise ActionRejected("Account actions are temporarily busy.")
+            events.append(stamp)
+
+    @staticmethod
+    def _result(
+        values: tuple[bool | None, frozenset[str]],
+        changed: bool = False,
+    ) -> dict[str, object]:
+        return {"following": values[0], "reactions": sorted(values[1]), "changed": changed}
+
+    def status(
+        self,
+        owner: int,
+        target: Target,
+        allowed: Callable[[], bool],
+    ) -> dict[str, object]:
+        self._reserve(self.reads, 14)
+        if not self.lock.acquire(blocking=False):
+            raise ActionRejected("Another account action is in progress.")
+        try:
+            return self._result(
+                self.wire.action_read(owner, target.artwork, target.creator, allowed)
+            )
+        finally:
+            self.lock.release()
+
+    def apply(
+        self,
+        owner: int,
+        target: Target,
+        request: ActionCommand,
+        allowed: Callable[[], bool],
+    ) -> dict[str, object]:
+        if request.kind == "follow" and (
+            request.reaction is not None or target.creator is None or target.creator == owner
+        ):
+            raise ActionRejected("Following is unavailable for this creator.")
+        if request.kind == "reaction" and request.reaction is None:
+            raise ActionRejected("Choose a reaction.")
+        self._reserve(self.changes, 6)
+        if not self.lock.acquire(blocking=False):
+            raise ActionRejected("Another account action is in progress.")
+        try:
+            state = self.wire.action_read(owner, target.artwork, target.creator, allowed)
+            current = state[0] if request.kind == "follow" else request.reaction in state[1]
+            if current is None or not allowed():
+                raise ActionRejected("Account action is no longer allowed.")
+            if current == request.desired:
+                return self._result(state)
+            try:
+                self.wire.action_toggle(owner, target.artwork, target.creator, request, allowed)
+                result = self.wire.action_read(owner, target.artwork, target.creator, allowed)
+            except SocialError as error:
+                raise ActionUncertain(
+                    "Could not confirm the result. Reload account actions."
+                ) from error
+            current = result[0] if request.kind == "follow" else request.reaction in result[1]
+            if current != request.desired:
+                raise ActionUncertain("Could not confirm the result. Reload account actions.")
+            return self._result(result, True)
+        finally:
+            self.lock.release()

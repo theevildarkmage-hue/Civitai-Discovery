@@ -11,6 +11,7 @@ class CivitaiGrant(IdentityRecord):
     access: str = Field(min_length=1, max_length=8192, repr=False)
     refresh: str | None = Field(min_length=1, max_length=8192, repr=False)
     expires_at: int
+    social_write: bool = False
 
 
 class Renewal(IdentityRecord):

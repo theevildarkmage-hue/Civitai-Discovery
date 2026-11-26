@@ -12,6 +12,7 @@ import {
   type GalleryWindow,
   type PersonalView,
 } from "./gallery";
+import { accountActions } from "./gallery-actions";
 import { createPackagePanel } from "./packages";
 
 type Registry = {
@@ -28,7 +29,12 @@ type Card = {
 };
 type ScreenBlock =
   | { kind: "text"; title: string; body: string }
-  | { kind: "gallery"; title: string; personal_views: PersonalView[] }
+  | {
+      kind: "gallery";
+      title: string;
+      personal_views: PersonalView[];
+      social_actions: boolean;
+    }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
   | { kind: "capability"; title: string; resolved: string | null };
@@ -45,6 +51,7 @@ type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
   "gallery.recommend": "Prepare artist recommendations from read-only activity",
+  "gallery.actions": "Follow creators and set reactions when you choose",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
   "archive.read": "Read allowed archive previews",
@@ -83,6 +90,7 @@ export function createAppPanel(request: RequestJson): () => void {
   const detailName = document.getElementById("app-detail-title")!;
   const detailBody = document.getElementById("app-detail-body")!;
   const detailMedia = document.getElementById("app-detail-media")!;
+  const actionPanel = document.getElementById("app-account-actions")!;
   const detailNav = document.getElementById("app-detail-navigation")!;
   const message = document.getElementById("app-message")!;
   const installNote = document.getElementById("app-install-note")!;
@@ -115,11 +123,14 @@ export function createAppPanel(request: RequestJson): () => void {
     card: Card,
     name: string,
     window?: GalleryWindow,
+    social = false,
   ): void {
     detailNav.replaceChildren();
+    actionPanel.replaceChildren();
     showCard(app, card, name, window);
     details.showModal();
     if (!window) return;
+    if (social) accountActions(actionPanel, app, card.id, window, request);
     type Detail = Card & { newer: number | null; older: number | null };
     const status = node("span");
     status.setAttribute("role", "status");
@@ -157,6 +168,8 @@ export function createAppPanel(request: RequestJson): () => void {
               ? name
               : (result.creator ?? name);
           showCard(app, result, creator, window);
+          if (social)
+            accountActions(actionPanel, app, result.id, window, request);
           status.textContent = `Artwork ${result.id}`;
         }
         newer = result.newer;
@@ -335,7 +348,8 @@ export function createAppPanel(request: RequestJson): () => void {
             block.personal_views,
             id,
             request,
-            (card, window) => openCard(id, card, card.creator, window),
+            (card, window) =>
+              openCard(id, card, card.creator, window, block.social_actions),
           );
         } else if (block.kind === "archive") {
           const cards = node("div");
@@ -383,6 +397,7 @@ export function createAppPanel(request: RequestJson): () => void {
   details.addEventListener("close", () => {
     ++detailGeneration;
     detailNav.replaceChildren();
+    actionPanel.replaceChildren();
     releaseMedia();
   });
   document.addEventListener("visibilitychange", () => {

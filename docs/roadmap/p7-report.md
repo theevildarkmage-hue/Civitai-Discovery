@@ -26,4 +26,6 @@ Model filter checkpoint: exact or uniquely recognized canonical labels narrow el
 
 Content-controls checkpoint: the read-only Civitai mirror and three local switches are in core Settings. Chromium verified the default-on switches, suppression of unknown or hidden tag previews, and independent tag pause on desktop, tablet and phone. The integration tests cover malformed responses, owner mismatches, known-empty tag evidence, persistence and conservative implicit exclusions. See ADR-0010.
 
-Next: finish Daily Gallery action parity before starting Time Machine. Use the [filter handoff](p7-filter-recon.md) for the exact reference cases and tests, then add read-before-write follow and reaction operations under distinct approval. Persistent seen state, multi-model selection, and actual provider behavior still need evidence. Supabase testing remains deferred.
+Daily Gallery account actions checkpoint: explicit follow/unfollow and reaction buttons use newly scoped 0.4.0 packages. The tests cover latest-state reads, no-op and unconfirmed-write recovery, dropped approval, rating-hidden targets, and separate write permission. Inspected the action dialog at 1440, 768 and 390 pixels. Real account mutation was not tested. The full regression gate passed 111 tests and the 0.4.0 package built successfully. See ADR-0011.
+
+Next: complete persistent seen state and multi-model selection. Continue with Time Machine after the local Daily Gallery feature gates. Hosted account behavior remains unverified because the owner deferred Supabase testing.

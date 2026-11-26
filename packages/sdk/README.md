@@ -11,3 +11,5 @@ A gallery block requests archive.gallery to show Popular creator cards for a Chi
 Gallery blocks can declare personal_views (followed or new) with separate gallery.personal permission. Only a verified local owner can see the resulting order or explicitly import the signal snapshot. No module reads raw follows, reactions or credentials. Preserve the returned snapshot generation when paging and restart from the first page if the server returns 409.
 
 For You and Emerging may be declared in personal_views with additional gallery.recommend permission. They require explicit preparation after personal import, return a separate recommendation generation and never expose raw provider traits. Prepared pages expire after 15 minutes and are invalidated by changes in package consent, personal signals, selected window or global ratings.
+
+Gallery blocks may set social_actions with gallery.actions permission. The trusted shell asks for fresh follow/reaction state and submits explicit user choices. Real Civitai SocialWrite is required separately. The broker checks visibility and consent, and never retries an unconfirmed write.

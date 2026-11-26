@@ -16,6 +16,7 @@ from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryOrder, GalleryWindow
 from .content_mirror import ContentMirror
 from .content_policy import Audience, Switches
+from .gallery_actions import ActionCommand, GalleryActions, Target
 from .identity import SessionState
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
@@ -47,6 +48,7 @@ class ModuleRegistry:
         recommendations: Recommendations | None = None,
         *,
         content: ContentMirror | None = None,
+        actions: GalleryActions | None = None,
         filtered_previews: Callable[[int, Audience], list[dict[str, object]]] | None = None,
     ) -> None:
         self.root = root
@@ -57,6 +59,7 @@ class ModuleRegistry:
         self.social = social
         self.recommendations = recommendations
         self.content = content
+        self.actions = actions
         self.filtered_previews = filtered_previews
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
@@ -427,6 +430,51 @@ class ModuleRegistry:
             )
             return {**result, "personal": status, "content": content}
 
+    def gallery_action(
+        self,
+        app: str,
+        window: GalleryWindow,
+        artwork: int,
+        viewer: SessionState,
+        command: ActionCommand | None = None,
+    ) -> dict[str, object]:
+        owner, actions = viewer.owner_id, self.actions
+        if not viewer.authenticated or not viewer.social_write or owner is None or actions is None:
+            raise ModuleUnavailable("Account actions are unavailable.")
+
+        def target() -> Target:
+            gallery, _ = self._gallery_for(app)
+            package = self.packages[app]
+            if "gallery.actions" not in package.permissions or not any(
+                block.kind == "gallery" and block.social_actions for block in package.screen
+            ):
+                raise ModuleUnavailable("Account actions are unavailable.")
+            row = gallery.action_target(
+                self._scoped_window(window, viewer),
+                self.settings.read().core.preview_ratings,
+                artwork,
+            )
+            if row is None:
+                raise ModuleUnavailable("Account actions are unavailable.")
+            return Target(*row)
+
+        with self.lock:
+            located = target()
+            approval = self._approval(self.packages[app])
+
+        def allowed() -> bool:
+            with self.lock:
+                try:
+                    return target() == located and self._approval(self.packages[app]) == approval
+                except ModuleUnavailable:
+                    return False
+
+        return (
+            actions.status(owner, located, allowed)
+            if command is None
+            else actions.apply(owner, located, command, allowed)
+        )
+
     def gallery_artwork(
         self, app: str, window: GalleryWindow, artwork: int, viewer: SessionState | None = None
     ) -> dict[str, object]:
@@ -516,6 +564,14 @@ class ModuleRegistry:
             blocks = []
             for block in package.screen:
                 rendered = block.model_dump(mode="json")
+                if block.kind == "gallery":
+                    rendered["social_actions"] = (
+                        block.social_actions
+                        and self.actions is not None
+                        and viewer is not None
+                        and viewer.authenticated
+                        and viewer.social_write
+                    )
                 if block.kind == "archive":
                     # Do not pass media URLs or unknown classifications into an extension screen.
                     rendered["cards"] = [

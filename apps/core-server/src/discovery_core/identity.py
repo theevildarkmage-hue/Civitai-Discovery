@@ -42,6 +42,7 @@ class SessionState:
     blocked: Literal["", "civitai-unavailable", "verification-required"] = ""
     owner_id: int | None = field(default=None, repr=False)
     owner_name: str | None = field(default=None, repr=False)
+    social_write: bool = False
 
 
 class Identity:
@@ -168,6 +169,7 @@ class Identity:
                 "online" if cloud_ok else "unavailable",
                 owner_id=record.owner_id,
                 owner_name=record.username,
+                social_write=bool(record.civitai and record.civitai.social_write),
             )
 
     def _civitai(self, record: VaultRecord, now: int) -> VaultRecord:
@@ -246,7 +248,7 @@ class Identity:
             self.cloud_until = self.cloud_retry = self.cloud_failures = 0
             return record.civitai, record.cloud
 
-    def collection_credential(self) -> tuple[int, str] | None:
+    def collection_credential(self, *, require_social: bool = False) -> tuple[int, str] | None:
         """Trusted collection can run after the browser closes, until sign-out or denial."""
         with self.lock:
             try:
@@ -259,7 +261,9 @@ class Identity:
                     return None
                 record = self._civitai(record, now)
                 self._cloud(record, now)
-                if record.civitai is not None:
+                if record.civitai is not None and (
+                    record.civitai.social_write or not require_social
+                ):
                     return owner, record.civitai.access
             except IdentityUnavailable:
                 self.civitai_retry = int(self.clock()) + 15

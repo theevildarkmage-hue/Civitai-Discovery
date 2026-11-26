@@ -110,6 +110,7 @@ class SocialGateway:
         allowed: Callable[[], bool],
         *,
         body_limit: int = MAX_BODY,
+        post_data: dict[str, object] | None = None,
     ) -> object:
         if stop.is_set() or time.monotonic() >= deadline:
             raise SocialError("request-budget")
@@ -131,7 +132,13 @@ class SocialGateway:
                     trust_env=False,
                     transport=self.engine,
                 ) as wire,
-                wire.stream("GET", ROOT + path, params=params, headers=headers) as response,
+                wire.stream(
+                    "GET" if post_data is None else "POST",
+                    ROOT + path,
+                    params=params,
+                    headers=headers,
+                    json=post_data,
+                ) as response,
             ):
                 if response.status_code == 429 or response.status_code >= 500:
                     raise SocialError(
