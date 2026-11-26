@@ -89,11 +89,13 @@
           "items": {
             "enum": [
               "followed",
-              "new"
+              "new",
+              "for-you",
+              "emerging"
             ],
             "type": "string"
           },
-          "maxItems": 2,
+          "maxItems": 4,
           "title": "Personal Views",
           "type": "array"
         }
@@ -233,6 +235,7 @@
           "archive.read",
           "archive.gallery",
           "gallery.personal",
+          "gallery.recommend",
           "archive.media",
           "events.publish",
           "events.subscribe",
@@ -241,7 +244,7 @@
         ],
         "type": "string"
       },
-      "maxItems": 8,
+      "maxItems": 9,
       "title": "Permissions",
       "type": "array"
     },

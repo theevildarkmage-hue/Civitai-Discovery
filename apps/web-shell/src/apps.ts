@@ -43,6 +43,7 @@ type Screen = {
 type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
+  "gallery.recommend": "Prepare artist recommendations from read-only activity",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
   "archive.read": "Read allowed archive previews",

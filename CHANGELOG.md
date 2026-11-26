@@ -13,3 +13,4 @@
 - P7 checkpoint: added Daily Gallery Popular as an independent app, with day filters, creator paging and mediated artwork navigation. Other official app features remain in progress.
 - P7 checkpoint: added viewport-loaded image covers and verified video playback in Daily Gallery.
 - P7 checkpoint: added Followed First and New to You with an explicit account-bound signal import and generation-safe paging.
+- P7 checkpoint: added explicit preparation for For You and Emerging, with bounded provider reads and pinned recommendation pages.

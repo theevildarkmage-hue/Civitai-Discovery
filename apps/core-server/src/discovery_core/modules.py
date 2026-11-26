@@ -5,6 +5,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import date
 from itertools import islice
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from .archive_gallery import ArchiveGallery, GalleryOrder, GalleryWindow
 from .identity import SessionState
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
+from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
 from .social_snapshots import SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
 
@@ -38,6 +40,7 @@ class ModuleRegistry:
         previews: Callable[[int], list[dict[str, object]]],
         gallery: ArchiveGallery | None = None,
         social: SocialSnapshots | None = None,
+        recommendations: Recommendations | None = None,
     ) -> None:
         self.root = root
         self.settings = settings
@@ -45,6 +48,7 @@ class ModuleRegistry:
         self.previews = previews
         self.archive_gallery = gallery
         self.social = social
+        self.recommendations = recommendations
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
         self.jobs = JobLedger(self.root / "module-jobs.json")
@@ -235,6 +239,47 @@ class ModuleRegistry:
             social.begin(owner, allowed)
             return social.read(owner)[1]
 
+    def prepare_gallery(
+        self, app: str, window: GalleryWindow, view: PlanView, viewer: SessionState
+    ) -> None:
+        owner = viewer.owner_id
+        if not viewer.authenticated or owner is None:
+            raise ModuleUnavailable("Recommendations are unavailable.")
+        with self.lock:
+            gallery, _ = self._gallery_for(app)
+            social = self._personal_for(app, view)
+            service = self.recommendations
+            if service is None or "gallery.recommend" not in self.packages[app].permissions:
+                raise ModuleUnavailable("Recommendations are unavailable.")
+            snap, status = social.read(owner)
+            if snap is None or status["refreshing"]:
+                raise ModuleUnavailable("Finish importing your follows and reactions first.")
+            ratings = self.settings.read().core.preview_ratings
+            resolved = gallery.popular(window, ratings, 0, False, metadata_only=True)
+            scope = Scope(
+                app,
+                self._approval(self.packages[app]),
+                owner,
+                snap.generation,
+                GalleryWindow(date.fromisoformat(str(resolved["day"])), window.segment),
+                tuple(ratings),
+            )
+
+            def allowed() -> bool:
+                with self.lock:
+                    try:
+                        return (
+                            self._personal_for(app, view) is social
+                            and self._approval(self.packages[app]) == scope.approval
+                            and self.settings.read().core.preview_ratings == scope.ratings
+                            and social.read(owner)[1]["generation"] == scope.signal
+                            and not social.read(owner)[1]["refreshing"]
+                        )
+                    except ModuleUnavailable:
+                        return False
+
+            service.begin(scope, snap, viewer.owner_name, allowed)
+
     def gallery(
         self,
         app: str,
@@ -253,6 +298,34 @@ class ModuleRegistry:
                 raise ModuleUnavailable("Personal gallery is unavailable.")
             social = self._personal_for(app, view)
             snap, status = social.read(viewer.owner_id)
+            if view in ("for-you", "emerging"):
+                service = self.recommendations
+                if service is None or "gallery.recommend" not in self.packages[app].permissions:
+                    raise ModuleUnavailable("Recommendations are unavailable.")
+                result = gallery.popular(window, ratings, offset, media, metadata_only=True)
+                if snap is None:
+                    return {**result, "personal": status}
+                scope = Scope(
+                    app,
+                    self._approval(self.packages[app]),
+                    viewer.owner_id,
+                    snap.generation,
+                    GalleryWindow(date.fromisoformat(str(result["day"])), window.segment),
+                    tuple(ratings),
+                )
+                try:
+                    cards, has_next, recommendation = service.read(
+                        scope, view, offset, generation, media
+                    )
+                except RecommendationOutdated as error:
+                    raise GalleryOutdated("Prepared recommendations changed.") from error
+                return {
+                    **result,
+                    "cards": cards,
+                    "hasNext": has_next,
+                    "personal": status,
+                    "recommendation": recommendation,
+                }
             if (
                 generation is not None
                 and generation != status["generation"]

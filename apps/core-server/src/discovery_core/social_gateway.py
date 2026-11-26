@@ -18,6 +18,7 @@ MAX_PAGES = 500
 POSITIVE_REACTIONS = frozenset({"Like", "Heart", "Laugh", "Cry"})
 REACTIONS = ("Like", "Dislike", "Heart", "Laugh", "Cry")
 Procedure = Literal["user.getFollowingUsers", "image.getInfinite"]
+TraitProcedure = Literal["tag.getVotableTags", "user.getCreator", "image.getResources"]
 Cursor = str | int
 
 
@@ -99,17 +100,15 @@ class SocialGateway:
         self.credential = credential
         self.engine = engine
 
-    def _read(
+    def _wire(
         self,
-        procedure: Procedure,
-        payload: dict[str, object] | None,
+        path: str,
+        params: dict[str, str],
         owner: int,
         stop: Event,
         deadline: float,
         allowed: Callable[[], bool],
     ) -> object:
-        if procedure not in ("user.getFollowingUsers", "image.getInfinite"):
-            raise SocialError("unknown-operation")
         if stop.is_set() or time.monotonic() >= deadline:
             raise SocialError("request-budget")
         if not allowed():
@@ -117,7 +116,6 @@ class SocialGateway:
         credential = self.credential()
         if credential is None or credential[0] != owner:
             raise SocialError("account-unavailable")
-        params = {} if payload is None else {"input": json.dumps({"json": payload})}
         headers = {
             "Authorization": "Bearer " + credential[1],
             "Accept": "application/json",
@@ -131,7 +129,7 @@ class SocialGateway:
                     trust_env=False,
                     transport=self.engine,
                 ) as wire,
-                wire.stream("GET", ROOT + procedure, params=params, headers=headers) as response,
+                wire.stream("GET", ROOT + path, params=params, headers=headers) as response,
             ):
                 if response.status_code == 429 or response.status_code >= 500:
                     raise SocialError(
@@ -141,7 +139,8 @@ class SocialGateway:
                 if response.status_code in (401, 403):
                     raise SocialError("account-unavailable")
                 if (
-                    response.status_code != 200
+                    response.status_code
+                    not in ((200, 207, 404) if params.get("batch") == "1" else (200,))
                     or response.headers.get("Content-Encoding", "identity").lower() != "identity"
                 ):
                     raise SocialError("provider-response")
@@ -154,30 +153,106 @@ class SocialGateway:
                     ):
                         raise SocialError("request-budget")
                     body.extend(part)
-                decoded = json.loads(body)
-                if not isinstance(decoded, dict) or "error" in decoded:
-                    raise SocialError("provider-response")
-                result = decoded.get("result")
-                data = result.get("data") if isinstance(result, dict) else None
-                if not isinstance(data, dict) or "json" not in data:
-                    raise SocialError("provider-shape")
-                value = data["json"]
-                meta = data.get("meta")
-                annotations = meta.get("values") if isinstance(meta, dict) else None
-                if (
-                    procedure == "image.getInfinite"
-                    and isinstance(value, dict)
-                    and "nextCursor" not in value
-                    and isinstance(annotations, dict)
-                    and annotations.get("nextCursor") == ["undefined"]
-                ):
-                    return {**value, "nextCursor": None}
-                return value
+                return json.loads(body)
         except httpx.HTTPError, ValueError, RecursionError:
             raise SocialError("provider-unavailable") from None
 
+    @staticmethod
+    def _extract(decoded: object, *, cursor: bool = False, optional: bool = False) -> object:
+        if not isinstance(decoded, dict):
+            raise SocialError("provider-shape")
+        if "error" in decoded:
+            error = decoded["error"]
+            value = error.get("json") if isinstance(error, dict) else None
+            detail = value.get("data") if isinstance(value, dict) else None
+            code = detail.get("code") if isinstance(detail, dict) else None
+            if optional and code == "NOT_FOUND":
+                return None
+            if code == "TOO_MANY_REQUESTS":
+                raise SocialError("provider-busy", 60)
+            raise SocialError("provider-response")
+        result = decoded.get("result")
+        data = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(data, dict) or "json" not in data:
+            raise SocialError("provider-shape")
+        value = data["json"]
+        meta = data.get("meta")
+        annotations = meta.get("values") if isinstance(meta, dict) else None
+        if (
+            cursor
+            and isinstance(value, dict)
+            and "nextCursor" not in value
+            and isinstance(annotations, dict)
+            and annotations.get("nextCursor") == ["undefined"]
+        ):
+            return {**value, "nextCursor": None}
+        return value
+
+    def _read(
+        self,
+        procedure: Procedure,
+        payload: dict[str, object] | None,
+        owner: int,
+        stop: Event,
+        deadline: float,
+        allowed: Callable[[], bool],
+    ) -> object:
+        if procedure not in ("user.getFollowingUsers", "image.getInfinite"):
+            raise SocialError("unknown-operation")
+        params = {} if payload is None else {"input": json.dumps({"json": payload})}
+        value = self._wire(procedure, params, owner, stop, deadline, allowed)
+        return self._extract(value, cursor=procedure == "image.getInfinite")
+
+    def trait_batch(
+        self,
+        procedure: TraitProcedure,
+        ids: tuple[int, ...],
+        owner: int,
+        stop: Event,
+        deadline: float,
+        allowed: Callable[[], bool],
+    ) -> list[object]:
+        if (
+            procedure not in ("tag.getVotableTags", "user.getCreator", "image.getResources")
+            or not 1 <= len(ids) <= 12
+        ):
+            raise SocialError("unknown-operation")
+        if any(bounded_int(ident) is None for ident in ids) or stop.wait(0.15):
+            raise SocialError("request-budget")
+        payload = {
+            str(index): {
+                "json": {
+                    "id": ident,
+                    **({"type": "image"} if procedure == "tag.getVotableTags" else {}),
+                }
+            }
+            for index, ident in enumerate(ids)
+        }
+        params = {"batch": "1", "input": json.dumps(payload, separators=(",", ":"))}
+        path = ",".join([procedure] * len(ids))
+        values = self._wire(path, params, owner, stop, deadline, allowed)
+        if not isinstance(values, list) or len(values) != len(ids):
+            raise SocialError("provider-shape")
+        return [self._extract(value, optional=True) for value in values]
+
+    def taste_listing(
+        self,
+        payload: dict[str, object],
+        owner: int,
+        stop: Event,
+        deadline: float,
+        allowed: Callable[[], bool],
+    ) -> object:
+        if stop.wait(0.15):
+            raise SocialError("request-budget")
+        return self._read("image.getInfinite", payload, owner, stop, deadline, allowed)
+
     def collect(
-        self, owner: int, stop: Event, allowed: Callable[[], bool]
+        self,
+        owner: int,
+        stop: Event,
+        allowed: Callable[[], bool],
+        record_counts: Callable[[dict[int, int]], object] | None = None,
     ) -> tuple[frozenset[int], frozenset[int], frozenset[str], int]:
         deadline = time.monotonic() + 180
         followed = following(
@@ -186,6 +261,7 @@ class SocialGateway:
         images: dict[int, int] = {}
         authors: set[int] = set()
         names: set[str] = set()
+        positive_images: dict[int, int] = {}
         cursors: set[str] = set()
         cursor: Cursor | None = None
         stagnant = 0
@@ -210,9 +286,15 @@ class SocialGateway:
                     raise SocialError("provider-shape")
                 if positive:
                     authors.add(creator)
+                    positive_images[image] = creator
                     if name is not None:
                         names.add(name.casefold())
             if cursor is None:
+                if record_counts is not None:
+                    counts: dict[int, int] = {}
+                    for ident in positive_images.values():
+                        counts[ident] = counts.get(ident, 0) + 1
+                    record_counts(counts)
                 return followed, frozenset(authors), frozenset(names), len(images)
             stagnant = stagnant + 1 if len(images) == before else 0
             token = str(cursor)

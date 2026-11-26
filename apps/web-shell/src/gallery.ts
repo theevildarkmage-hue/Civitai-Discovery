@@ -1,4 +1,4 @@
-export type PersonalView = "followed" | "new";
+export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
 
 type PersonalStatus = {
@@ -9,10 +9,25 @@ type PersonalStatus = {
   generation: string | null;
 };
 
+type RecommendationStatus = {
+  generation: string | null;
+  ready: boolean;
+  refreshing: boolean;
+  busy: boolean;
+  failed: boolean;
+  partial: boolean;
+};
+
+function isRecommendation(view: View): boolean {
+  return view === "for-you" || view === "emerging";
+}
+
 const viewLabels: Record<View, string> = {
   popular: "Popular",
   followed: "Followed First",
   new: "New to You",
+  "for-you": "For You",
+  emerging: "Emerging",
 };
 
 type Segment = "all" | "morning" | "evening";
@@ -35,6 +50,7 @@ type GalleryPage = GalleryWindow & {
   coverage: "missing" | "partial" | "complete";
   cards: GalleryCard[];
   personal?: PersonalStatus;
+  recommendation?: RecommendationStatus;
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -177,16 +193,31 @@ export function renderGallery(
   const refresh = element("button", "Refresh follows and reactions");
   refresh.type = "button";
   personalTools.append(info, refresh);
-  section.append(controls, personalTools, status, results);
+  const recommendations = element("div");
+  recommendations.className = "gallery-personal gallery-recommendation";
+  recommendations.hidden = true;
+  const recommendationInfo = element("p");
+  recommendationInfo.setAttribute("role", "status");
+  const prepare = element("button", "Prepare recommendations");
+  prepare.type = "button";
+  recommendations.append(recommendationInfo, prepare);
+  section.append(controls, personalTools, recommendations, status, results);
   let generation = 0;
   let clearCovers: (() => void) | undefined;
   let displayedSignals: string | null = null;
   let poll: number | undefined;
+  let recommendationPoll: number | undefined;
+  let activeWindow: GalleryWindow | undefined;
   const personalEndpoint = `/api/app-gallery-personal?app_id=${encodeURIComponent(app)}`;
 
   function openView(): View {
     const choice = viewChoice.value;
-    return choice === "followed" || choice === "new" ? choice : "popular";
+    return choice === "followed" ||
+      choice === "new" ||
+      choice === "for-you" ||
+      choice === "emerging"
+      ? choice
+      : "popular";
   }
 
   function updatePersonal(current: PersonalStatus): void {
@@ -244,6 +275,71 @@ export function renderGallery(
     }
   });
 
+  function updateRecommendation(
+    current: RecommendationStatus,
+    selected: GalleryWindow,
+  ) {
+    recommendations.hidden = false;
+    prepare.textContent = current.ready
+      ? "Refresh recommendations"
+      : "Prepare recommendations";
+    prepare.disabled = current.refreshing || current.busy;
+    recommendationInfo.textContent = current.refreshing
+      ? "Preparing recommendations for this archive window."
+      : current.busy
+        ? "Recommendations are being prepared for a different window."
+        : current.failed
+          ? current.ready
+            ? "The refresh did not finish. Showing the previously prepared recommendations."
+            : "Recommendations could not be prepared. Try again shortly."
+          : current.ready
+            ? current.partial
+              ? "Some signals could not be matched. Emerging includes only verified follower counts."
+              : "Recommendations are ready for this window."
+            : "Prepare this window using your reactions, recent work, and public creator details.";
+    if (current.refreshing || current.busy) {
+      recommendationPoll = window.setTimeout(() => {
+        if (
+          section.isConnected &&
+          !section.closest("[hidden]") &&
+          isRecommendation(openView())
+        ) {
+          void load(selected.day, selected.segment, 0);
+        }
+      }, 1400);
+    }
+  }
+
+  prepare.addEventListener("click", async () => {
+    const selected = activeWindow;
+    const view = openView();
+    if (!selected || !isRecommendation(view)) return;
+    prepare.disabled = true;
+    recommendationInfo.textContent = "Starting recommendation preparation.";
+    try {
+      const query = new URLSearchParams({
+        app_id: app,
+        view,
+        day: selected.day,
+        segment: selected.segment,
+      });
+      await request<unknown>(`/api/app-gallery-recommendation?${query}`, {});
+      if (
+        section.isConnected &&
+        isRecommendation(openView()) &&
+        activeWindow === selected
+      ) {
+        await load(selected.day, selected.segment, 0);
+      }
+    } catch {
+      if (section.isConnected && activeWindow === selected) {
+        prepare.disabled = false;
+        recommendationInfo.textContent =
+          "Recommendation preparation could not start.";
+      }
+    }
+  });
+
   async function load(
     day: string,
     period: string,
@@ -252,6 +348,9 @@ export function renderGallery(
   ) {
     const view = openView();
     window.clearTimeout(poll);
+    window.clearTimeout(recommendationPoll);
+    recommendations.hidden = true;
+    activeWindow = undefined;
     personalTools.hidden = view === "popular";
     if (!personalTools.hidden) {
       refresh.disabled = true;
@@ -277,23 +376,29 @@ export function renderGallery(
       const data = await request<GalleryPage>(`/api/app-gallery?${params}`);
       if (current !== generation || !section.isConnected) return;
       const selected = { day: data.day, segment: data.segment };
+      activeWindow = selected;
       date.value = data.day;
       segment.value = data.segment;
       if (data.personal) {
         displayedSignals = data.personal.generation;
         updatePersonal(data.personal);
       }
+      if (data.recommendation)
+        updateRecommendation(data.recommendation, selected);
       const coverage = {
         complete: "Archive coverage complete for your allowed ratings.",
         partial: "Archive coverage is partial for your allowed ratings.",
         missing: "No collection coverage recorded for this window.",
       }[data.coverage];
       status.textContent =
-        data.personal?.state === "missing"
+        data.personal?.state === "missing" ||
+        (isRecommendation(view) && !data.recommendation?.ready)
           ? ""
           : data.cards.length
             ? `Artists ${data.offset + 1}–${data.offset + data.cards.length}. ${coverage}`
-            : `No artists match this window and your global filters. ${coverage}`;
+            : view === "emerging"
+              ? `No eligible smaller creators were confirmed for this window. ${coverage}`
+              : `No artists match this window and your global filters. ${coverage}`;
       const cards = element("ol");
       const sources = new Map<HTMLElement, string>();
       cards.className = "gallery-cards";
@@ -339,7 +444,9 @@ export function renderGallery(
             data.day,
             data.segment,
             next,
-            data.personal?.generation ?? undefined,
+            (isRecommendation(view)
+              ? data.recommendation?.generation
+              : data.personal?.generation) ?? undefined,
           );
         });
         pages.append(button);
@@ -355,7 +462,8 @@ export function renderGallery(
         refresh.disabled = false;
         info.textContent = "Saved personal data could not be loaded.";
       }
-      const restart = view !== "popular" && offset > 0;
+      const restart =
+        view !== "popular" && (offset > 0 || snapshot !== undefined);
       const retry = element(
         "button",
         restart ? "Back to first page" : "Try again",

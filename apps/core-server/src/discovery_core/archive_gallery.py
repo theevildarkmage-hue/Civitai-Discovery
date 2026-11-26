@@ -1,5 +1,7 @@
 """Read-only SDK gallery queries over a selected Chicago archive window."""
 
+import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -48,6 +50,29 @@ class GalleryOrder:
         return 3
 
 
+@dataclass(frozen=True)
+class Cover:
+    key: str
+    author: int | None
+    artwork: int
+    works: int
+    quality: float
+    creator: str
+    media_type: str
+    preview: bool
+    reactions: int
+
+    def card(self, media: bool) -> dict[str, object]:
+        return {
+            "id": self.artwork,
+            "creator": self.creator,
+            "media_type": self.media_type,
+            "hasMedia": media and self.preview,
+            "reactions": self.reactions,
+            "works": self.works,
+        }
+
+
 class ArchiveGallery:
     def __init__(self, archive: Archive):
         self.archive = archive
@@ -59,6 +84,8 @@ class ArchiveGallery:
         offset: int,
         media: bool,
         order: GalleryOrder | None = None,
+        *,
+        metadata_only: bool = False,
     ) -> dict[str, object]:
         if not 0 <= offset <= MAX_OFFSET:
             raise ValueError("Gallery offset is out of range.")
@@ -111,6 +138,8 @@ class ArchiveGallery:
                 response["coverage"] = "complete"
             elif known:
                 response["coverage"] = "partial"
+            if metadata_only:
+                return response
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
             db.create_function(
                 "signal_tier",
@@ -168,6 +197,106 @@ class ArchiveGallery:
                 for row in rows[:PAGE_SIZE]
             ]
             return response
+
+    def covers(self, window: GalleryWindow, ratings: Sequence[str]) -> list[Cover]:
+        levels = tuple(dict.fromkeys(LEVELS[r] for r in ratings))
+        day = window.day
+        if not levels or day is None or not date(2000, 1, 1) <= day <= datetime.now(CHICAGO).date():
+            return []
+        holes = ",".join("?" for _ in levels)
+        with self.archive.connection() as db:
+            db.create_function("creator_key", 1, str.casefold, deterministic=True)
+            rows = db.execute(
+                f"""WITH visible AS (
+                    SELECT id, creator, creator_id, creator_key(creator) AS name_key, media_type,
+                    thumbnail IS NOT NULL AS preview, created_ms, max(0,reactions) AS reactions
+                    FROM metadata WHERE rating IN ({holes}) AND created_ms>=? AND created_ms<?
+                    AND availability='available' AND creator IS NOT NULL AND creator<>''
+                    AND media_type IN ('image','video')
+                ), ranked AS (
+                    SELECT *, avg(reactions) over () AS prior,
+                    first_value(creator_id) OVER (
+                        PARTITION BY name_key ORDER BY creator_id IS NULL,created_ms DESC,id DESC
+                    ) AS author,
+                    first_value(creator) OVER (
+                        PARTITION BY name_key ORDER BY created_ms DESC,id DESC
+                    ) AS display_name,
+                    row_number() OVER (
+                        PARTITION BY name_key ORDER BY reactions DESC,created_ms DESC,id DESC
+                    ) AS cover_order
+                    FROM visible
+                ), weighted AS (
+                    SELECT *, case cover_order WHEN 1 THEN 1.0 WHEN 2 THEN 0.8 WHEN 3 THEN 0.6
+                        WHEN 4 THEN 0.4 WHEN 5 THEN 0.2 ELSE 0.0 END AS weight FROM ranked
+                ), summarized AS (
+                    SELECT *, count(*) OVER authors AS works,
+                    total(reactions) OVER authors AS total_reactions,
+                    total(reactions * weight) OVER authors AS weighted_reactions,
+                    total(weight) OVER authors AS weight_total
+                    FROM weighted WINDOW authors AS (PARTITION BY name_key)
+                ) SELECT * FROM summarized WHERE cover_order=1
+                    ORDER BY total_reactions DESC,created_ms DESC,name_key
+                    LIMIT ?""",  # noqa: S608 - placeholders only
+                (*levels, *visible_window(day, window.segment), MAX_OFFSET + PAGE_SIZE),
+            ).fetchall()
+        return [
+            Cover(
+                row["name_key"],
+                row["author"],
+                row["id"],
+                row["works"],
+                math.log1p(
+                    (row["weighted_reactions"] + 2 * row["prior"]) / (row["weight_total"] + 2)
+                ),
+                row["display_name"],
+                row["media_type"],
+                bool(row["preview"]),
+                int(row["total_reactions"]),
+            )
+            for row in rows
+        ]
+
+    def cover_models(self, ids: tuple[int, ...]) -> dict[int, tuple[int, ...]]:
+        if not ids:
+            return {}
+        if len(ids) > 96:
+            raise ValueError("Too many enriched covers.")
+        holes = ",".join("?" for _ in ids)
+        result = {}
+        with self.archive.connection() as db:
+            for row in db.execute(
+                f"SELECT id,model_versions FROM metadata WHERE id IN ({holes})",  # noqa: S608
+                ids,
+            ):
+                try:
+                    items = json.loads(row["model_versions"])
+                except ValueError, RecursionError:
+                    continue
+                if isinstance(items, list):
+                    result[row["id"]] = tuple(
+                        value for value in items[:32] if type(value) is int and value > 0
+                    )
+        return result
+
+    def visible_covers(
+        self, window: GalleryWindow, ratings: Sequence[str], covers: Sequence[Cover]
+    ) -> set[int]:
+        if window.day is None or not ratings or not covers:
+            return set()
+        levels = tuple(dict.fromkeys(LEVELS[r] for r in ratings))
+        ratings_sql = ",".join("?" for _ in levels)
+        ids = tuple(cover.artwork for cover in covers)
+        id_sql = ",".join("?" for _ in ids)
+        with self.archive.connection() as db:
+            return {
+                row[0]
+                for row in db.execute(
+                    f"""SELECT id FROM metadata WHERE id IN ({id_sql}) AND rating IN ({ratings_sql})
+                    AND created_ms>=? AND created_ms<? AND availability='available'
+                    AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')""",  # noqa: S608
+                    (*ids, *levels, *visible_window(window.day, window.segment)),
+                )
+            }
 
     def artwork(
         self, window: GalleryWindow, ratings: Sequence[str], artwork: int, media: bool

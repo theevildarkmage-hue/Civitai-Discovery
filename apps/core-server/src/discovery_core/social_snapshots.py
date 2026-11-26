@@ -31,6 +31,10 @@ class SocialSnapshot(BaseModel):
     reacted: frozenset[ProviderID] = Field(max_length=50_000)
     names: frozenset[CreatorKey] = Field(max_length=50_000)
     works: int = Field(ge=0, le=50_000)
+    reaction_counts: dict[ProviderID, Annotated[int, Field(gt=0, le=50_000)]] = Field(
+        default_factory=dict,
+        max_length=50_000,
+    )
 
 
 class SocialSnapshots:
@@ -95,7 +99,13 @@ class SocialSnapshots:
         try:
             if not allowed():
                 raise SocialError("account-unavailable")
-            followed, reacted, names, works = self.gateway.collect(owner, self.stop, allowed)
+            reaction_counts: dict[int, int] = {}
+            followed, reacted, names, works = self.gateway.collect(
+                owner,
+                self.stop,
+                allowed,
+                reaction_counts.update,
+            )
             snap = SocialSnapshot(
                 owner=owner,
                 generation=uuid.uuid4().hex,
@@ -104,6 +114,7 @@ class SocialSnapshots:
                 reacted=reacted,
                 names=names,
                 works=works,
+                reaction_counts=reaction_counts,
             )
             payload = snap.model_dump_json()
             if len(payload.encode()) + 1 > MAX_SNAPSHOT:

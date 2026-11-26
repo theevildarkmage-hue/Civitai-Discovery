@@ -2,16 +2,21 @@
   "sdk": 1,
   "id": "daily-gallery",
   "name": "Daily Gallery",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "summary": "Explore the artists in your archive, day by day.",
   "theme": "mint",
-  "permissions": ["archive.gallery", "archive.media", "gallery.personal"],
+  "permissions": [
+    "archive.gallery",
+    "archive.media",
+    "gallery.personal",
+    "gallery.recommend"
+  ],
   "screen": [
     {
       "kind": "gallery",
       "title": "Popular artists",
       "media": true,
-      "personal_views": ["followed", "new"]
+      "personal_views": ["followed", "new", "for-you", "emerging"]
     }
   ]
 }

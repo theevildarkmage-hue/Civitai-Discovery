@@ -1,0 +1,458 @@
+"""Bounded, owner-requested provider enrichment and pinned recommendation pages."""
+
+import math
+import sqlite3
+import threading
+import time
+import uuid
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Literal
+
+from .archive import LEVELS
+from .archive_gallery import MAX_OFFSET, PAGE_SIZE, ArchiveGallery, Cover, GalleryWindow
+from .civitai_gateway import bounded_int, bounded_text
+from .gallery_taste import Candidate, TasteObservation, distinctive_reaction_tags, order_for_you
+from .social_gateway import POSITIVE_REACTIONS, REACTIONS, Cursor, SocialError, SocialGateway
+from .social_snapshots import SocialSnapshot
+
+MAX_WIRE_COVERS = 96
+SAMPLE_SIZE = 50
+SAMPLE_PAGES = 3
+PAGE_TTL = 15 * 60
+PlanView = Literal["for-you", "emerging"]
+Labels = frozenset[str]
+
+
+class RecommendationOutdated(ValueError):
+    pass
+
+
+def tag_names(data: object) -> Labels | None:
+    if data is None:
+        return None
+    if not isinstance(data, list) or len(data) > 512:
+        raise SocialError("tag-shape")
+    tags: set[str] = set()
+    for row in data:
+        if not isinstance(row, dict) or (name := bounded_text(row.get("name"), 160)) is None:
+            raise SocialError("tag-shape")
+        if clean := name.strip().casefold():
+            tags.add(clean)
+    return frozenset(tags)
+
+
+def follower_count(data: object, creator: int) -> int | None:
+    if data is None:
+        return None
+    if not isinstance(data, dict) or bounded_int(data.get("id")) != creator:
+        raise SocialError("creator-shape")
+    stats = data.get("stats")
+    if not isinstance(stats, dict):
+        return None
+    return bounded_int(stats.get("followerCountAllTime"), zero=True)
+
+
+def model_versions(data: object, artwork: int) -> tuple[int, ...] | None:
+    if data is None:
+        return None
+    if not isinstance(data, list) or len(data) > 128:
+        raise SocialError("resource-shape")
+    versions = []
+    for item in data:
+        if not isinstance(item, dict) or bounded_int(item.get("imageId")) != artwork:
+            raise SocialError("resource-shape")
+        if item.get("detected") is True and (ident := bounded_int(item.get("modelVersionId"))):
+            versions.append(ident)
+    return tuple(dict.fromkeys(versions))[:32]
+
+
+def listing_page(
+    data: object,
+) -> tuple[list[dict[str, object]], Cursor | None]:
+    if (
+        not isinstance(data, dict)
+        or "nextCursor" not in data
+        or not isinstance(items := data.get("items"), list)
+        or len(items) > SAMPLE_SIZE
+        or any(not isinstance(item, dict) or bounded_int(item.get("id")) is None for item in items)
+    ):
+        raise SocialError("listing-shape")
+    cursor = data["nextCursor"]
+    if (
+        cursor is not None
+        and bounded_int(cursor, zero=True) is None
+        and bounded_text(cursor, 1024) is None
+    ):
+        raise SocialError("provider-cursor")
+    return items, cursor
+
+
+@dataclass(frozen=True)
+class Sample:
+    rows: tuple[dict[str, object], ...]
+    clipped: bool
+
+
+@dataclass(frozen=True)
+class Scope:
+    app: str
+    approval: str
+    owner: int
+    signal: str
+    window: GalleryWindow
+    ratings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Plan:
+    scope: Scope
+    generation: str
+    expires: float
+    for_you: tuple[Cover, ...]
+    emerging: tuple[Cover, ...]
+    partial: bool
+
+
+class Context:
+    def __init__(
+        self, gateway: SocialGateway, owner: int, stop: threading.Event, allowed: Callable[[], bool]
+    ):
+        self.gateway = gateway
+        self.owner = owner
+        self.stop = stop
+        self.allowed = allowed
+        self.deadline = time.monotonic() + 110
+
+    def sample(self, **query: object) -> Sample:
+        rows: dict[int, dict[str, object]] = {}
+        cursors: set[str] = set()
+        cursor: Cursor | None = None
+        for _ in range(SAMPLE_PAGES):
+            payload: dict[str, object] = {
+                "limit": SAMPLE_SIZE,
+                "period": "AllTime",
+                "sort": "Newest",
+                "include": ["tags"],
+                "browsingLevel": sum(LEVELS.values()),
+                **query,
+            }
+            if cursor is not None:
+                payload["cursor"] = cursor
+            batch, cursor = listing_page(
+                self.gateway.taste_listing(
+                    payload, self.owner, self.stop, self.deadline, self.allowed
+                )
+            )
+            for item in batch:
+                ident = bounded_int(item["id"])
+                if ident is not None:
+                    rows.setdefault(ident, item)
+            if cursor is None:
+                return Sample(tuple(rows.values()), False)
+            if str(cursor) in cursors:
+                raise SocialError("provider-cursor")
+            cursors.add(str(cursor))
+        return Sample(tuple(rows.values()), True)
+
+    def cover_features(self, covers: Sequence[Cover]) -> tuple[dict[int, Labels], dict[int, int]]:
+        image_ids = tuple(row.artwork for row in covers)
+        creator_ids = tuple(dict.fromkeys(row.author for row in covers if row.author is not None))
+        tags: dict[int, Labels] = {}
+        counts: dict[int, int] = {}
+        for start in range(0, len(image_ids), 12):
+            one = image_ids[start : start + 12]
+            batch = self.gateway.trait_batch(
+                "tag.getVotableTags", one, self.owner, self.stop, self.deadline, self.allowed
+            )
+            for ident, item in zip(one, batch, strict=True):
+                if (known := tag_names(item)) is not None:
+                    tags[ident] = known
+        for start in range(0, len(creator_ids), 12):
+            creators = creator_ids[start : start + 12]
+            batch = self.gateway.trait_batch(
+                "user.getCreator", creators, self.owner, self.stop, self.deadline, self.allowed
+            )
+            for ident, item in zip(creators, batch, strict=True):
+                if (count := follower_count(item, ident)) is not None:
+                    counts[ident] = count
+        return tags, counts
+
+    def cover_resources(self, image_ids: tuple[int, ...]) -> dict[int, tuple[int, ...]]:
+        result = {}
+        for start in range(0, len(image_ids), 12):
+            one = image_ids[start : start + 12]
+            batch = self.gateway.trait_batch(
+                "image.getResources", one, self.owner, self.stop, self.deadline, self.allowed
+            )
+            for ident, item in zip(one, batch, strict=True):
+                if (known := model_versions(item, ident)) is not None:
+                    result[ident] = known
+        return result
+
+
+def recent_weights(
+    works: Sequence[dict[str, object]],
+    baseline: Counter[str],
+    sampled: int,
+) -> tuple[dict[str, float], dict[int, float]]:
+    support: Counter[str] = Counter()
+    model_support: Counter[int] = Counter()
+    for row in works:
+        support.update(tag_names(row.get("tags")) or ())
+        raw = row.get("modelVersionIds")
+        if isinstance(raw, list):
+            model_support.update(
+                {ident for value in raw[:32] if (ident := bounded_int(value)) is not None}
+            )
+    if not works:
+        return {}, {}
+    result: dict[str, float] = {}
+    for name, count in support.items():
+        if count < max(3, math.ceil(len(works) * 0.10)):
+            continue
+        proportion = count / len(works)
+        if sampled and baseline.get(name):
+            lift = proportion * sampled / baseline[name]
+            if lift < 1.5:
+                continue
+            result[name] = proportion * min(3, 1 + math.log2(lift))
+        else:
+            result[name] = proportion
+    return result, {ident: count / len(works) for ident, count in model_support.items()}
+
+
+def prepare_candidates(
+    covers: Sequence[Cover],
+    archive: ArchiveGallery,
+    context: Context,
+    scope: Scope,
+    signals: SocialSnapshot,
+    owner_name: str | None,
+) -> tuple[list[Candidate], bool]:
+    reacted = context.sample(reactions=REACTIONS)
+    recent = context.sample(userId=scope.owner, publishedOnly=True, includeBaseModel=True)
+    comparison = context.sample()
+    base: Counter[str] = Counter()
+    observed_baseline = 0
+    for work in comparison.rows:
+        tags = tag_names(work.get("tags"))
+        if tags is not None:
+            base.update(tags)
+            observed_baseline += 1
+    observations = []
+    partial = (
+        reacted.clipped
+        or recent.clipped
+        or comparison.clipped
+        or observed_baseline != len(comparison.rows)
+    )
+    for work in reacted.rows:
+        reactions = work.get("reactions")
+        if not isinstance(reactions, list) or len(reactions) > 32:
+            raise SocialError("reaction-shape")
+        owner_reactions = frozenset(
+            value
+            for row in reactions
+            if isinstance(row, dict)
+            and type(row.get("userId")) is int
+            and row["userId"] == scope.owner
+            and isinstance(value := row.get("reaction"), str)
+            and value in REACTIONS
+        )
+        if not owner_reactions:
+            raise SocialError("reaction-shape")
+        tags = tag_names(work.get("tags"))
+        if tags is None:
+            partial = True
+        if not owner_reactions.isdisjoint(POSITIVE_REACTIONS):
+            observations.append(TasteObservation(tags or frozenset(), owner_reactions))
+    for work in recent.rows:
+        creator = work.get("user")
+        if not isinstance(creator, dict) or bounded_int(creator.get("id")) != scope.owner:
+            raise SocialError("account-unavailable")
+        if work.get("tags") is None:
+            partial = True
+    taste = distinctive_reaction_tags(observations, base, observed_baseline)
+    style, familiar_models = recent_weights(recent.rows, base, observed_baseline)
+    features, profiles = context.cover_features(covers[:MAX_WIRE_COVERS])
+    models: dict[int, tuple[int, ...]] = {}
+    if familiar_models:
+        relevant = tuple(
+            artwork for artwork, tags in features.items() if not tags.isdisjoint(style)
+        )
+        models = {ident: ids for ident, ids in archive.cover_models(relevant).items() if ids}
+        missing = tuple(ident for ident in relevant if ident not in models)
+        models.update(context.cover_resources(missing))
+        partial = partial or any(ident not in models for ident in missing)
+    partial = (
+        partial
+        or len(features) != len(covers)
+        or any(item.author is None or item.author not in profiles for item in covers)
+    )
+    candidates = []
+    for cover in covers:
+        names = features.get(cover.artwork, frozenset())
+        author = cover.author
+        own = (
+            author == scope.owner
+            if author is not None
+            else owner_name is not None and owner_name.casefold() == cover.key
+        )
+        affinity = (
+            signals.reaction_counts.get(author, int(author in signals.reacted))
+            if author is not None
+            else int(cover.key in signals.names)
+        )
+        candidates.append(
+            Candidate(
+                cover.key,
+                cover.artwork,
+                cover.works,
+                cover.quality,
+                math.fsum(taste.get(tag, 0) for tag in sorted(names)),
+                math.fsum(style.get(tag, 0) for tag in sorted(names)),
+                max(
+                    (familiar_models.get(ident, 0) for ident in models.get(cover.artwork, ())),
+                    default=0,
+                ),
+                profiles.get(author) if author is not None else None,
+                affinity,
+                author in signals.followed,
+                own,
+            )
+        )
+    return candidates, partial
+
+
+class Recommendations:
+    def __init__(
+        self,
+        archive: ArchiveGallery,
+        gateway: SocialGateway,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.archive = archive
+        self.gateway = gateway
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.in_progress: Scope | None = None
+        self.failed: Scope | None = None
+        self.plan: Plan | None = None
+        self.retry_at = 0.0
+        self.worker: threading.Thread | None = None
+
+    def begin(
+        self,
+        scope: Scope,
+        signals: SocialSnapshot,
+        owner_name: str | None,
+        allowed: Callable[[], bool],
+    ) -> None:
+        with self.lock:
+            if self.stop.is_set() or self.in_progress is not None or self.clock() < self.retry_at:
+                return
+            self.in_progress = scope
+            self.failed = None
+            self.worker = threading.Thread(
+                target=self._prepare,
+                args=(scope, signals, owner_name, allowed),
+                daemon=True,
+                name="gallery-recommendations",
+            )
+            self.worker.start()
+
+    def _prepare(
+        self,
+        scope: Scope,
+        signals: SocialSnapshot,
+        owner_name: str | None,
+        allowed: Callable[[], bool],
+    ) -> None:
+        delay = 15.0
+        try:
+            if not allowed() or self.stop.is_set():
+                raise SocialError("account-unavailable")
+            rows = self.archive.covers(scope.window, scope.ratings)
+            lookup = {row.artwork: row for row in rows}
+            ranked, partial = (
+                prepare_candidates(
+                    rows,
+                    self.archive,
+                    Context(self.gateway, scope.owner, self.stop, allowed),
+                    scope,
+                    signals,
+                    owner_name,
+                )
+                if rows
+                else ([], False)
+            )
+            draft = Plan(
+                scope,
+                uuid.uuid4().hex,
+                self.clock() + PAGE_TTL,
+                tuple(lookup[row.artwork] for row in order_for_you(ranked)),
+                tuple(lookup[row.artwork] for row in order_for_you(ranked, emerging=True)),
+                partial,
+            )
+            credentials = self.gateway.credential() if rows else None
+            if (
+                not allowed()
+                or self.stop.is_set()
+                or (rows and (credentials is None or credentials[0] != scope.owner))
+            ):
+                raise SocialError("account-unavailable")
+            with self.lock:
+                self.plan = draft
+        except (SocialError, OSError, ValueError, sqlite3.Error) as error:
+            if isinstance(error, SocialError):
+                delay = max(delay, error.retry)
+            with self.lock:
+                self.failed = scope
+        finally:
+            with self.lock:
+                self.retry_at = self.clock() + delay
+                self.in_progress = None
+
+    def read(
+        self, scope: Scope, view: PlanView, offset: int, generation: str | None, media: bool
+    ) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
+        with self.lock:
+            plan = self.plan
+            if plan is not None and (plan.scope != scope or plan.expires <= self.clock()):
+                plan = None
+            token = plan.generation if plan else None
+            if (offset or generation is not None) and (token is None or generation != token):
+                raise RecommendationOutdated("Recommendation selection expired.")
+            state: dict[str, object] = {
+                "generation": token,
+                "ready": plan is not None,
+                "refreshing": self.in_progress == scope,
+                "busy": self.in_progress is not None and self.in_progress != scope,
+                "failed": self.failed == scope,
+                "partial": plan.partial if plan else False,
+            }
+            if plan is None:
+                return [], False, state
+            rows = plan.emerging if view == "emerging" else plan.for_you
+            page = rows[offset : offset + PAGE_SIZE]
+        visible = self.archive.visible_covers(scope.window, scope.ratings, page)
+        return (
+            [row.card(media) for row in page if row.artwork in visible],
+            len(rows) > offset + PAGE_SIZE and offset + PAGE_SIZE <= MAX_OFFSET,
+            state,
+        )
+
+    @contextmanager
+    def running(self) -> Iterator[None]:
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.stop.set()
+                worker = self.worker
+            if worker is not None:
+                worker.join(timeout=8)

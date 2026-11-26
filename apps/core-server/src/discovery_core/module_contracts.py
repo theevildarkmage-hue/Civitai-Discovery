@@ -12,6 +12,7 @@ Permission = Literal[
     "archive.read",
     "archive.gallery",
     "gallery.personal",
+    "gallery.recommend",
     "archive.media",
     "events.publish",
     "events.subscribe",
@@ -37,14 +38,14 @@ class ArchiveBlock(Spec):
     media: bool = False
 
 
-PersonalView = Literal["followed", "new"]
+PersonalView = Literal["followed", "new", "for-you", "emerging"]
 
 
 class GalleryBlock(Spec):
     kind: Literal["gallery"]
     title: ShortText
     media: bool = False
-    personal_views: tuple[PersonalView, ...] = Field(default=(), max_length=2)
+    personal_views: tuple[PersonalView, ...] = Field(default=(), max_length=4)
 
 
 class LinkBlock(Spec):
@@ -76,7 +77,7 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=8)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=9)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
@@ -109,6 +110,12 @@ class ModulePackage(Spec):
             ):
                 raise ValueError("Personal views require separate gallery permission.")
             if (
+                block.kind == "gallery"
+                and any(view in ("for-you", "emerging") for view in block.personal_views)
+                and "gallery.recommend" not in self.permissions
+            ):
+                raise ValueError("Recommendation views require separate recommendation permission.")
+            if (
                 block.kind in ("archive", "gallery")
                 and block.media
                 and "archive.media" not in self.permissions
@@ -122,7 +129,7 @@ class ModulePackage(Spec):
 class ModuleCommand(Spec):
     op: Literal["enable", "disable", "settings", "publish"]
     app: AppId
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=8)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=9)
     compact: bool | None = None
     topic: Capability | None = None
 

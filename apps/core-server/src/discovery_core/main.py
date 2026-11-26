@@ -33,6 +33,7 @@ from .module_media import MediaError, MediaRelay
 from .modules import GalleryOutdated, ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
 from .package_format import PackageError
+from .recommendations import PlanView, Recommendations
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
@@ -46,6 +47,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery",
     "/api/app-gallery-artwork",
     "/api/app-gallery-personal",
+    "/api/app-gallery-recommendation",
     "/api/app-media",
     "/api/packages",
     "/api/diagnostics",
@@ -298,6 +300,29 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 status_code=404, detail="Personal gallery is unavailable."
             ) from None
 
+    @app.put("/api/app-gallery-recommendation")
+    def prepare_app_gallery(
+        request: Request,
+        app_id: str,
+        view: PlanView,
+        day: date | None = None,
+        segment: Segment = "all",
+    ) -> dict[str, bool]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Recommendations are unavailable.")
+        try:
+            registry.prepare_gallery(
+                app_id, GalleryWindow(day, segment), view, request.state.discovery_viewer
+            )
+            return {"accepted": True}
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Recommendations are unavailable."
+            ) from None
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid gallery window.") from None
+
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(
         app_id: str, day: date, artwork: int, segment: Segment = "all"
@@ -466,9 +491,10 @@ def main() -> None:
             services.settings,
             browser.identity.collection_credential if browser else lambda: None,
         )
-        social = SocialSnapshots(
-            args.data_dir / "social-signals.json", SocialGateway(data.credential)
-        )
+        social_wire = SocialGateway(data.credential)
+        social = SocialSnapshots(args.data_dir / "social-signals.json", social_wire)
+        gallery = ArchiveGallery(data.archive)
+        recommendations = Recommendations(gallery, social_wire)
         modules = ModuleRegistry(
             args.data_dir,
             services.settings,
@@ -476,8 +502,9 @@ def main() -> None:
             lambda count: data.archive.previews(
                 services.settings.read().core.preview_ratings, limit=count
             ),
-            ArchiveGallery(data.archive),
+            gallery,
             social,
+            recommendations,
         )
         catalog = None
         wire = None
@@ -512,6 +539,7 @@ def main() -> None:
             legacy_callback_listener(browser),
             data.running() if browser else nullcontext(),
             social.running(),
+            recommendations.running(),
         ):
             uvicorn.run(
                 create_app(services),
