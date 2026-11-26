@@ -755,7 +755,7 @@ input[type="date"] {
 
 .authenticated-workspace .topbar-inner,
 .authenticated-workspace .workspace {
-  width: min(116rem, calc(100% - 2 * clamp(0.7rem, 2.1vw, 2.5rem)));
+  width: calc(100% - 2 * clamp(0.7rem, 2.1vw, 2.5rem));
 }
 
 .authenticated-workspace .workspace {
@@ -851,6 +851,12 @@ input[type="date"] {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.7rem), 1fr));
   gap: 0.9rem;
   margin-top: 0.65rem;
+}
+
+@media (min-width: 120rem) {
+  .daily-gallery .artist-deck {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
 }
 
 .artist-card {

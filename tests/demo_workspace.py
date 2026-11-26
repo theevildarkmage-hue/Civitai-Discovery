@@ -302,10 +302,26 @@ def run(
         ) as app,
         sync_playwright() as playwright,
     ):
-        browser = playwright.chromium.launch(headless=not headed)
-        page = browser.new_page(
-            viewport={"width": width, "height": height}, service_workers="block"
+        maximize = headed and width != 768
+        browser = playwright.chromium.launch(
+            headless=not headed, args=["--start-maximized"] if maximize else []
         )
+        context = browser.new_context(
+            viewport=None if maximize else {"width": width, "height": height},
+            no_viewport=maximize,
+            service_workers="block",
+        )
+        page = context.new_page()
+        if maximize:
+            chrome = context.new_cdp_session(page)
+            window = chrome.send("Browser.getWindowForTarget")
+            chrome.send(
+                "Browser.setWindowBounds",
+                {"windowId": window["windowId"], "bounds": {"windowState": "maximized"}},
+            )
+            page.wait_for_function("outerWidth >= screen.availWidth - 16")
+            width, height = page.evaluate("[innerWidth, innerHeight]")
+            chrome.detach()
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)

@@ -18,7 +18,7 @@ from gallery_fixture import CDN, DAY, VIDEO, gallery_fixture, sample_image
 from playwright.sync_api import expect, sync_playwright
 
 
-@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024), (390, 844)])
+@pytest.mark.parametrize(("width", "height"), [(3440, 1440), (1440, 900), (768, 1024), (390, 844)])
 def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, height: int) -> None:
     archive = gallery_fixture(tmp_path)
     payload = io.BytesIO()
@@ -79,6 +79,10 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         page.get_by_label("Package SHA-256").fill(hashlib.sha256(package).hexdigest())
         page.get_by_role("button", name="Install or update package").click()
         page.get_by_role("button", name="Enable Daily Gallery").click()
+        nav = page.get_by_role("navigation", name="Workspace")
+        expect(nav.get_by_role("button").nth(0)).to_have_text("+ Add App")
+        expect(nav.get_by_role("button").nth(1)).to_have_text("Workspace")
+        expect(nav.get_by_role("button").nth(2)).to_have_text("Daily Gallery")
 
         if width == 768:
             page.route("**/api/app-gallery?*", lambda route: route.fulfill(status=503), times=1)
@@ -99,6 +103,14 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         artifact = Path("artifacts/p7/daily-gallery")
         artifact.mkdir(parents=True, exist_ok=True)
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
+        if width == 3440:
+            for surface in (".topbar-inner", ".workspace", ".artist-deck"):
+                assert page.locator(surface).evaluate(
+                    "(el) => { const b = el.getBoundingClientRect(); return b.left <= 42 && innerWidth - b.right <= 42; }"
+                )
+            assert page.locator(".artist-card").evaluate_all(
+                "(cards) => { const boxes = cards.map(c => c.getBoundingClientRect()); return boxes.some(b => b.top === boxes[0].top && innerWidth - b.right <= 42); }"
+            )
         page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
         card = page.get_by_role("button", name="Open artwork by DailyTotal")
         artist = page.locator(".artist-card", has=card)

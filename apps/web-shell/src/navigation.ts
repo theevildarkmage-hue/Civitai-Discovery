@@ -1,6 +1,6 @@
 export const pages = [
-  { id: "overview", title: "Workspace" },
   { id: "apps", title: "App Manager" },
+  { id: "overview", title: "Workspace" },
   { id: "settings", title: "Settings" },
   { id: "data", title: "Storage" },
   { id: "diagnostics", title: "Diagnostics" },
@@ -54,7 +54,7 @@ export function buildNavigation(
     }
   }
   function apps(rows: AppTab[]): void {
-    const anchor = controls.find(({ id }) => id === "apps")?.button ?? null;
+    const anchor = controls.find(({ id }) => id === "settings")?.button ?? null;
     const previous = document.activeElement;
     for (const [id, button] of installed) {
       if (!rows.some((row) => row.id === id)) {
