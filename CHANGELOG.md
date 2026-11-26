@@ -9,3 +9,4 @@
 - P4: added the local SQLite metadata archive, persistent collection, storage dashboard and manual verified snapshots. Updated OAuth to support provider grants without a refresh token.
 - P5 checkpoint: added a data-only module contract, scoped runtime, consent and two sample apps. Media and scheduled module jobs are not yet complete.
 - P5: verified the scoped module SDK, durable summary jobs and bounded media relay.
+- P6: added prebuilt app installs, signed catalog review, staged updates, rollback and optional removal of retained preferences. Hosted catalog validation remains deferred.

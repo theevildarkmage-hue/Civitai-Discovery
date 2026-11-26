@@ -13,6 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .app_catalog import AppCatalog
+from .app_packages import PackageAction, PackageManager
+from .catalog_wire import CatalogWire
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
 from .identity import SessionState
@@ -27,6 +30,7 @@ from .module_contracts import ModuleCommand
 from .module_media import MediaError, MediaRelay
 from .modules import ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
+from .package_format import PackageError
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
 from .vault import VaultError
 
@@ -36,6 +40,7 @@ PRIVATE_ROUTES = (
     "/api/apps",
     "/api/app-screen",
     "/api/app-media",
+    "/api/packages",
     "/api/diagnostics",
     "/api/recovery",
     "/api/data",
@@ -58,6 +63,7 @@ class LocalServices:
     data: DataServices | None = None
     modules: ModuleRegistry | None = None
     media: MediaRelay | None = None
+    packages: PackageManager | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -176,8 +182,28 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     @app.get("/api/apps")
     def apps() -> dict[str, object]:
         if services.modules is not None:
-            return services.modules.status()
+            return {**services.modules.status(), "packageManagement": services.packages is not None}
         return {"optional": [], "safeMode": services.recovery.load().safe_mode}
+
+    @app.get("/api/packages")
+    def package_listing() -> dict[str, object]:
+        if services.packages is None:
+            raise HTTPException(status_code=404, detail="Package management unavailable.")
+        return services.packages.listing()
+
+    @app.put("/api/packages")
+    async def package_action(request: Request) -> dict[str, object]:
+        if services.packages is None:
+            raise HTTPException(status_code=404, detail="Package management unavailable.")
+        try:
+            command = PackageAction.model_validate_json(await bounded_json(request, limit=92_000))
+            return await run_in_threadpool(services.packages.perform, command)
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Invalid package action.") from None
+        except PackageError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except OSError:
+            raise HTTPException(status_code=503, detail="Package storage is unavailable.") from None
 
     @app.put("/api/apps")
     async def apps_action(request: Request) -> dict[str, object]:
@@ -193,7 +219,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(
                 status_code=409, detail="App is unavailable or the operation was not granted."
             ) from None
-        return await run_in_threadpool(registry.status)
+        return await run_in_threadpool(apps)
 
     @app.get("/api/app-screen")
     def app_screen(app_id: str) -> dict[str, object]:
@@ -260,13 +286,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     return app
 
 
-async def bounded_json(request: Request) -> bytes:
+async def bounded_json(request: Request, *, limit: int = MAX_SETTINGS_BYTES) -> bytes:
     if request.headers.get("content-type", "").partition(";")[0].strip() != "application/json":
         raise HTTPException(status_code=415, detail="Expected JSON.")
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > MAX_SETTINGS_BYTES:
-            raise HTTPException(status_code=413, detail="Settings payload is too large.")
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(status_code=413, detail="Request payload is too large.")
         body.extend(chunk)
     return bytes(body)
 
@@ -279,6 +305,11 @@ def main() -> None:
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
     parser.add_argument("--safe-mode", action="store_true")
+    parser.add_argument("--app-catalog", type=Path, help="Owner-signed catalog envelope.")
+    parser.add_argument(
+        "--app-catalog-url", help="Optional pinned Supabase public catalog function."
+    )
+    parser.add_argument("--app-catalog-key", type=Path, help="Pinned 32-byte Ed25519 public key.")
     parser.add_argument("--oauth-client", help="The registered Civitai OAuth public client ID.")
     parser.add_argument(
         "--oauth-redirect", help="The exact redirect registered for the OAuth client."
@@ -286,6 +317,10 @@ def main() -> None:
     parser.add_argument("--discovery-edge", help="An approved Supabase identity function endpoint.")
     parser.add_argument("--vault-key-file", type=Path, help="Separate protected 32-byte key file.")
     args = parser.parse_args()
+    if (args.app_catalog and args.app_catalog_url) or (
+        bool(args.app_catalog or args.app_catalog_url) != bool(args.app_catalog_key)
+    ):
+        parser.error("Catalog configuration requires one source and its public key.")
     if bool(args.tls_cert) != bool(args.tls_key) or (args.tls_cert and not args.public_origin):
         parser.error("Direct TLS requires both certificate and key, and --public-origin.")
     identity_options = (
@@ -349,8 +384,35 @@ def main() -> None:
                 services.settings.read().core.preview_ratings, limit=count
             ),
         )
-        data.module_tick = lambda now: modules.run_jobs(now, lambda: data.credential() is not None)
-        services = replace(services, data=data, modules=modules, media=MediaRelay())
+        catalog = None
+        wire = None
+        if args.app_catalog_key:
+            try:
+                with args.app_catalog_key.open("rb") as public_key:
+                    catalog = AppCatalog(
+                        args.app_catalog,
+                        args.data_dir / "catalog-receipt.json",
+                        public_key.read(33),
+                    )
+                if args.app_catalog_url:
+                    wire = CatalogWire(args.app_catalog_url, catalog)
+            except OSError, ValueError:
+                parser.error("Could not read the pinned catalog verification key.")
+        packages = PackageManager(args.data_dir, modules, catalog=catalog)
+
+        def module_work(now: int) -> None:
+            def authorized() -> bool:
+                return data.credential() is not None
+
+            modules.run_jobs(now, authorized)
+            if wire is not None:
+                wire.refresh(authorized)
+            packages.stage_updates(now, authorized)
+
+        data.module_tick = module_work
+        services = replace(
+            services, data=data, modules=modules, media=MediaRelay(), packages=packages
+        )
         with legacy_callback_listener(browser), data.running() if browser else nullcontext():
             uvicorn.run(
                 create_app(services),

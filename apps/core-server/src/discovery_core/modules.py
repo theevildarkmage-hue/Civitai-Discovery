@@ -35,6 +35,7 @@ class ModuleRegistry:
         self.recovery = recovery
         self.previews = previews
         self.lock = threading.RLock()
+        self.policy: Callable[[str], bool] = lambda _: True
         self.jobs = JobLedger(self.root / "module-jobs.json")
         self.initialize()
 
@@ -46,6 +47,7 @@ class ModuleRegistry:
         self.events: deque[tuple[str, str]] = deque(maxlen=32)
         self.event_at: dict[str, float] = {}
         self.active: set[str] = set()
+        self.bindings: dict[str, str] = {}
         location = self.root / "modules"
         self.activation = self.root / "modules-active.json"
         if location.is_dir() and not location.is_symlink() and not location.is_junction():
@@ -74,9 +76,36 @@ class ModuleRegistry:
         except OSError, ValueError:
             pass
 
-    @staticmethod
-    def _approval(package: ModulePackage) -> str:
-        return hashlib.sha256(package.model_dump_json().encode()).hexdigest()
+    def _approval(self, package: ModulePackage) -> str:
+        return hashlib.sha256(
+            (self.bindings.get(package.id, "") + package.model_dump_json()).encode()
+        ).hexdigest()
+
+    def restore_approval(self, name: str) -> None:
+        import json
+
+        self.active.discard(name)
+        if not self.activation.exists() or self.activation.is_symlink():
+            return
+        try:
+            with self.activation.open("rb") as file:
+                raw = file.read(8193)
+            if len(raw) > 8192:
+                return
+            rows = json.loads(raw)
+        except OSError, ValueError:
+            return
+        if isinstance(rows, dict) and rows.get(name) == self._approval(self.packages[name]):
+            self.active.add(name)
+
+    def revoke_approval(self, name: str) -> None:
+        import json
+
+        with self.lock:
+            active = self.active - {name}
+            state = {key: self._approval(self.packages[key]) for key in sorted(active)}
+            atomic_write(self.activation, json.dumps(state, separators=(",", ":")))
+            self.active = active
 
     @staticmethod
     def _read(folder: Path) -> ModulePackage:
@@ -97,7 +126,7 @@ class ModuleRegistry:
         return ModulePackage.model_validate_json(data)
 
     def _enabled(self, app: str) -> bool:
-        return app in self.active and not self.recovery.load().safe_mode
+        return app in self.active and not self.recovery.load().safe_mode and self.policy(app)
 
     def run_jobs(self, now: int, authorized: Callable[[], bool]) -> int:
         if not self.jobs.running.acquire(blocking=False):
@@ -170,7 +199,8 @@ class ModuleRegistry:
                         "summary": spec.summary,
                         "version": spec.version,
                         "permissions": spec.permissions,
-                        "enabled": spec.id in self.active and not safe,
+                        "enabled": spec.id in self.active and not safe and self.policy(spec.id),
+                        "blocked": not self.policy(spec.id),
                     }
                     for spec in self.packages.values()
                 ],
@@ -245,6 +275,7 @@ class ModuleRegistry:
                 if command.op == "enable" and (
                     set(command.permissions) != set(package.permissions)
                     or self.recovery.load().safe_mode
+                    or not self.policy(package.id)
                 ):
                     raise ModuleUnavailable("App permissions must be approved outside Safe Mode.")
                 active = set(self.active)

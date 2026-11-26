@@ -454,3 +454,42 @@ input[type="date"] {
   margin-bottom: 1rem;
   background: #10191f;
 }
+
+#package-panel {
+  margin-top: 1rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+#package-panel summary {
+  cursor: pointer;
+  min-height: 2.75rem;
+  padding-block: 0.55rem;
+  font-weight: 700;
+}
+#package-form input[type="url"],
+#package-form input[type="text"],
+#package-retained input[type="text"] {
+  min-height: 2.75rem;
+  width: 100%;
+  color: var(--text);
+  padding: 0.45rem;
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+}
+.package-row {
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.package-row p {
+  min-width: min(100%, 15rem);
+}
+.package-row .field {
+  margin: 0;
+  min-width: min(100%, 16rem);
+}

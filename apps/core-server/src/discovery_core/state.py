@@ -141,6 +141,13 @@ class SettingsStore:
             raise SettingsConflict("Settings changed in another tab. Reload before editing.")
         return settings
 
+    def remove_module(self, module: str) -> None:
+        with self.lock:
+            settings = self._read()
+            if module in settings.modules:
+                values = {key: value for key, value in settings.modules.items() if key != module}
+                self._save(settings.model_copy(update={"modules": values}))
+
     def _save(self, settings: SettingsDocument) -> SettingsDocument:
         saved = settings.model_copy(update={"revision": settings.revision + 1})
         atomic_write(self.path, saved.model_dump_json())

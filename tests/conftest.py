@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+from discovery_core.app_packages import PackageManager
 from discovery_core.data_http import DataServices
 from discovery_core.identity_http import BrowserIdentity
 from discovery_core.main import LocalServices, create_app
@@ -37,6 +38,7 @@ def serve(
     data: DataServices | None = None,
     module_factory: Callable[[LocalServices], ModuleRegistry] | None = None,
     media: MediaRelay | None = None,
+    package_factory: Callable[[ModuleRegistry], PackageManager] | None = None,
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
@@ -60,6 +62,8 @@ def serve(
             services = replace(services, data=data)
         if module_factory is not None:
             services = replace(services, modules=module_factory(services), media=media)
+        if package_factory is not None and services.modules is not None:
+            services = replace(services, packages=package_factory(services.modules))
         services.recovery.begin()
         services.diagnostics.append("startup")
         server = uvicorn.Server(

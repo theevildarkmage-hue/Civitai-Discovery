@@ -5,7 +5,14 @@ type AppRow = {
   enabled: boolean;
   permissions: string[];
 };
-type Registry = { optional: AppRow[]; safeMode: boolean; rejected?: number };
+import { createPackagePanel } from "./packages";
+
+type Registry = {
+  optional: AppRow[];
+  safeMode: boolean;
+  rejected?: number;
+  packageManagement?: boolean;
+};
 type Card = {
   id: number;
   creator: string | null;
@@ -69,6 +76,12 @@ export function createAppPanel(request: RequestJson): () => void {
   const installNote = document.getElementById("app-install-note")!;
   const feedback = document.getElementById("app-feedback")!;
   let generation = 0;
+  async function refreshRegistry(): Promise<void> {
+    renderRegistry(await request<Registry>("/api/apps"));
+  }
+  const packagePanel = createPackagePanel(request, () => {
+    void refreshRegistry().catch(() => undefined);
+  });
 
   function releaseMedia(): void {
     for (const source of detailMedia.querySelectorAll("video, img")) {
@@ -119,6 +132,8 @@ export function createAppPanel(request: RequestJson): () => void {
       const status = await request<Registry>("/api/apps");
       if (current !== generation) return;
       renderRegistry(status);
+      packagePanel.show(status.packageManagement === true);
+      installNote.hidden = status.packageManagement === true;
     } catch {
       message.textContent = "The list of installed apps could not be loaded.";
     }
@@ -197,6 +212,7 @@ export function createAppPanel(request: RequestJson): () => void {
       list.hidden = true;
       message.hidden = true;
       installNote.hidden = true;
+      packagePanel.hide();
       surface.hidden = false;
       surface.dataset.appTheme = state.theme;
       surface.classList.toggle("compact", state.compact);

@@ -1,0 +1,11 @@
+# ADR-0006 — Data-only package distribution
+
+A prebuilt .cadapp is one regular, bounded app.json member in ZIP. Read the member in memory rather than extracting a directory. Require SHA-256 from the caller or an owner-signed reviewed catalog. Reject extra or duplicate members, unsafe names, other compression modes, encryption, non-regular members and incompatible schemas before activation. Public downloads use exact GitHub release links and a single approved HTTPS CDN redirect. No request carries Civitai credentials, cookies, shell script or dependency installer.
+
+Installed manifests, provenance, previous release and any staged update are held in one atomically replaced receipt per app. Each applied or rolled-back release creates a new activation generation. Old consent cannot silently reactivate it. Failed package verification or disk replacement leaves the previous release and its approval intact. Uninstall keeps the isolated preferences. Removing them is a separate, explicit exact-identifier confirmation.
+
+Updates are manual by default. For reviewed releases, opt-in automatic staging checks once per day and downloads only a newer signed and digest-pinned release. The current app stays available while the replacement is staged. Applying the replacement and enabling it both require owner actions. Independent updates use an explicit new URL or file and digest. Core updates are separate and belong to P9.
+
+The store verifies an Ed25519 envelope against a locally pinned public key. It rejects replay to an earlier issued snapshot and requires security revocations to be cumulative. Signed withdrawal removes review status and allows a separately acknowledged independent install. A security revocation blocks that exact digest even in independent mode. Known security revocations remain enforced through source outage when the last verified receipt and catalog key are available. Expired receipts do not authorize new reviewed installs. The optional read-only Supabase transport sends no identity or installation data and is never required for independent installs. No hosted deployment or tests are authorized by this ADR.
+
+[GitHub release asset reference](https://docs.github.com/en/rest/releases/assets) [Python ZIP archive reference](https://docs.python.org/3/library/zipfile.html)

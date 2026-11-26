@@ -239,6 +239,35 @@
         <div id="installed-apps" class="module-cards"></div>
         <div id="app-surface" hidden></div>
         <p id="app-feedback" class="hint" aria-live="polite"></p>
+        <details id="package-panel" hidden>
+          <summary>Manage packages and reviewed releases</summary>
+          <p id="package-result" class="hint" aria-live="polite"></p>
+          <div id="package-catalog"></div>
+          <form id="package-form">
+            <h4>Install an independent package</h4>
+            <label class="field" for="package-url"
+              >GitHub release asset URL
+              <input type="url" id="package-url" maxlength="512" />
+            </label>
+            <label class="field" for="package-file"
+              >Or choose a .cadapp file
+              <input type="file" id="package-file" accept=".cadapp" />
+            </label>
+            <label class="field" for="package-sha256"
+              >Package SHA-256
+              <input type="text" id="package-sha256" maxlength="64" />
+            </label>
+            <label class="check"
+              ><input id="package-override" type="checkbox" /> Allow a withdrawn
+              review as an independent install</label
+            >
+            <button class="action" id="package-install" type="submit">
+              Install or update package
+            </button>
+          </form>
+          <div id="package-installed"></div>
+          <div id="package-retained"></div>
+        </details>
         <p class="hint" id="app-install-note">
           GitHub and store installation are not available in this development
           build.
