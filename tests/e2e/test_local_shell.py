@@ -41,8 +41,8 @@ def test_workspace(local_app: Harness, width: int, height: int) -> None:
         page.keyboard.press("Enter")
         expect(page.get_by_role("heading", name="App Manager")).to_be_focused()
         expect(page.get_by_text("No optional apps are installed.")).to_be_visible()
-        nav = page.get_by_role("navigation", name="Workspace")
-        nav.get_by_role("button", name="Settings").click()
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Settings", exact=True).click()
         expect(page.get_by_label("Local port")).to_have_value("8907")
         expect(page.get_by_role("checkbox", name="PG-13")).to_be_checked()
         page.screenshot(path=ARTIFACTS / f"settings-{width}.png", full_page=True)
@@ -71,7 +71,8 @@ def test_workspace(local_app: Harness, width: int, height: int) -> None:
         page.get_by_role("button", name="Reload saved settings").click()
         expect(page.get_by_label("Local port")).to_have_value("8991")
         if width == 768:
-            nav.get_by_role("button", name="Diagnostics").click()
+            page.get_by_role("button", name="Account menu").click()
+            page.get_by_role("button", name="Diagnostics", exact=True).click()
             expect(page.get_by_text("Safe Mode is off.", exact=False)).to_be_visible()
             page.get_by_role("button", name="Turn on Safe Mode").click()
             expect(page.get_by_text("Safe Mode is on.", exact=False)).to_be_visible()
@@ -96,6 +97,10 @@ def test_alternate_layout_uses_same_registry(local_app: Harness) -> None:
         nav = page.get_by_role("navigation", name="Workspace")
         expect(nav).to_have_class("navigation navigation-stack")
         for name in ("App Manager", "Settings", "Diagnostics"):
-            nav.get_by_role("button", name=name).click()
+            if name == "App Manager":
+                nav.get_by_role("button", name=name).click()
+            else:
+                page.get_by_role("button", name="Account menu").click()
+                page.get_by_role("button", name=name, exact=True).click()
             expect(page.get_by_role("heading", name=name)).to_be_visible()
         browser.close()

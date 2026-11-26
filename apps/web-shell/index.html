@@ -30,7 +30,32 @@
             class="workspace-connection"
             hidden
           ></span>
-          <button id="sign-out" type="button" hidden>Sign out</button>
+          <div id="account" class="account" hidden>
+            <button
+              id="account-toggle"
+              class="account-toggle"
+              type="button"
+              aria-label="Account menu"
+              aria-expanded="false"
+              aria-controls="account-dropdown"
+            >
+              <span class="account-avatar" aria-hidden="true"
+                ><span id="account-initial">?</span
+                ><img id="account-avatar" alt="" hidden
+              /></span>
+              <span id="account-name" class="account-name">Local account</span>
+              <span aria-hidden="true">⌄</span>
+            </button>
+            <div id="account-dropdown" class="account-dropdown" hidden>
+              <button id="account-field-notes" type="button" hidden>
+                Field Notes
+              </button>
+              <button type="button" data-open="settings">Settings</button>
+              <button type="button" data-open="data">Storage</button>
+              <button type="button" data-open="diagnostics">Diagnostics</button>
+              <button id="sign-out" type="button" hidden>Sign out</button>
+            </div>
+          </div>
         </div>
       </div>
     </header>
@@ -66,6 +91,7 @@
         <button id="sign-in" class="action" type="button" hidden>
           Sign in with Civitai
         </button>
+        <button id="cancel-sign-in" type="button" hidden>Sign out</button>
       </section>
 
       <section

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+from discovery_core.account_avatar import AccountAvatar
 from discovery_core.app_packages import PackageManager
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.data_http import DataServices
@@ -65,6 +66,7 @@ def serve(
     media: MediaRelay | None = None,
     package_factory: Callable[[ModuleRegistry], PackageManager] | None = None,
     snapshot_web: bool = False,
+    account_avatar: AccountAvatar | None = None,
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
@@ -90,6 +92,8 @@ def serve(
             services = replace(services, data=data)
         if content is not None:
             services = replace(services, content=content)
+        if account_avatar is not None:
+            services = replace(services, account_avatar=account_avatar)
         if module_factory is not None:
             services = replace(services, modules=module_factory(services), media=media)
         if package_factory is not None and services.modules is not None:

@@ -106,7 +106,7 @@ def test_package_manager_real_browser(tmp_path: Path, width: int, height: int) -
             page.get_by_role("button", name="Open Test Package").click()
             page.get_by_role("button", name="Compact cards").click()
             expect(page.get_by_role("button", name="Standard cards")).to_be_visible()
-            page.get_by_role("button", name="Back to installed apps").click()
+            page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
             page.get_by_label("Or choose a .cadapp file").set_input_files([])
             page.get_by_label("GitHub release asset URL").fill(DOWNLOAD)
             digest.fill("a" * 64)

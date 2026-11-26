@@ -101,7 +101,8 @@ def test_content_controls_hide_metadata_and_media_until_verified(
         page.on("pageerror", lambda error: errors.append(error.message))
         page.goto(app.url)
         nav = page.get_by_role("navigation")
-        nav.get_by_role("button", name="Settings").click()
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Settings", exact=True).click()
         panel = page.get_by_role("group", name="Civitai content controls")
         expect(panel.get_by_role("checkbox", name="Apply my tag filters")).to_be_checked()
         expect(
@@ -155,7 +156,8 @@ def test_content_controls_hide_metadata_and_media_until_verified(
         page.screenshot(path=artifacts / f"filtered-{width}.png", full_page=True)
         with archive.write() as db:
             db.execute("UPDATE metadata SET thumbnail=NULL WHERE id=3")
-        nav.get_by_role("button", name="Settings").click()
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Settings", exact=True).click()
         panel.get_by_role("checkbox", name="Apply my tag filters").uncheck()
         page.get_by_role("button", name="Save settings").click()
         expect(page.get_by_text("Settings saved.")).to_be_visible()

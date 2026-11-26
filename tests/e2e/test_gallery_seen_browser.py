@@ -104,5 +104,38 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
             expect(seen).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.screenshot(path=screenshots / f"seen-{width}.png", full_page=True)
+        total = page.locator(
+            ".artist-card", has=page.get_by_role("button", name="Open artwork by DailyTotal")
+        )
+        total.get_by_role("button", name="Browse older artwork").click()
+        expect(total.get_by_text("2 of 2 · image")).to_be_visible()
+        total.scroll_into_view_if_needed()
+        page.wait_for_timeout(720)
+        assert not store.artwork(OWNER, [1])
+        # Hold the normal debounce so a real reload is the only way this pending batch can leave.
+        page.evaluate("""() => {
+          const schedule = window.setTimeout.bind(window);
+          window.setTimeout = (handler, delay, ...args) => {
+            if (delay !== 200) return schedule(handler, delay, ...args);
+            window.seenBatchPending = true;
+            return schedule(handler, 10000, ...args);
+          };
+        }""")
+        page.mouse.move(200, 420)
+        page.mouse.wheel(0, 1400)
+        page.wait_for_function("() => window.seenBatchPending === true")
+        assert not store.artwork(OWNER, [1])
+        with page.expect_request(
+            lambda request: (
+                "/api/app-gallery-seen?" in request.url
+                and 1 in (request.post_data_json or {}).get("artworks", [])
+            )
+        ) as persisted:
+            page.reload()
+        assert persisted.value.method == "PUT"
+        expect(nav.get_by_role("button", name="Daily Gallery", exact=True)).to_have_attribute(
+            "aria-current", "page"
+        )
+        assert store.artwork(OWNER, [1]) == {1}
         assert not errors
         browser.close()

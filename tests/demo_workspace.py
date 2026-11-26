@@ -362,7 +362,8 @@ def run(
         assert auth.enrolled == {MEMBER}
         shots(page, screenshots, "workspace", width)
         nav = page.get_by_role("navigation", name="Workspace")
-        nav.get_by_role("button", name="Settings").click()
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Settings", exact=True).click()
         expect(page.get_by_label("Collection interval")).to_be_visible()
         expect(page.get_by_role("button", name="Save settings")).to_be_enabled()
         page.get_by_label("Theme").select_option("dark" if imported else "light")
@@ -372,13 +373,15 @@ def run(
             "data-theme", "dark" if imported else "light"
         )
         shots(page, screenshots, "settings", width)
-        nav.get_by_role("button", name="Storage").click()
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Storage", exact=True).click()
         expect(page.get_by_role("heading", name="Storage")).to_be_visible()
         if not imported:
             page.get_by_role("button", name="Create backup").click()
             expect(page.get_by_text("Local backup saved.")).to_be_visible()
         shots(page, screenshots, "storage", width)
-        nav.get_by_role("button", name="Diagnostics").click()
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Diagnostics", exact=True).click()
         expect(page.get_by_text("Safe Mode is off.", exact=False)).to_be_visible()
         page.get_by_role("button", name="Turn on Safe Mode").click()
         expect(page.get_by_text("Safe Mode is on.", exact=False)).to_be_visible()
@@ -434,7 +437,7 @@ def run(
                     ).to_be_visible()
             shots(page, screenshots, ident, width)
             if ident != "daily-gallery":
-                page.get_by_role("button", name="Back to installed apps").click()
+                page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         if not legacy_media:
             assert not errors, errors
         print(f"Verified workspace at {width} x {height}.", flush=True)

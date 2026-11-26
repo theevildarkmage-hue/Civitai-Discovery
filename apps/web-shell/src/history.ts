@@ -43,7 +43,11 @@ type HistoryCommand = {
   action: "prepare" | "import" | "seen";
   artworks?: number[];
 };
-type Request = <T>(path: string, body?: unknown) => Promise<T>;
+type Request = <T>(
+  path: string,
+  body?: unknown,
+  options?: { keepalive: boolean },
+) => Promise<T>;
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const element = document.createElement(tag);
@@ -243,12 +247,16 @@ export function renderHistory(
         };
         stopSeen = watchSeen(
           pending,
-          async (artworks) =>
+          async (artworks, leaving) =>
             (
-              await request<HistoryPage>(selectedPath(), {
-                action: "seen",
-                artworks,
-              })
+              await request<HistoryPage>(
+                selectedPath(),
+                {
+                  action: "seen",
+                  artworks,
+                },
+                { keepalive: leaving },
+              )
             ).viewed ?? [],
         );
         if (activeCreator !== undefined) {

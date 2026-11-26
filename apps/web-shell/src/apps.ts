@@ -1,8 +1,12 @@
-import { renderArtworkDetailMedia } from "../../../packages/sdk/src/artwork-detail";
+import {
+  attachArtworkNavigation,
+  renderArtworkDetailMedia,
+} from "../../../packages/sdk/src/artwork-detail";
 import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
 import {
   ArtworkDeck,
   renderArtworkCard,
+  type ArtworkCarousel,
 } from "../../../packages/sdk/src/artwork-card";
 type AppRow = {
   id: string;
@@ -12,10 +16,10 @@ type AppRow = {
   permissions: string[];
 };
 import {
-  appendGalleryWindow,
   galleryMedia,
   renderGallery,
   type GalleryWindow,
+  type GalleryCard,
   type PersonalView,
 } from "./gallery";
 import { renderHistory, type HistoryCard } from "./history";
@@ -60,7 +64,11 @@ type Screen = {
   settingsAllowed: boolean;
   jobSummary: number | null;
 };
-type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
+type RequestJson = <T>(
+  path: string,
+  body?: unknown,
+  options?: { keepalive: boolean },
+) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
   "gallery.recommend": "Prepare artist recommendations from read-only activity",
@@ -140,7 +148,7 @@ export function createAppPanel(
     releaseArtworkMedia(detailMedia);
   }
 
-  let detailGeneration = 0;
+  let stopDetailNavigation: (() => void) | undefined;
 
   function openCard(
     app: string,
@@ -148,64 +156,28 @@ export function createAppPanel(
     name: string,
     window?: GalleryWindow,
     social = false,
+    carousel?: ArtworkCarousel,
   ): void {
+    stopDetailNavigation?.();
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
     showCard(app, card, name, window);
     details.showModal();
     if (!window) return;
     if (social) accountActions(actionPanel, app, card.id, window, request);
-    type Detail = Card & { newer: number | null; older: number | null };
-    const status = node("span");
-    status.setAttribute("role", "status");
-    let newer: number | null = null;
-    let older: number | null = null;
-    const preceding = button("Newer artwork", () => {
-      if (newer !== null) void navigate(newer);
-    });
-    const following = button("Older artwork", () => {
-      if (older !== null) void navigate(older);
-    });
-    detailNav.append(preceding, following, status);
-
-    async function navigate(artwork: number, initial = false): Promise<void> {
-      const current = ++detailGeneration;
-      newer = null;
-      older = null;
-      preceding.setAttribute("aria-disabled", "true");
-      following.setAttribute("aria-disabled", "true");
-      status.textContent = "";
-      if (!window) return;
-      const params = new URLSearchParams({
-        app_id: app,
-        artwork: String(artwork),
-      });
-      appendGalleryWindow(params, window);
-      try {
-        const result = await request<Detail>(
-          `/api/app-gallery-artwork?${params}`,
-        );
-        if (!details.open || current !== detailGeneration) return;
-        if (!initial) {
-          const creator =
-            result.creator?.toLowerCase() === name.toLowerCase()
-              ? name
-              : (result.creator ?? name);
-          showCard(app, result, creator, window);
+    if (carousel && "works" in card) {
+      stopDetailNavigation = attachArtworkNavigation(
+        details,
+        detailNav,
+        card as GalleryCard,
+        carousel,
+        (selected) => {
+          showCard(app, selected, name, window);
           if (social)
-            accountActions(actionPanel, app, result.id, window, request);
-          status.textContent = `Artwork ${result.id}`;
-        }
-        newer = result.newer;
-        older = result.older;
-        preceding.setAttribute("aria-disabled", String(newer === null));
-        following.setAttribute("aria-disabled", String(older === null));
-      } catch {
-        if (details.open && current === detailGeneration)
-          status.textContent = "Artwork navigation is unavailable.";
-      }
+            accountActions(actionPanel, app, selected.id, window, request);
+        },
+      );
     }
-    void navigate(card.id, true);
   }
 
   function openHistory(
@@ -355,10 +327,7 @@ export function createAppPanel(
       surface.hidden = false;
       surface.dataset.appTheme = state.theme;
       surface.classList.toggle("compact", state.compact);
-      surface.replaceChildren(
-        button("Back to installed apps", () => void load()),
-        node("h3", state.name),
-      );
+      surface.replaceChildren(node("h3", state.name));
       if (state.recentEvent) {
         surface.append(node("p", `Received signal: ${state.recentEvent}`));
       }
@@ -397,8 +366,15 @@ export function createAppPanel(
             id,
             request,
             block.social_actions,
-            (card, window) =>
-              openCard(id, card, card.creator, window, block.social_actions),
+            (card, window, carousel) =>
+              openCard(
+                id,
+                card,
+                card.creator,
+                window,
+                block.social_actions,
+                carousel,
+              ),
           );
         } else if (block.kind === "profile") {
           renderProfile(section, id, request);
@@ -465,7 +441,8 @@ export function createAppPanel(
     if (details.open) details.close();
   });
   details.addEventListener("close", () => {
-    ++detailGeneration;
+    stopDetailNavigation?.();
+    stopDetailNavigation = undefined;
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
     releaseMedia();

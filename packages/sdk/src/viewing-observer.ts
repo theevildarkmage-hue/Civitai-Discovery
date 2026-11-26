@@ -4,7 +4,7 @@ const INPUT_WINDOW = 3500;
 
 export function watchSeen(
   nodes: ReadonlyMap<HTMLElement, number | (() => number)>,
-  save: (ids: number[]) => Promise<readonly number[]>,
+  save: (ids: number[], leaving: boolean) => Promise<readonly number[]>,
 ): () => void {
   if (!nodes.size) return () => undefined;
   const entered = new Map<
@@ -40,13 +40,18 @@ export function watchSeen(
   window.addEventListener("touchmove", intent, listener);
   window.addEventListener("keydown", intent, listener);
 
-  async function flush(): Promise<void> {
+  async function flush(leaving = false): Promise<void> {
     const batch = [...pending.entries()].slice(0, 24);
     for (const [id] of batch) pending.delete(id);
     if (!active || !batch.length) return;
     try {
-      const accepted = new Set(await save(batch.map(([id]) => id)));
-      if (!active) return;
+      const accepted = new Set(
+        await save(
+          batch.map(([id]) => id),
+          leaving,
+        ),
+      );
+      if (!active || leaving) return;
       for (const [id, node] of batch) {
         if (accepted.has(id) && work(node) === id) {
           labelSeen(node, true);
@@ -56,12 +61,23 @@ export function watchSeen(
     } catch {
       // Leave the prior state unchanged. The next visit can independently record it.
     } finally {
-      if (active && pending.size) {
+      if (active && !leaving && pending.size) {
         window.clearTimeout(timer);
         timer = window.setTimeout(() => void flush(), 200);
       }
     }
   }
+
+  window.addEventListener(
+    "pagehide",
+    () => {
+      window.clearTimeout(timer);
+      // Send only already-observed IDs through the same authenticated operation.
+      // Never retry an in-flight write, and leave the browser UI untouched on exit.
+      void flush(true);
+    },
+    listener,
+  );
 
   const observer = new IntersectionObserver(
     (entries) => {

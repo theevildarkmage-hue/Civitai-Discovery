@@ -75,8 +75,8 @@ def test_generation_model_applies_to_cover_counts_and_carousel(
         page.get_by_role("button", name="Open artwork by DAILYTOTAL", exact=True).click()
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_text("Collection record 1", exact=False)).to_be_visible()
-        expect(dialog.get_by_role("button", name="Newer artwork")).to_be_disabled()
-        expect(dialog.get_by_role("button", name="Older artwork")).to_be_disabled()
+        expect(dialog.get_by_role("button", name="Newer artwork")).to_have_count(0)
+        expect(dialog.get_by_role("button", name="Older artwork")).to_have_count(0)
         for endpoint in ("/api/app-gallery-artwork", "/api/app-media"):
             result = client.get(
                 endpoint,

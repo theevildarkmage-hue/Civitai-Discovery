@@ -1,4 +1,78 @@
 import { createArtworkMedia, releaseArtworkMedia } from "./artwork-media";
+import type { ArtistArtwork, ArtworkCarousel } from "./artwork-card";
+
+export function attachArtworkNavigation(
+  dialog: HTMLDialogElement,
+  slot: HTMLElement,
+  artwork: ArtistArtwork,
+  carousel: ArtworkCarousel,
+  render: (card: ArtistArtwork) => void,
+): () => void {
+  const lifetime = new AbortController();
+  function create(label: string): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    return button;
+  }
+  const previous = create("Newer artwork");
+  const next = create("Older artwork");
+  const position = document.createElement("span");
+  position.setAttribute("role", "status");
+  const announce = (nextCard: ArtistArtwork) => {
+    position.textContent = `${nextCard.position ?? 1} of ${nextCard.works}`;
+  };
+  announce(artwork);
+  slot.replaceChildren(previous, next, position);
+  let busy = false;
+  const current = () =>
+    dialog.open && slot.isConnected && !lifetime.signal.aborted;
+  async function move(direction: "newer" | "older"): Promise<void> {
+    if (busy || !current()) return;
+    busy = true;
+    for (const button of [previous, next])
+      button.setAttribute("aria-disabled", "true");
+    position.textContent = "Checking artwork…";
+    const selected = await carousel.move(direction, current);
+    if (!current()) return;
+    if (selected) {
+      render(selected);
+      announce(selected);
+    } else
+      position.textContent = "Artwork navigation is unavailable. Try again.";
+    busy = false;
+    for (const button of [previous, next])
+      button.removeAttribute("aria-disabled");
+  }
+  const listen = { signal: lifetime.signal };
+  previous.addEventListener("click", () => void move("newer"), listen);
+  next.addEventListener("click", () => void move("older"), listen);
+  dialog.addEventListener(
+    "keydown",
+    (event) => {
+      if (
+        !["ArrowLeft", "ArrowRight"].includes(event.key) ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.defaultPrevented
+      )
+        return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          'input,textarea,select,video,audio,[contenteditable]:not([contenteditable="false"]),[role=slider],[role=spinbutton],[role=combobox],[role=listbox],[role=menu],[role=tablist],[role=tree],[role=grid]',
+        )
+      )
+        return;
+      event.preventDefault();
+      void move(event.key === "ArrowLeft" ? "newer" : "older");
+    },
+    listen,
+  );
+  return () => lifetime.abort();
+}
 
 type DetailMedia = {
   kind: "image" | "video";

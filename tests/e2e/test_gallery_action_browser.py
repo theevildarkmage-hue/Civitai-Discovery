@@ -119,7 +119,7 @@ def test_gallery_actions_use_an_explicit_permitted_transaction(
         page.screenshot(path=screenshots / f"actions-{width}.png")
         page.keyboard.press("Escape")
         expect(page.get_by_role("button", name="Open artwork by DailyTotal")).to_be_focused()
-        page.get_by_role("button", name="Back to installed apps").click()
+        page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_role("button", name="Disable Daily Gallery").click()
         expect(page.get_by_role("button", name="Enable Daily Gallery")).to_be_visible()
         assert client.get(endpoint, params=params, headers=app.headers).status_code == 404

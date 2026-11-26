@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .account_avatar import AccountAvatar
 from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
@@ -53,6 +54,7 @@ from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
 PRIVATE_ROUTES = (
+    "/api/account/avatar",
     "/api/settings",
     "/api/apps",
     "/api/app-screen",
@@ -123,6 +125,7 @@ class LocalServices:
     media: MediaRelay | None = None
     packages: PackageManager | None = None
     content: ContentMirror | None = None
+    account_avatar: AccountAvatar | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -213,12 +216,35 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     @app.get("/api/bootstrap")
     async def bootstrap(request: Request) -> dict[str, object]:
         current = await session(request)
-        return {
+        result: dict[str, object] = {
             "authenticated": current.authenticated,
             "identityConfigured": services.identity is not None,
             "cloud": current.cloud,
             "blocked": current.blocked,
         }
+        if current.authenticated and current.owner_id is not None:
+            result["account"] = {
+                "name": current.owner_name,
+                "avatar": services.account_avatar is not None,
+            }
+        return result
+
+    @app.get("/api/account/avatar")
+    async def account_avatar(request: Request) -> Response:
+        owner = request.state.discovery_viewer.owner_id
+        if services.account_avatar is None or owner is None:
+            return Response(status_code=204)
+        image = await run_in_threadpool(services.account_avatar.read, owner)
+        viewer = await session(request)
+        if not viewer.authenticated or viewer.owner_id != owner:
+            raise HTTPException(status_code=401, detail="Sign-in required.")
+        if image is None:
+            return Response(status_code=204)
+        return Response(
+            image.body,
+            media_type=image.mime,
+            headers={"Cross-Origin-Resource-Policy": "same-origin"},
+        )
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, object]:
@@ -913,11 +939,13 @@ def main() -> None:
             packages.stage_updates(now, authorized)
 
         data.module_tick = module_work
+        media = MediaRelay()
         services = replace(
             services,
             data=data,
             modules=modules,
-            media=MediaRelay(),
+            media=media,
+            account_avatar=AccountAvatar(social_wire, media) if browser else None,
             packages=packages,
             content=content,
         )

@@ -2,11 +2,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 from conftest import serve
+from discovery_core.account_avatar import AccountAvatar
 from discovery_core.identity_http import BrowserIdentity
 from discovery_core.identity_transport import AUTH
-from identity_harness import ACCESS, REFRESH, ProviderFixture
+from discovery_core.module_media import MediaRelay
+from discovery_core.social_gateway import SocialGateway
+from gallery_fixture import sample_image
+from identity_harness import ACCESS, MEMBER, REFRESH, ProviderFixture
 from playwright.sync_api import Route, expect, sync_playwright
 
 ARTIFACTS = Path("artifacts/p3/identity")
@@ -18,6 +23,24 @@ ARTIFACTS = Path("artifacts/p3/identity")
 def test_browser_oauth_and_logout(tmp_path: Path, width: int, height: int, tls: bool) -> None:
     fake = ProviderFixture()
     started = contextmanager(serve)
+    source = "https://image.civitai.com/fixture/owner.png"
+
+    def artwork(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == source:
+            assert "authorization" not in request.headers
+            return httpx.Response(
+                200, content=sample_image(), headers={"Content-Type": "image/png"}
+            )
+        assert request.url.path.endswith("user.getCreator")
+        assert request.headers["authorization"] == f"Bearer {ACCESS}"
+        return httpx.Response(
+            200,
+            json=[
+                {"result": {"data": {"json": {"id": MEMBER, "profilePicture": {"url": source}}}}}
+            ],
+        )
+
+    wire = httpx.MockTransport(artwork)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     with (
         started(
@@ -26,6 +49,9 @@ def test_browser_oauth_and_logout(tmp_path: Path, width: int, height: int, tls: 
             tls=tls,
             identity_factory=lambda callback: BrowserIdentity(
                 fake.build(tmp_path, callback), secure=tls
+            ),
+            account_avatar=AccountAvatar(
+                SocialGateway(lambda: (MEMBER, ACCESS), wire), MediaRelay(wire)
             ),
         ) as app,
         sync_playwright() as playwright,
@@ -65,6 +91,10 @@ def test_browser_oauth_and_logout(tmp_path: Path, width: int, height: int, tls: 
         page.screenshot(path=ARTIFACTS / f"signin-{width}.png")
         signin.click()
         expect(page.get_by_role("heading", name="Ready for your apps")).to_be_visible()
+        avatar = page.locator("#account-avatar")
+        expect(avatar).to_be_visible()
+        expect(avatar).to_have_attribute("src", "/api/account/avatar")
+        assert avatar.evaluate("img => img.naturalWidth") > 0
         assert page.url.rstrip("/") == app.url
         assert "discovery-session" not in page.evaluate("document.cookie")
         cookies = page.context.cookies()
@@ -101,6 +131,7 @@ def test_browser_oauth_and_logout(tmp_path: Path, width: int, height: int, tls: 
         fake.clock += 16
         page.reload()
         expect(page.get_by_role("heading", name="Ready for your apps")).to_be_visible()
+        page.get_by_role("button", name="Account menu").click()
         page.get_by_role("button", name="Sign out").click()
         expect(signin).to_be_visible()
         expect(page.get_by_role("navigation")).to_have_count(0)

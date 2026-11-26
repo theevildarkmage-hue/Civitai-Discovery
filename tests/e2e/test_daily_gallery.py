@@ -10,16 +10,29 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.app_packages import PackageManager
+from discovery_core.archive import UPSERT, Artwork, Window
 from discovery_core.archive_gallery import ArchiveGallery
-from discovery_core.main import LocalServices
+from discovery_core.main import WEB, LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
 from gallery_fixture import CDN, DAY, VIDEO, gallery_fixture, sample_image
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Route, expect, sync_playwright
 
 
-@pytest.mark.parametrize(("width", "height"), [(3440, 1440), (1440, 900), (768, 1024), (390, 844)])
-def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, height: int) -> None:
+@pytest.mark.parametrize(
+    ("width", "height", "dark"),
+    [
+        (3440, 1440, False),
+        (1440, 900, False),
+        (768, 1024, False),
+        (390, 844, False),
+        (1440, 900, True),
+        (768, 1024, True),
+    ],
+)
+def test_daily_gallery_popular_on_owned_browser(
+    tmp_path: Path, width: int, height: int, dark: bool
+) -> None:
     archive = gallery_fixture(tmp_path)
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as content:
@@ -58,6 +71,7 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
             viewport={"width": width, "height": height},
             extra_http_headers=app.headers,
             service_workers="block",
+            color_scheme="dark" if dark else "light",
         )
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
@@ -80,9 +94,9 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         page.get_by_role("button", name="Install or update package").click()
         page.get_by_role("button", name="Enable Daily Gallery").click()
         nav = page.get_by_role("navigation", name="Workspace")
-        expect(nav.get_by_role("button").nth(0)).to_have_text("+ Add App")
-        expect(nav.get_by_role("button").nth(1)).to_have_text("Workspace")
-        expect(nav.get_by_role("button").nth(2)).to_have_text("Daily Gallery")
+        expect(nav.get_by_role("button").nth(0)).to_have_accessible_name("App Manager")
+        expect(nav.get_by_role("button").nth(1)).to_have_text("Daily Gallery")
+        expect(nav.get_by_role("button", name="Workspace", exact=True)).to_have_count(0)
 
         if width == 768:
             page.route("**/api/app-gallery?*", lambda route: route.fulfill(status=503), times=1)
@@ -112,6 +126,33 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
                 "(cards) => { const boxes = cards.map(c => c.getBoundingClientRect()); return boxes.some(b => b.top === boxes[0].top && innerWidth - b.right <= 42); }"
             )
         page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
+        if width in (1440, 768):
+            # Guard the actual production bundle, not a dev server, mock document, or replacement stylesheet.
+            shell = page.request.get(app.url + "/")
+            assert shell.body() == (WEB / "index.html").read_bytes()
+            for selector, attr in [
+                ("script[type=module][src]", "src"),
+                ('link[rel="stylesheet"]', "href"),
+            ]:
+                resource = page.locator(selector).get_attribute(attr)
+                assert resource and resource.startswith("/assets/")
+                asset = page.request.get(app.url + resource)
+                assert asset.body() == (WEB / resource.removeprefix("/")).read_bytes()
+            expect(page.locator("html")).to_have_css(
+                "background-color", "rgb(14, 13, 23)" if dark else "rgb(239, 245, 247)"
+            )
+            expect(page.locator('.artist-preview img[data-loaded="true"]')).to_have_count(3)
+            baseline = Path("artifacts/foundation/visual")
+            baseline.mkdir(parents=True, exist_ok=True)
+            theme = "dark" if dark else "light"
+            page.screenshot(path=baseline / f"gallery-{theme}-{width}.png", animations="disabled")
+            menu = page.get_by_role("button", name="Account menu")
+            menu.click()
+            expect(page.get_by_role("button", name="Storage", exact=True)).to_be_visible()
+            page.screenshot(path=baseline / f"account-{theme}-{width}.png", animations="disabled")
+            page.keyboard.press("Escape")
+            expect(menu).to_be_focused()
+            expect(menu).to_have_attribute("aria-expanded", "false")
         card = page.get_by_role("button", name="Open artwork by DailyTotal")
         artist = page.locator(".artist-card", has=card)
         expect(artist).to_have_attribute("data-sdk-component", "artwork-card")
@@ -152,17 +193,40 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         older = dialog.get_by_role("button", name="Older artwork")
         newer = dialog.get_by_role("button", name="Newer artwork")
         expect(older).to_be_enabled()
-        expect(newer).to_be_disabled()
+        expect(newer).to_be_enabled()
+        expect(dialog.get_by_role("status")).to_have_text("1 of 2")
         page.screenshot(path=artifact / f"detail-{width}.png")
         older.click()
         expect(dialog.get_by_text("Collection record 1 · image")).to_be_visible()
         photo.evaluate("(img) => img.decode()")
-        expect(older).to_be_disabled()
-        newer.click()
+        expect(dialog.get_by_role("status")).to_have_text("2 of 2")
+        page.keyboard.press("ArrowRight")
         expect(dialog.get_by_text("Collection record 2 · image")).to_be_visible()
+        photo.evaluate("(img) => img.decode()")
+        page.keyboard.press("ArrowLeft")
+        expect(dialog.get_by_text("Collection record 1 · image")).to_be_visible()
         photo.evaluate("(img) => img.decode()")
         page.keyboard.press("Escape")
         expect(card).to_be_focused()
+        expect(artist.get_by_text("2 of 2 · image")).to_be_visible()
+        if width == 1440 and dark:
+            pending: list[Route] = []
+            callback = "**/api/app-gallery-artwork?*"
+            page.route(callback, lambda route: pending.append(route))
+            card.click()
+            photo.evaluate("(img) => img.decode()")
+            newer.click()
+            expect(dialog.get_by_role("status")).to_have_text("Checking artwork…")
+            page.keyboard.press("Escape")
+            expect(card).to_be_focused()
+            assert len(pending) == 1
+            pending[0].fulfill(response=pending[0].fetch())
+            page.unroute(callback)
+            expect(artist.get_by_text("2 of 2 · image")).to_be_visible()
+            card.click()
+            expect(dialog.get_by_text("Collection record 1 · image")).to_be_visible()
+            photo.evaluate("(img) => img.decode()")
+            page.keyboard.press("Escape")
         page.get_by_role("button", name="Next page").click()
         expect(page.get_by_text("Artists 13–17.", exact=False)).to_be_visible()
         expect(card).to_have_count(0)
@@ -221,7 +285,7 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         page.get_by_label("Chicago time").select_option("evening")
         page.get_by_role("button", name="Show artists").click()
         expect(page.get_by_text("No artists match this window", exact=False)).to_be_visible()
-        page.get_by_role("button", name="Back to installed apps").click()
+        page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_role("button", name="Disable Daily Gallery").click()
         expect(page.get_by_role("button", name="Enable Daily Gallery")).to_be_visible()
         assert httpx.get(endpoint, headers=app.headers, trust_env=False).status_code == 404
@@ -231,8 +295,8 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         page.get_by_role("button", name="Open Daily Gallery").click()
         expect(card).to_be_visible()
         if width == 768:
-            settings = page.get_by_role("navigation").get_by_role("button", name="Settings")
-            settings.click()
+            page.get_by_role("button", name="Account menu").click()
+            page.get_by_role("button", name="Settings", exact=True).click()
             page.get_by_role("checkbox", name="XXX", exact=True).check()
             page.get_by_role("button", name="Save settings").click()
             expect(page.get_by_text("Settings saved.")).to_be_visible()
@@ -241,5 +305,34 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
             expect(page.locator(".gallery-card").first).to_have_accessible_name(
                 "Open artwork by RestrictedCreator"
             )
+        if width == 1440 and dark:
+            start = Window.on(DAY, "morning").start_ms
+            with archive.write() as db:
+                db.executemany(
+                    UPSERT,
+                    [
+                        Artwork(
+                            id,
+                            start + id,
+                            "DailyTotal",
+                            media_type="image",
+                            rating=1,
+                            thumbnail=CDN,
+                            availability="available",
+                        ).columns("synthetic", 1)
+                        for id in range(100, 131)
+                    ],
+                )
+            page.get_by_role("button", name="Show artists").click()
+            large_card = page.locator(".artist-card", has=card)
+            picker = large_card.get_by_label("Artwork position")
+            # Position 2 is not among the sampled progress buttons for 33 works.
+            expect(large_card.get_by_role("button", name="Show artwork 2 of 33")).to_have_count(0)
+            picker.fill("2")
+            picker.press("Enter")
+            expect(large_card.get_by_text("2 of 33 · image")).to_be_visible()
+            expect(
+                large_card.get_by_role("link", name="Open on Civitai", exact=False)
+            ).to_have_attribute("href", "https://civitai.com/images/129")
         assert not errors
         browser.close()

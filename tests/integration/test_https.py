@@ -2,6 +2,7 @@
 
 import socket
 import ssl
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import uvicorn
+from conftest import bind_browser_port
 from discovery_core.main import LocalServices, create_app
 from discovery_core.network import NetworkPolicy
 from fastapi import Request
@@ -23,8 +25,7 @@ def test_authenticated_https_browser_and_unauthorized_peer(tmp_path: Path) -> No
         return request.headers.get("x-test-session") == "synthetic-browser"
 
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+        port = bind_browser_port(sock)
         url = f"https://127.0.0.1:{port}"
         network = NetworkPolicy.remote(url, port=port, tls=True)
         services = replace(LocalServices.from_root(tmp_path, network), authorize=fixture_auth)
@@ -33,6 +34,7 @@ def test_authenticated_https_browser_and_unauthorized_peer(tmp_path: Path) -> No
                 create_app(services),
                 log_level="warning",
                 proxy_headers=False,
+                loop="conftest:windows_browser_event_loop" if sys.platform == "win32" else "auto",
                 ssl_certfile=cert,
                 ssl_keyfile=key,
             )
@@ -59,7 +61,8 @@ def test_authenticated_https_browser_and_unauthorized_peer(tmp_path: Path) -> No
                     extra_http_headers={"x-test-session": "synthetic-browser"},
                 )
                 page.goto(url)
-                page.get_by_role("navigation").get_by_role("button", name="Settings").click()
+                page.get_by_role("button", name="Account menu").click()
+                page.get_by_role("button", name="Settings", exact=True).click()
                 expect(page.get_by_label("Local port")).to_have_value("8907")
                 page.get_by_label("Theme").select_option("dark")
                 page.get_by_role("button", name="Save settings").click()

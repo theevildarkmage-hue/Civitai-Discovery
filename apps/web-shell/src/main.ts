@@ -25,9 +25,14 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return found as T;
 }
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  path: string,
+  body?: unknown,
+  options?: { keepalive: boolean },
+): Promise<T> {
   const response = await fetch(path, {
     cache: "no-store",
+    keepalive: options?.keepalive,
     signal: AbortSignal.timeout(
       path.startsWith("/api/app-gallery-actions?") ? 20_000 : 5_000,
     ),
@@ -280,6 +285,11 @@ const loading = element("loading");
 const statusElement = element("service-status");
 const signIn = element<HTMLButtonElement>("sign-in");
 const signOut = element<HTMLButtonElement>("sign-out");
+const cancelSignIn = element<HTMLButtonElement>("cancel-sign-in");
+const account = element("account");
+const accountToggle = element<HTMLButtonElement>("account-toggle");
+const accountDropdown = element("account-dropdown");
+const accountAvatar = element<HTMLImageElement>("account-avatar");
 const signInMessage = element("sign-in-message");
 const offlineCloud = element("offline-cloud");
 const retrySeconds = [36, 66, 126, 306, 906];
@@ -289,7 +299,32 @@ type Bootstrap = {
   identityConfigured: boolean;
   cloud: string;
   blocked: string;
+  account?: { name: string | null; avatar: boolean } | null;
 };
+
+function setAccountOpen(open: boolean, restore = false): void {
+  accountToggle.setAttribute("aria-expanded", String(open));
+  accountDropdown.hidden = !open;
+  if (restore) accountToggle.focus();
+}
+
+accountToggle.addEventListener("click", () =>
+  setAccountOpen(accountDropdown.hidden === true),
+);
+account.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !accountDropdown.hidden)
+    setAccountOpen(false, true);
+});
+document.addEventListener("click", (event) => {
+  if (event.target instanceof Node && !account.contains(event.target))
+    setAccountOpen(false);
+});
+accountAvatar.addEventListener("load", () => {
+  accountAvatar.hidden = false;
+});
+accountAvatar.addEventListener("error", () => {
+  accountAvatar.hidden = true;
+});
 
 function retryAvailability(previous: Bootstrap, attempt = 0): void {
   const delay = retrySeconds[attempt];
@@ -357,8 +392,8 @@ async function startSignIn() {
 
 signIn.addEventListener("click", () => void startSignIn());
 
-signOut.addEventListener("click", async () => {
-  signOut.disabled = true;
+async function logout(source: HTMLButtonElement): Promise<void> {
+  source.disabled = true;
   try {
     const result = await fetch("/api/auth/logout", {
       method: "POST",
@@ -369,9 +404,11 @@ signOut.addEventListener("click", async () => {
     location.replace("/");
   } catch {
     statusElement.textContent = "Sign-out could not be completed. Try again.";
-    signOut.disabled = false;
+    source.disabled = false;
   }
-});
+}
+signOut.addEventListener("click", () => void logout(signOut));
+cancelSignIn.addEventListener("click", () => void logout(cancelSignIn));
 
 async function boot(): Promise<void> {
   try {
@@ -389,6 +426,13 @@ async function boot(): Promise<void> {
   try {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
     if (bootstrap.authenticated === true) {
+      account.hidden = false;
+      element("account-name").textContent =
+        bootstrap.account?.name ?? "Local account";
+      element("account-initial").textContent =
+        Array.from(bootstrap.account?.name?.trim() ?? "")[0]?.toUpperCase() ??
+        "?";
+      if (bootstrap.account?.avatar) accountAvatar.src = "/api/account/avatar";
       mountWorkspace();
       updateWorkspaceConnection(bootstrap);
       signOut.hidden = !bootstrap.identityConfigured;
@@ -396,7 +440,7 @@ async function boot(): Promise<void> {
     } else {
       element("welcome").hidden = false;
       signIn.hidden = !bootstrap.identityConfigured;
-      signOut.hidden = ![
+      cancelSignIn.hidden = ![
         "civitai-unavailable",
         "enrollment-pending",
         "enrollment-ready",
@@ -458,24 +502,40 @@ function mountWorkspace(): void {
       : "tabs";
   const nav = buildNavigation(
     element("navigation"),
-    (id) => open(id, false),
+    (id) => open(id, true),
     layout,
     (id) => {
       open("apps", false, id);
     },
   );
-  const apps = createAppPanel(request, nav.apps, (id) => {
-    if (activePage !== "apps") return;
-    nav.select("apps", id);
-    element("apps").toggleAttribute("data-showing-app", !!id);
-    if (id) sessionStorage.setItem("discovery-app", id);
-    else sessionStorage.removeItem("discovery-app");
-  });
+  const fieldNotes = element<HTMLButtonElement>("account-field-notes");
+  fieldNotes.addEventListener("click", () =>
+    open("apps", false, "field-notes"),
+  );
+  const apps = createAppPanel(
+    request,
+    (rows) => {
+      nav.apps(rows);
+      fieldNotes.hidden = !rows.some((row) => row.id === "field-notes");
+    },
+    (id) => {
+      if (activePage !== "apps") return;
+      nav.select("apps", id);
+      if (id === "field-notes") fieldNotes.setAttribute("aria-current", "page");
+      else fieldNotes.removeAttribute("aria-current");
+      element("apps").toggleAttribute("data-showing-app", !!id);
+      if (id) sessionStorage.setItem("discovery-app", id);
+      else sessionStorage.removeItem("discovery-app");
+    },
+  );
   function open(active: PageId, focus: boolean, app?: string): void {
+    setAccountOpen(false);
     if (active !== "apps") apps.leave();
     activePage = active;
     for (const page of pages) element(page.id).hidden = active !== page.id;
     nav.select(active, app);
+    if (active !== "apps" || app !== "field-notes")
+      fieldNotes.removeAttribute("aria-current");
     element("apps").toggleAttribute("data-showing-app", !!app);
     sessionStorage.setItem("discovery-page", active);
     if (focus) {

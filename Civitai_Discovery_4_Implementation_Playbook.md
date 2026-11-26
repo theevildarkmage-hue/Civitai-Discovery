@@ -185,6 +185,8 @@ Global phase gate: all applicable R requirements traced to tests; all prior regr
 
 ## 7. Persistent execution records
 
+Maintain the [Foundation Preview gate](docs/roadmap/foundation-preview.md) alongside the phase ledger. Use the production-built shell in Playwright and retain inspected dark/light desktop and tablet references. Keep launcher and account controls on the shared shell. Do not advance to review-ready until applicable parity, runtime security and independent-review prerequisites have supporting evidence.
+
 Create docs/roadmap/phase-ledger.md with each phase status NOT_STARTED / IN_PROGRESS / BLOCKED / PASSED, start/end timestamps, commit, requirement IDs, test commands/results, artifact paths, defects and next action. Maintain docs/requirements/traceability.md with R ID, implementation path, test ID, status and evidence. Maintain docs/decisions/ADR-xxxx.md with context, options, evidence, decision, consequences, status and supersession. Keep a legacy parity register and issue disposition register. Store evidence under a local ignored artifacts/<phase>/<run-id>/ directory; include screenshot index, browser trace, logs and benchmark JSON where appropriate. Do not commit raw traces or screenshots without sanitization.
 
 Phase completion report template:

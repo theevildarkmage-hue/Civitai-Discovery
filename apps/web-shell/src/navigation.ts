@@ -24,19 +24,19 @@ export function buildNavigation(
 } {
   nav.className =
     layout === "stack" ? "navigation navigation-stack" : "navigation";
-  const controls = pages.map(({ id, title }) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = title;
-    if (id === "apps") {
-      button.className = "add-app";
-      button.textContent = "+ Add App";
-      button.setAttribute("aria-label", "Add App — App Manager");
-    }
-    button.addEventListener("click", () => onSelect(id));
-    nav.append(button);
-    return { id, button };
-  });
+  const launcher = document.createElement("button");
+  launcher.type = "button";
+  launcher.className = "app-launcher";
+  launcher.title = "App Manager";
+  launcher.setAttribute("aria-label", "App Manager");
+  const icon = document.createElement("span");
+  icon.className = "app-launcher-icon";
+  icon.setAttribute("aria-hidden", "true");
+  for (let tile = 0; tile < 4; tile++)
+    icon.append(document.createElement("span"));
+  launcher.append(icon);
+  launcher.addEventListener("click", () => onSelect("apps"));
+  nav.append(launcher);
   nav.hidden = false;
   let selected: PageId = "overview";
   let activeApp: string | undefined;
@@ -44,17 +44,16 @@ export function buildNavigation(
   function select(active: PageId, app?: string): void {
     selected = active;
     activeApp = app;
-    for (const { id, button } of controls) {
-      if (id === active && !app) button.setAttribute("aria-current", "page");
-      else button.removeAttribute("aria-current");
-    }
+    if (active === "apps" && !app)
+      launcher.setAttribute("aria-current", "page");
+    else launcher.removeAttribute("aria-current");
     for (const [id, button] of installed) {
       if (id === app) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
   }
   function apps(rows: AppTab[]): void {
-    const anchor = controls.find(({ id }) => id === "settings")?.button ?? null;
+    rows = rows.filter(({ id }) => id !== "field-notes");
     const previous = document.activeElement;
     for (const [id, button] of installed) {
       if (!rows.some((row) => row.id === id)) {
@@ -79,7 +78,7 @@ export function buildNavigation(
         installed.set(row.id, button);
       }
       button.textContent = row.name;
-      nav.insertBefore(button, anchor);
+      nav.append(button);
     }
     if (
       previous instanceof HTMLButtonElement &&

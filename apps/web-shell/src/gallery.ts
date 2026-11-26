@@ -8,6 +8,7 @@ import {
   renderArtworkCard,
   watchArtworkCovers,
   type ArtistArtwork,
+  type ArtworkCarousel,
 } from "../../../packages/sdk/src/artwork-card";
 import {
   viewingPreference,
@@ -112,9 +113,17 @@ export function renderGallery(
   views: PersonalView[],
   trackSeen: boolean,
   app: string,
-  request: <T>(path: string, body?: unknown) => Promise<T>,
+  request: <T>(
+    path: string,
+    body?: unknown,
+    options?: { keepalive: boolean },
+  ) => Promise<T>,
   social: boolean,
-  open: (card: GalleryCard, window: GalleryWindow) => void,
+  open: (
+    card: GalleryCard,
+    window: GalleryWindow,
+    carousel?: ArtworkCarousel,
+  ) => void,
 ): void {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
@@ -571,7 +580,7 @@ export function renderGallery(
               appendGalleryWindow(query, selected);
               return request<GalleryCard>(`/api/app-gallery-artwork?${query}`);
             },
-            open: (artwork) => open(artwork, selected),
+            open: (artwork, _, carousel) => open(artwork, selected, carousel),
           },
           deck,
           sources,
@@ -586,11 +595,12 @@ export function renderGallery(
         appendGalleryWindow(seenQuery, selected);
         stopSeen = watchSeen(
           unseen,
-          async (artworks) =>
+          async (artworks, leaving) =>
             (
               await request<{ viewed: number[] }>(
                 `/api/app-gallery-seen?${seenQuery}`,
                 { artworks },
+                { keepalive: leaving },
               )
             ).viewed,
         );

@@ -17,6 +17,12 @@ export type ArtistArtwork = Artwork & {
   seenArtwork?: boolean;
 };
 export type ArtworkDestination = "newer" | "older" | number;
+export type ArtworkCarousel = {
+  move: (
+    destination: ArtworkDestination,
+    isCurrent: () => boolean,
+  ) => Promise<ArtistArtwork | null>;
+};
 type CardOptions = {
   element?: "li" | "article";
   density?: "compact" | "portrait";
@@ -33,7 +39,11 @@ type CardOptions = {
     id: number,
     destination: ArtworkDestination,
   ) => Promise<Partial<ArtistArtwork> & Artwork>;
-  open: (artwork: ArtistArtwork, trigger: HTMLButtonElement) => void;
+  open: (
+    artwork: ArtistArtwork,
+    trigger: HTMLButtonElement,
+    carousel?: ArtworkCarousel,
+  ) => void;
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -294,7 +304,11 @@ export function renderArtworkCard(
   let displayed = card;
   const openCurrent = () => {
     deck.stop();
-    options.open(displayed, action);
+    options.open(
+      displayed,
+      action,
+      card.works > 1 && options.navigate ? { move } : undefined,
+    );
   };
   const info = deckButton(
     "Artwork details",
@@ -342,6 +356,25 @@ export function renderArtworkCard(
     );
   });
   progress.append(...markers);
+  const positionPicker = element("form");
+  positionPicker.className = "artist-position-picker";
+  positionPicker.hidden = !options.navigate || card.works <= markerCount;
+  const positionLabel = element("label", "Artwork position");
+  const positionInput = element("input");
+  positionInput.type = "number";
+  positionInput.min = "1";
+  positionInput.max = String(card.works);
+  positionInput.required = true;
+  positionLabel.append(positionInput);
+  const go = element("button", "Go");
+  go.type = "submit";
+  positionPicker.append(positionLabel, go);
+  positionPicker.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const index = positionInput.valueAsNumber;
+    if (Number.isInteger(index) && index >= 1 && index <= card.works)
+      void move(index);
+  });
   let moving = false;
   function paint(initial = false) {
     kind.textContent =
@@ -351,6 +384,7 @@ export function renderArtworkCard(
     play.hidden =
       displayed.media_type !== "video" || !displayed.hasMedia || !options.media;
     const index = displayed.position ?? 1;
+    positionInput.value = String(index);
     const marker = Math.round(
       ((index - 1) / Math.max(1, card.works - 1)) * (markers.length - 1),
     );
@@ -366,10 +400,9 @@ export function renderArtworkCard(
     });
     position.textContent = `${index} of ${card.works} · ${displayed.media_type === "video" ? "video" : "image"}`;
     external.href = `https://civitai.com/images/${displayed.id}`;
-    older.hidden =
-      newer.hidden =
-      progress.hidden =
-        !options.navigate || card.works < 2;
+    older.hidden = newer.hidden = !options.navigate || card.works < 2;
+    progress.hidden = !options.navigate;
+    if (card.works < 2) progress.setAttribute("aria-hidden", "true");
     if (card.works < 2)
       markers.forEach((part) => {
         part.disabled = true;
@@ -409,14 +442,22 @@ export function renderArtworkCard(
       }
     }
   }
-  async function move(destination: "newer" | "older" | number): Promise<void> {
-    if (moving || destination === displayed.position) return;
+  async function move(
+    destination: ArtworkDestination,
+    isCurrent?: () => boolean,
+  ): Promise<ArtistArtwork | null> {
+    if (
+      moving ||
+      destination === displayed.position ||
+      (isCurrent && !isCurrent())
+    )
+      return null;
     moving = true;
     error.textContent = "";
     try {
-      if (!options.navigate) return;
+      if (!options.navigate) return null;
       const updated = await options.navigate(displayed.id, destination);
-      if (!stage.isConnected) return;
+      if (!stage.isConnected || (isCurrent && !isCurrent())) return null;
       deck.stop(stage);
       sources.delete(preview);
       preview.replaceChildren();
@@ -427,8 +468,11 @@ export function renderArtworkCard(
       else if (displayed.seen) labelSeen(action);
       action.dispatchEvent(new Event("discovery-artwork-changed"));
       paint();
+      return displayed;
     } catch {
-      if (stage.isConnected) error.textContent = "Artwork is unavailable.";
+      if (!isCurrent && stage.isConnected)
+        error.textContent = "Artwork is unavailable.";
+      return null;
     } finally {
       moving = false;
     }
@@ -451,7 +495,7 @@ export function renderArtworkCard(
     stage.append(menu);
   }
   stats.append(breakdown, activity, info);
-  cell.append(stage, progress, stats, footer);
+  cell.append(stage, progress, positionPicker, stats, footer);
   cell.dataset.seenDisplay = options.displaySeen ?? "show";
   if (card.seenArtwork || card.seen) labelSeen(action, !!card.seenArtwork);
   paint(true);

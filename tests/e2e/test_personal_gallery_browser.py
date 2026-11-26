@@ -167,7 +167,7 @@ def test_private_gallery_views_are_opt_in_and_preserve_page_order(
                 == 409
             )
 
-        page.get_by_role("button", name="Back to installed apps").click()
+        page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_role("button", name="Disable Daily Gallery").click()
         expect(page.get_by_role("button", name="Enable Daily Gallery")).to_be_visible()
         assert client.get(endpoint, headers=app.headers).status_code == 404
