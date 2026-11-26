@@ -7,6 +7,7 @@ import {
   ArtworkDeck,
   renderArtworkCard,
   type ArtworkCarousel,
+  type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 type AppRow = {
   id: string;
@@ -48,6 +49,7 @@ type ScreenBlock =
       personal_views: PersonalView[];
       social_actions: boolean;
       seen_tracking: boolean;
+      card_metadata?: boolean;
     }
   | { kind: "profile"; title: string }
   | { kind: "community"; title: string; media: boolean }
@@ -157,6 +159,7 @@ export function createAppPanel(
     window?: GalleryWindow,
     social = false,
     carousel?: ArtworkCarousel,
+    update?: ReactionUpdate,
   ): void {
     stopDetailNavigation?.();
     detailNav.replaceChildren();
@@ -164,7 +167,18 @@ export function createAppPanel(
     showCard(app, card, name, window);
     details.showModal();
     if (!window) return;
-    if (social) accountActions(actionPanel, app, card.id, window, request);
+    if (social) addActions(card.id);
+    function addActions(artwork: number) {
+      accountActions(
+        actionPanel,
+        app,
+        artwork,
+        window,
+        request,
+        false,
+        (state) => update?.(artwork, state),
+      );
+    }
     if (carousel && "works" in card) {
       stopDetailNavigation = attachArtworkNavigation(
         details,
@@ -173,8 +187,7 @@ export function createAppPanel(
         carousel,
         (selected) => {
           showCard(app, selected, name, window);
-          if (social)
-            accountActions(actionPanel, app, selected.id, window, request);
+          if (social) addActions(selected.id);
         },
       );
     }
@@ -366,7 +379,8 @@ export function createAppPanel(
             id,
             request,
             block.social_actions,
-            (card, window, carousel) =>
+            block.card_metadata === true,
+            (card, window, carousel, update) =>
               openCard(
                 id,
                 card,
@@ -374,9 +388,18 @@ export function createAppPanel(
                 window,
                 block.social_actions,
                 carousel,
+                update,
               ),
-            (area, artwork, window) =>
-              accountActions(area, id, artwork, window, request, true),
+            (area, artwork, window, update) =>
+              accountActions(
+                area,
+                id,
+                artwork,
+                window,
+                request,
+                true,
+                (state) => update(artwork, state),
+              ),
           );
         } else if (block.kind === "profile") {
           renderProfile(section, id, request);

@@ -168,9 +168,14 @@ export function clearSeen(node: HTMLElement): void {
 
 export function viewingPreference(
   root: HTMLElement,
-  initial: "show" | "dim" = "show",
-  allowHide = true,
+  options: { app: string; initial?: "show" | "dim"; allowHide?: boolean },
 ): HTMLLabelElement {
+  const { app, initial = "show", allowHide = true } = options;
+  const key = `discovery.viewed-presentation.v1.${app}`;
+  const allowed = (
+    value: string | null | undefined,
+  ): value is "show" | "dim" | "hide" =>
+    value === "show" || value === "dim" || (allowHide && value === "hide");
   const label = document.createElement("label");
   label.className = "viewed-control";
   label.textContent = "Previously viewed artwork";
@@ -186,12 +191,26 @@ export function viewingPreference(
     option.textContent = title;
     select.append(option);
   }
-  select.value = root.dataset.viewedPreference ?? initial;
-  const apply = () => {
-    root.dataset.viewedPreference = select.value;
-  };
+  let choice = root.dataset.viewedPreference;
+  if (!allowed(choice)) {
+    try {
+      const stored = localStorage.getItem(key);
+      if (allowed(stored)) choice = stored;
+    } catch {
+      /* Presentation remains usable if browser storage is unavailable. */
+    }
+  }
+  select.value = allowed(choice) ? choice : initial;
+  root.dataset.viewedPreference = select.value;
   label.append(select);
-  select.addEventListener("change", apply);
-  apply();
+  select.addEventListener("change", () => {
+    if (!allowed(select.value)) return;
+    root.dataset.viewedPreference = select.value;
+    try {
+      localStorage.setItem(key, select.value);
+    } catch {
+      /* Keep the in-memory choice for this view. */
+    }
+  });
   return label;
 }

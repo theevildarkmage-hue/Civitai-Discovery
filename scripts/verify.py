@@ -13,6 +13,7 @@ def main() -> int:
     python = sys.executable
     steps = [
         (python, "scripts/guard.py"),
+        (python, "scripts/parity_progress.py"),
         (python, "-m", "ruff", "format", "--check", "."),
         (python, "-m", "ruff", "check", "."),
         (python, "-m", "mypy"),

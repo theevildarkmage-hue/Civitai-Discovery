@@ -79,6 +79,11 @@
   right: 0.5rem;
 }
 
+.artist-stage:has(> .artist-account:not([hidden]))
+  .artist-kind[data-recommendation] {
+  top: 2.5rem;
+}
+
 .artist-identity {
   display: flex;
   align-items: center;
@@ -258,6 +263,12 @@
 }
 .artist-reactions:empty {
   display: none;
+}
+.artist-reactions .reaction-active {
+  color: #fff0ff;
+  background: #55227c;
+  border-radius: 0.35rem;
+  box-shadow: 0 0 0 2px #55227c;
 }
 .artist-stats .gallery-activity {
   display: block;

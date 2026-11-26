@@ -27,6 +27,8 @@ class Candidate:
     followed: bool = False
     own: bool = False
     seen: bool = False
+    taste_tags: tuple[str, ...] = ()
+    recent_tags: tuple[str, ...] = ()
 
     @property
     def familiar(self) -> bool:
@@ -46,6 +48,41 @@ class Candidate:
         if self.works <= PROLIFIC:
             return 0.0
         return min(0.15, 0.04 * math.log2(self.works / PROLIFIC))
+
+
+def recommendation_indicator(row: Candidate) -> dict[str, object] | None:
+    """Explain known evidence for one representative, without changing its rank."""
+    reasons = []
+    if row.taste_tags:
+        reasons.append("Matches your taste: " + ", ".join(row.taste_tags))
+    affinity = (
+        "You follow this artist"
+        if row.followed
+        else (f"You reacted to {row.reacted} of their images" if row.reacted else "New to you")
+    )
+    if row.recent_tags and row.model_share >= RECENT_MODEL_MIN_SHARE:
+        label = "Similar to your work"
+        reasons.insert(0, "Shared creative signals: " + ", ".join(row.recent_tags))
+        reasons.extend(
+            [
+                f"Uses a model found in {round(row.model_share * 100)}% of your uploaded work",
+                affinity,
+            ]
+        )
+    elif row.familiar:
+        label = "Familiar favorite"
+        reasons.append(affinity)
+    elif (row.taste_tags or row.recent_tags) and row.small and row.followers is not None:
+        label = "Emerging match"
+        if row.recent_tags:
+            reasons.insert(0, "Shared creative signals: " + ", ".join(row.recent_tags))
+        reasons.extend([f"Emerging creator · {row.followers:,} followers", affinity])
+    elif row.taste_tags:
+        label = "New match"
+        reasons.append(affinity)
+    else:
+        return None
+    return {"label": label, "reasons": reasons}
 
 
 @dataclass(frozen=True)

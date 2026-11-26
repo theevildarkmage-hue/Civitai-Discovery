@@ -11,6 +11,7 @@ export function accountActions(
   window: GalleryWindow | undefined,
   request: <T>(path: string, body?: unknown) => Promise<T>,
   loadImmediately = false,
+  observed?: (state: readonly string[] | null) => void,
 ): void {
   const params = new URLSearchParams({ app_id: app, artwork: String(artwork) });
   if (window) appendGalleryWindow(params, window);
@@ -23,5 +24,6 @@ export function accountActions(
         command,
       ),
     loadImmediately,
+    observed,
   );
 }

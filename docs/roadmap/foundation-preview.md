@@ -14,6 +14,21 @@ The review candidate must run as the actual built application. Keep test transpo
 
 ## Checkpoints and review artifacts
 
+### Parity progress
+
+Counts are for whole requirements, not passing test cases or implemented subfeatures. Passed includes an accepted supersession where noted in the register. Failed means a known acceptance failure, not missing evidence. Blocked means an external dependency prevents acceptance. Partially functioning rows remain partial even after their scoped tests pass. Update the register and run `uv run --locked python scripts/parity_progress.py --write` together.
+
+<!-- parity-progress:start -->
+| Parity disposition | Requirements |
+| --- | ---: |
+| Passed | 5 |
+| Partial | 71 |
+| Failed | 0 |
+| Blocked | 1 |
+| Not implemented | 5 |
+| **Total** | **82** |
+<!-- parity-progress:end -->
+
 The shell uses the four-square launcher. Workspace is retained as a useful empty landing page but no longer occupies a tab. Field Notes appears in the account dropdown only when enabled. App Manager remains the single route for app/package management. Core account avatar resolution uses the authenticated owner's creator profile, allows only the existing Civitai image CDN, and serves a bounded local image without exposing the provider URL or attaching the bearer token to the image request. A missing, externally hosted or failed picture keeps the fallback.
 
 The shared artwork viewer now traverses the same creator carousel as the card. Daily Gallery can wrap, use keyboard arrows, and return focus to the open card. A late response cannot alter the card after the detail dialog closes. The position control permits exact selection for larger creator collections without rendering thousands of buttons. Artwork, played media and metadata still go through existing core policy and permissions.
@@ -24,4 +39,10 @@ Run `uv run --locked python -m pytest -q tests/e2e/test_daily_gallery.py` to rec
 
 The account-actions batch mounts the same reaction/follow component inside the Daily Gallery card and the detail viewer. Opening the card panel reads fresh state without initiating a write. Follow and reaction updates remain explicit, and the uncertainty path offers a fresh read without replay. A drawer closes when the artwork changes. Browser evidence under `artifacts/p7/gallery-actions` covers the same confirmed state in both locations. Provider calls remain synthetic in this verification.
 
-Next local batch: scoped creator enrichment and grouped first-paint state. Match v3's bounded `user.getCreator` enrichment for allowed works, with case-folded name fallback when an imported archive has no creator ID. Reuse the safe Civitai CDN parser through core and do not expose raw URLs. Compare age/unknown/stale follower cases, then reconcile reaction counts and late read/write responses for the selected work before implementing collections and preview recovery. Hosted testing remains deferred and does not block this work.
+Daily Gallery now groups the initial creator and reaction reads for each page. Core validates each target, binds the request to the viewer and installed app, and uses fixed, bounded provider calls. The SDK renders the follower count and protected avatar with initials fallback. It preserves a newer explicit reaction state over an older grouped reply and requests the selected work's state when the carousel moves. The count unit cases include both TTL boundaries, a Unicode alias, stale fallback and a valid decrease to zero. Browser screenshots are under `artifacts/foundation/card-metadata`. This is fixture evidence, not a live Civitai account check.
+
+Prepared recommendations carry v3-style labels and reasons for the actual representative work. Core computes them from known evidence, not from the selected view name. The SDK does not show that representative's evidence on a different carousel work. Browser captures are under `artifacts/p7/recommendations`. The categorized labels do not close the frozen v3 corpus or model/ranking rows.
+
+Daily Gallery and Time Machine persist their viewed-artwork presentation choice independently. Only the display enum is stored in the browser. Core remains the owner of viewing history and its permission checks.
+
+Collections and preview recovery remain open. Reuse the shared controls and brokered policy. Continue with same-data comparison before marking the affected parity rows passed. Hosted testing remains deferred and does not block those local workflows.

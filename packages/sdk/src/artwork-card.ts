@@ -15,6 +15,7 @@ export type ArtistArtwork = Artwork & {
   position?: number;
   seen?: boolean;
   seenArtwork?: boolean;
+  indicator?: { label: string; reasons: string[] };
 };
 export type ArtworkDestination = "newer" | "older" | number;
 export type ArtworkCarousel = {
@@ -23,14 +24,29 @@ export type ArtworkCarousel = {
     isCurrent: () => boolean,
   ) => Promise<ArtistArtwork | null>;
 };
+export type CardDecoration = {
+  followers?: number | null;
+  stale?: boolean;
+  avatar?: boolean;
+  reactions?: string[];
+  stats?: Record<string, number>;
+};
+export type ReactionUpdate = (
+  artwork: number,
+  state: readonly string[] | null,
+) => void;
 type CardOptions = {
   element?: "li" | "article";
   density?: "compact" | "portrait";
   subtitle?: string;
   avatar?: string;
-  indicator?: string;
+  readDecoration?: (id: number) => Promise<CardDecoration | undefined>;
   openLabel?: string;
-  accountActions?: (mount: HTMLElement, artwork: number) => void;
+  accountActions?: (
+    mount: HTMLElement,
+    artwork: number,
+    update: ReactionUpdate,
+  ) => void;
   displaySeen?: "show" | "dim" | "hide";
   seenArtwork?: (id: number) => boolean;
   menu?: ReadonlyArray<{ label: string; run: (artwork: Artwork) => void }>;
@@ -43,6 +59,7 @@ type CardOptions = {
     artwork: ArtistArtwork,
     trigger: HTMLButtonElement,
     carousel?: ArtworkCarousel,
+    update?: ReactionUpdate,
   ) => void;
 };
 
@@ -157,7 +174,7 @@ export class ArtworkDeck {
 export function watchArtworkCovers(
   section: HTMLElement,
   sources: Map<HTMLElement, string>,
-): () => void {
+): (() => void) & { add: (photos: ReadonlyMap<HTMLElement, string>) => void } {
   const visible = new Set<HTMLElement>();
   let active: HTMLImageElement | undefined;
   let disposed = false;
@@ -225,7 +242,15 @@ export function watchArtworkCovers(
     sources.clear();
   }
 
-  return dispose;
+  return Object.assign(dispose, {
+    add(photos: ReadonlyMap<HTMLElement, string>) {
+      if (disposed) return;
+      for (const [frame, url] of photos) {
+        sources.set(frame, url);
+        observer.observe(frame);
+      }
+    },
+  });
 }
 
 export function renderArtworkCard(
@@ -262,9 +287,12 @@ export function renderArtworkCard(
   avatar.className = "artist-initial";
   avatar.setAttribute("aria-hidden", "true");
   const byline = element("span");
+  const followers = element("small");
+  followers.hidden = true;
   byline.append(
     element("strong", card.creator),
     element("small", options.subtitle),
+    followers,
   );
   if (options.avatar) {
     const picture = element("img");
@@ -302,6 +330,12 @@ export function renderArtworkCard(
   external.rel = "noopener noreferrer";
   footer.append(position, external);
   let displayed = card;
+  const observed = new Map<number, CardDecoration>();
+  const direct = new Map<number, readonly string[] | null>();
+  const updateReactions: ReactionUpdate = (id, state) => {
+    direct.set(id, state);
+    if (id === displayed.id) paintReactions();
+  };
   const openCurrent = () => {
     deck.stop();
     closeAccountActions();
@@ -309,6 +343,7 @@ export function renderArtworkCard(
       displayed,
       action,
       card.works > 1 && options.navigate ? { move } : undefined,
+      updateReactions,
     );
   };
   const info = deckButton(
@@ -352,7 +387,7 @@ export function renderArtworkCard(
       }
       inlineActions.hidden = false;
       follow.setAttribute("aria-expanded", "true");
-      options.accountActions?.(inlineActions, displayed.id);
+      options.accountActions?.(inlineActions, displayed.id, updateReactions);
     },
   );
   follow.hidden = !options.accountActions;
@@ -402,10 +437,19 @@ export function renderArtworkCard(
   });
   let moving = false;
   function paint(initial = false) {
+    const evidence = displayed.id === card.id ? card.indicator : undefined;
+    kind.toggleAttribute("data-recommendation", !!evidence);
     kind.textContent =
-      displayed.media_type === "video"
-        ? "Video"
-        : (options.indicator ?? "Artwork");
+      evidence?.label ??
+      (displayed.media_type === "video" ? "Video" : "Artwork");
+    if (evidence) {
+      const why = evidence.reasons.join(" · ");
+      kind.title = why;
+      action.setAttribute("aria-description", `${evidence.label}. ${why}`);
+    } else {
+      kind.removeAttribute("title");
+      action.removeAttribute("aria-description");
+    }
     play.hidden =
       displayed.media_type !== "video" || !displayed.hasMedia || !options.media;
     const index = displayed.position ?? 1;
@@ -432,19 +476,7 @@ export function renderArtworkCard(
       markers.forEach((part) => {
         part.disabled = true;
       });
-    breakdown.replaceChildren();
-    for (const [key, symbol, label] of [
-      ["likeCount", "👍", "Likes"],
-      ["heartCount", "❤️", "Hearts"],
-      ["laughCount", "😆", "Laughs"],
-      ["cryCount", "😢", "Cries"],
-    ] as const) {
-      const count = displayed.stats?.[key];
-      if (count === undefined) continue;
-      const measure = element("span", `${symbol} ${count.toLocaleString()}`);
-      measure.setAttribute("aria-label", `${label}: ${count}`);
-      breakdown.append(measure);
-    }
+    paintReactions();
     if (displayed.hasMedia && displayed.media_type === "image") {
       const src = localMedia(options.media?.(displayed.id, true));
       if (!src) return;
@@ -465,6 +497,33 @@ export function renderArtworkCard(
         preview.append(image);
         image.src = src;
       }
+    }
+  }
+  function paintReactions() {
+    const read = observed.get(displayed.id);
+    const active = direct.has(displayed.id)
+      ? direct.get(displayed.id)
+      : read?.reactions;
+    breakdown.replaceChildren();
+    for (const [key, symbol, label, reaction] of [
+      ["likeCount", "👍", "Likes", "Like"],
+      ["heartCount", "❤️", "Hearts", "Heart"],
+      ["laughCount", "😆", "Laughs", "Laugh"],
+      ["cryCount", "😢", "Cries", "Cry"],
+    ] as const) {
+      const count = read?.stats?.[key] ?? displayed.stats?.[key];
+      const selected = active?.includes(reaction) === true;
+      if (count === undefined && !selected) continue;
+      const measure = element(
+        "span",
+        `${symbol}${count === undefined ? "" : ` ${count.toLocaleString()}`}`,
+      );
+      measure.setAttribute(
+        "aria-label",
+        `${label}${count === undefined ? "" : `: ${count}`}${selected ? ", reacted" : ""}`,
+      );
+      measure.classList.toggle("reaction-active", selected);
+      breakdown.append(measure);
     }
   }
   async function move(
@@ -494,6 +553,17 @@ export function renderArtworkCard(
       else if (displayed.seen) labelSeen(action);
       action.dispatchEvent(new Event("discovery-artwork-changed"));
       paint();
+      const id = displayed.id;
+      if (options.readDecoration && !observed.has(id) && !direct.has(id)) {
+        void options
+          .readDecoration(id)
+          .then((input) => {
+            if (!input || !cell.isConnected || direct.has(id)) return;
+            observed.set(id, input);
+            if (displayed.id === id) paintReactions();
+          })
+          .catch(() => undefined);
+      }
       return displayed;
     } catch {
       if (!isCurrent && stage.isConnected)
@@ -525,5 +595,21 @@ export function renderArtworkCard(
   cell.dataset.seenDisplay = options.displaySeen ?? "show";
   if (card.seenArtwork || card.seen) labelSeen(action, !!card.seenArtwork);
   paint(true);
-  return { element: cell, trigger: action, artwork: () => displayed.id };
+  function decorate(id: number, input: CardDecoration, avatarPath?: string) {
+    if (!cell.isConnected || id !== card.id) return;
+    if (!direct.has(id)) observed.set(id, input);
+    if (typeof input.followers === "number") {
+      followers.textContent = `${input.followers.toLocaleString()} followers${input.stale ? " (cached)" : ""}`;
+      followers.hidden = false;
+    }
+    if (id === displayed.id) paintReactions();
+    const source = localMedia(avatarPath);
+    return source ? { frame: avatar, source } : undefined;
+  }
+  return {
+    element: cell,
+    trigger: action,
+    artwork: () => displayed.id,
+    decorate,
+  };
 }

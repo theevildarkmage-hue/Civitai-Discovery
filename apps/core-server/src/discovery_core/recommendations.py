@@ -14,7 +14,13 @@ from typing import Literal
 from .archive import LEVELS
 from .archive_gallery import MAX_OFFSET, PAGE_SIZE, ArchiveGallery, Cover, GalleryWindow
 from .civitai_gateway import bounded_int, bounded_text
-from .gallery_taste import Candidate, TasteObservation, distinctive_reaction_tags, order_for_you
+from .gallery_taste import (
+    Candidate,
+    TasteObservation,
+    distinctive_reaction_tags,
+    order_for_you,
+    recommendation_indicator,
+)
 from .social_gateway import POSITIVE_REACTIONS, REACTIONS, Cursor, SocialError, SocialGateway
 from .social_snapshots import SocialSnapshot
 
@@ -114,6 +120,7 @@ class Plan:
     for_you: tuple[Cover, ...]
     emerging: tuple[Cover, ...]
     partial: bool
+    indicators: dict[int, dict[str, object]]
 
 
 class Context:
@@ -296,6 +303,12 @@ def prepare_candidates(
     candidates = []
     for cover in covers:
         names = features.get(cover.artwork, frozenset())
+        taste_tags = tuple(
+            sorted(names.intersection(taste), key=lambda tag: (-taste[tag], tag))[:3]
+        )
+        recent_tags = tuple(
+            sorted(names.intersection(style), key=lambda tag: (-style[tag], tag))[:3]
+        )
         author = cover.author
         own = (
             author == scope.owner
@@ -324,6 +337,8 @@ def prepare_candidates(
                 author in signals.followed,
                 own,
                 cover.key in seen,
+                taste_tags,
+                recent_tags,
             )
         )
     return candidates, partial
@@ -402,6 +417,11 @@ class Recommendations:
                 tuple(lookup[row.artwork] for row in order_for_you(ranked)),
                 tuple(lookup[row.artwork] for row in order_for_you(ranked, emerging=True)),
                 partial,
+                {
+                    row.artwork: details
+                    for row in ranked
+                    if (details := recommendation_indicator(row)) is not None
+                },
             )
             credentials = self.gateway.credential() if rows else None
             if (
@@ -446,7 +466,18 @@ class Recommendations:
             page = rows[offset : offset + PAGE_SIZE]
         visible = self.archive.visible_covers(scope.window, scope.ratings, page)
         return (
-            [row.card(media) for row in page if row.artwork in visible],
+            [
+                {
+                    **row.card(media),
+                    **(
+                        {"indicator": indicator}
+                        if (indicator := plan.indicators.get(row.artwork)) is not None
+                        else {}
+                    ),
+                }
+                for row in page
+                if row.artwork in visible
+            ],
             len(rows) > offset + PAGE_SIZE and offset + PAGE_SIZE <= MAX_OFFSET,
             state,
         )

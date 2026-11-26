@@ -21,6 +21,7 @@ export function accountActions(
   parent: HTMLElement,
   invoke: (command?: AccountActionCommand) => Promise<AccountActionState>,
   loadImmediately = false,
+  observed?: (state: readonly string[] | null) => void,
 ): void {
   const area = document.createElement("section");
   area.className = "gallery-account-actions";
@@ -67,6 +68,7 @@ export function accountActions(
     focus?: string,
   ): Promise<void> {
     const trigger = document.activeElement;
+    if (command) observed?.(null);
     const ownsFocus = () =>
       document.activeElement === trigger ||
       document.activeElement === document.body ||
@@ -79,6 +81,7 @@ export function accountActions(
     try {
       const state = await invoke(command);
       if (!area.isConnected) return;
+      observed?.(state.reactions);
       status.textContent = command
         ? state.changed
           ? "Saved to Civitai."

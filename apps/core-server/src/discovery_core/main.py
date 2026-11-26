@@ -20,6 +20,7 @@ from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
+from .card_metadata import MAX_ARTWORKS, CardMetadata
 from .catalog_wire import CatalogWire
 from .community import Community, CommunityCommand
 from .community_wire import CommunityArtwork, CommunityError, CommunityWire
@@ -60,6 +61,8 @@ PRIVATE_ROUTES = (
     "/api/app-screen",
     "/api/app-gallery",
     "/api/app-gallery-artwork",
+    "/api/app-gallery-decorations",
+    "/api/app-gallery-avatar",
     "/api/app-gallery-personal",
     "/api/app-gallery-tags",
     "/api/app-gallery-actions",
@@ -504,6 +507,73 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 status_code=503, detail="Account state could not be read."
             ) from None
 
+    @app.get("/api/app-gallery-decorations")
+    async def gallery_decorations(
+        request: Request,
+        app_id: str,
+        day: date,
+        artwork: Annotated[
+            list[Annotated[int, Field(gt=0, le=2**53 - 1)]],
+            Query(min_length=1, max_length=MAX_ARTWORKS),
+        ],
+        segment: Segment = "all",
+        model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Card metadata is unavailable.")
+        first = request.state.discovery_viewer
+        window = GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+        try:
+            rows, allowed = await run_in_threadpool(
+                registry.gallery_decorations, app_id, window, tuple(dict.fromkeys(artwork)), first
+            )
+            viewer = await session(request)
+            if not await run_in_threadpool(allowed, viewer):
+                raise ModuleUnavailable("Card metadata is unavailable.")
+            return {"cards": rows}
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="Card metadata is unavailable.") from None
+
+    @app.get("/api/app-gallery-avatar")
+    async def gallery_avatar(
+        request: Request,
+        app_id: str,
+        day: date,
+        artwork: Annotated[int, Query(gt=0, le=2**53 - 1)],
+        segment: Segment = "all",
+        model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
+    ) -> Response:
+        registry, relay = services.modules, services.media
+        if registry is None or relay is None or len(app_id) > 40:
+            return Response(status_code=204)
+        window = GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+        first = request.state.discovery_viewer
+        try:
+            source = await run_in_threadpool(
+                registry.gallery_creator_avatar, app_id, window, artwork, first
+            )
+            asset = await run_in_threadpool(relay.read, app_id, source, "image", None, True)
+            viewer = await session(request)
+            if (
+                not viewer.authenticated
+                or viewer.owner_id != first.owner_id
+                or await run_in_threadpool(
+                    registry.gallery_creator_avatar, app_id, window, artwork, viewer
+                )
+                != source
+            ):
+                return Response(status_code=204)
+            return Response(
+                asset.body,
+                media_type=asset.mime,
+                headers={"Cross-Origin-Resource-Policy": "same-origin"},
+            )
+        except ModuleUnavailable, MediaError:
+            return Response(status_code=204)
+
     @app.put("/api/app-gallery-seen")
     async def gallery_seen(
         request: Request,
@@ -898,6 +968,7 @@ def main() -> None:
             recommendations,
             content=content,
             actions=actions,
+            card_metadata=CardMetadata(social_wire) if browser else None,
             seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
             time_machine=history,
             profile_features=profile,

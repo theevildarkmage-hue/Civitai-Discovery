@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
+from .card_metadata import CardMetadata, CardTarget
 from .community import Community, CommunityCommand, CommunityScope
 from .community_wire import CommunityError
 from .content_mirror import ContentMirror
@@ -54,6 +55,7 @@ class ModuleRegistry:
         recommendations: Recommendations | None = None,
         *,
         content: ContentMirror | None = None,
+        card_metadata: CardMetadata | None = None,
         actions: GalleryActions | None = None,
         seen: SeenStore | None = None,
         time_machine: TimeMachineJobs | None = None,
@@ -69,6 +71,7 @@ class ModuleRegistry:
         self.social = social
         self.recommendations = recommendations
         self.content = content
+        self.card_metadata = card_metadata
         self.actions = actions
         self.seen = seen
         self.time_machine = time_machine
@@ -909,6 +912,60 @@ class ModuleRegistry:
             else actions.apply(owner, located, command, allowed)
         )
 
+    def _gallery_decorations_scope(
+        self, app: str, window: GalleryWindow, artworks: tuple[int, ...], viewer: SessionState
+    ) -> tuple[tuple[CardTarget, ...], bool, bool, str]:
+        gallery, media = self._gallery_for(app)
+        package = self.packages[app]
+        reactions = (
+            viewer.social_write
+            and "gallery.actions" in package.permissions
+            and any(block.kind == "gallery" and block.social_actions for block in package.screen)
+        )
+        targets = gallery.visible_card_targets(
+            self._scoped_window(window, viewer), self.settings.read().core.preview_ratings, artworks
+        )
+        return targets, media, reactions, self._approval(package)
+
+    def gallery_decorations(
+        self, app: str, window: GalleryWindow, artworks: tuple[int, ...], viewer: SessionState
+    ) -> tuple[dict[int, dict[str, object]], Callable[[SessionState], bool]]:
+        owner, service = viewer.owner_id, self.card_metadata
+        if not viewer.authenticated or owner is None or service is None:
+            raise ModuleUnavailable("Card metadata is unavailable.")
+        with self.lock:
+            scope = self._gallery_decorations_scope(app, window, artworks, viewer)
+
+        def allowed(current: SessionState) -> bool:
+            if not current.authenticated or current.owner_id != owner:
+                return False
+            with self.lock:
+                try:
+                    return self._gallery_decorations_scope(app, window, artworks, current) == scope
+                except ModuleUnavailable:
+                    return False
+
+        targets, media, reactions, _ = scope
+        rows = service.read(owner, targets, reactions, media, lambda: allowed(viewer))
+        return rows, allowed
+
+    def gallery_creator_avatar(
+        self, app: str, window: GalleryWindow, artwork: int, viewer: SessionState
+    ) -> str:
+        with self.lock:
+            targets, media, _, _ = self._gallery_decorations_scope(app, window, (artwork,), viewer)
+            if (
+                viewer.authenticated
+                and viewer.owner_id is not None
+                and self.card_metadata
+                and media
+                and targets
+            ):
+                _, name, creator = targets[0]
+                if source := self.card_metadata.avatar(viewer.owner_id, name, creator):
+                    return source
+        raise ModuleUnavailable("Creator photo is unavailable.")
+
     def gallery_artwork(
         self,
         app: str,
@@ -1018,6 +1075,11 @@ class ModuleRegistry:
                 rendered = block.model_dump(mode="json")
                 if block.kind == "gallery":
                     rendered["seen_tracking"] = block.seen_tracking and self._has_seen(app, viewer)
+                    rendered["card_metadata"] = (
+                        self.card_metadata is not None
+                        and viewer is not None
+                        and viewer.owner_id is not None
+                    )
                 if block.kind in ("gallery", "history"):
                     rendered["social_actions"] = (
                         block.social_actions

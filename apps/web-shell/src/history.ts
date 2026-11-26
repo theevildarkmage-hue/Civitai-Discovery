@@ -208,7 +208,7 @@ export function renderHistory(
           );
           tools.append(button("Reload history", () => void load()));
         }
-        tools.append(viewingPreference(section, "dim"));
+        tools.append(viewingPreference(section, { app, initial: "dim" }));
         const list = node("div");
         list.className = "sdk-artwork-grid";
         const deck = new ArtworkDeck(section);

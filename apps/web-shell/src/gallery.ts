@@ -9,6 +9,8 @@ import {
   watchArtworkCovers,
   type ArtistArtwork,
   type ArtworkCarousel,
+  type CardDecoration,
+  type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import {
   viewingPreference,
@@ -119,15 +121,18 @@ export function renderGallery(
     options?: { keepalive: boolean },
   ) => Promise<T>,
   social: boolean,
+  decorations: boolean,
   open: (
     card: GalleryCard,
     window: GalleryWindow,
     carousel?: ArtworkCarousel,
+    update?: ReactionUpdate,
   ) => void,
   openAccountActions?: (
     area: HTMLElement,
     artwork: number,
     window: GalleryWindow,
+    update: ReactionUpdate,
   ) => void,
 ): void {
   section.classList.add("daily-gallery");
@@ -253,9 +258,12 @@ export function renderGallery(
     status,
     results,
   );
-  if (trackSeen) controls.append(viewingPreference(section, "dim", false));
+  if (trackSeen)
+    controls.append(
+      viewingPreference(section, { app, initial: "dim", allowHide: false }),
+    );
   let generation = 0;
-  let clearCovers: (() => void) | undefined;
+  let clearCovers: ReturnType<typeof watchArtworkCovers> | undefined;
   let stopSeen: (() => void) | undefined;
   let displayedSignals: string | null = null;
   let poll: number | undefined;
@@ -563,6 +571,19 @@ export function renderGallery(
       cards.className = "gallery-cards artist-deck";
       cards.start = data.offset + 1;
       const deck = new ArtworkDeck(section);
+      const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
+      const parameters = new URLSearchParams({ app_id: app });
+      appendGalleryWindow(parameters, selected);
+      async function readDecorations(ids: Iterable<number>) {
+        const batch = new URLSearchParams(parameters);
+        for (const id of ids) batch.append("artwork", String(id));
+        const result = await request<{ cards: Record<string, CardDecoration> }>(
+          `/api/app-gallery-decorations?${batch}`,
+        );
+        return current === generation && section.isConnected
+          ? result.cards
+          : {};
+      }
       releaseDeck = () => deck.dispose();
       for (const card of data.cards) {
         const rendered = renderArtworkCard(
@@ -570,10 +591,13 @@ export function renderGallery(
           {
             element: "li",
             subtitle: data.day,
-            indicator: view === "emerging" ? "Emerging" : undefined,
+            readDecoration: decorations
+              ? async (id) => (await readDecorations([id]))[String(id)]
+              : undefined,
             accountActions:
               social && openAccountActions
-                ? (area, artwork) => openAccountActions(area, artwork, selected)
+                ? (area, artwork, update) =>
+                    openAccountActions(area, artwork, selected, update)
                 : undefined,
             media: (id, cover) => galleryMedia(app, id, selected, cover),
             navigate: (id, destination) => {
@@ -588,16 +612,40 @@ export function renderGallery(
               appendGalleryWindow(query, selected);
               return request<GalleryCard>(`/api/app-gallery-artwork?${query}`);
             },
-            open: (artwork, _, carousel) => open(artwork, selected, carousel),
+            open: (artwork, _, carousel, update) =>
+              open(artwork, selected, carousel, update),
           },
           deck,
           sources,
         );
         if (trackSeen) unseen.set(rendered.trigger, rendered.artwork);
         cards.append(rendered.element);
+        lookup.set(card.id, rendered);
       }
       if (data.cards.length) results.append(cards);
-      if (sources.size) clearCovers = watchArtworkCovers(section, sources);
+      if (sources.size || decorations)
+        clearCovers = watchArtworkCovers(section, sources);
+      if (decorations && lookup.size) {
+        void readDecorations(lookup.keys())
+          .then((data) => {
+            if (current !== generation || !section.isConnected) return;
+            const photos = new Map<HTMLElement, string>();
+            for (const [id, rendered] of lookup) {
+              const fields = data[String(id)];
+              if (!fields) continue;
+              const photo = new URLSearchParams(parameters);
+              photo.set("artwork", String(id));
+              const avatar = rendered.decorate(
+                id,
+                fields,
+                fields.avatar ? `/api/app-gallery-avatar?${photo}` : undefined,
+              );
+              if (avatar) photos.set(avatar.frame, avatar.source);
+            }
+            clearCovers?.add(photos);
+          })
+          .catch(() => undefined);
+      }
       if (trackSeen) {
         const seenQuery = new URLSearchParams({ app_id: app });
         appendGalleryWindow(seenQuery, selected);

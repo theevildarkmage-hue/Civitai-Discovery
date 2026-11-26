@@ -4,8 +4,38 @@ from discovery_core.gallery_taste import (
     creator_qualities,
     distinctive_reaction_tags,
     order_for_you,
+    recommendation_indicator,
     space_prolific,
 )
+
+
+def test_indicator_uses_only_known_representative_evidence() -> None:
+    assert recommendation_indicator(Candidate("unknown", 1, 1)) is None
+    assert recommendation_indicator(Candidate("small", 2, 1, followers=0)) is None
+    assert recommendation_indicator(Candidate("followed", 3, 1, followed=True)) == {
+        "label": "Familiar favorite",
+        "reasons": ["You follow this artist"],
+    }
+    assert recommendation_indicator(
+        Candidate("small-match", 4, 1, followers=0, taste_tags=("blue",))
+    ) == {
+        "label": "Emerging match",
+        "reasons": ["Matches your taste: blue", "Emerging creator · 0 followers", "New to you"],
+    }
+    assert recommendation_indicator(Candidate("unknown-match", 5, 1, taste_tags=("blue",))) == {
+        "label": "New match",
+        "reasons": ["Matches your taste: blue", "New to you"],
+    }
+    assert recommendation_indicator(
+        Candidate("similar", 6, 1, followed=True, recent_tags=("sun",), model_share=0.1)
+    ) == {
+        "label": "Similar to your work",
+        "reasons": [
+            "Shared creative signals: sun",
+            "Uses a model found in 10% of your uploaded work",
+            "You follow this artist",
+        ],
+    }
 
 
 def test_hearts_outweigh_likes_and_dislikes_never_train_taste() -> None:

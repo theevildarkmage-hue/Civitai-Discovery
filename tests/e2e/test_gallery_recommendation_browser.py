@@ -1,5 +1,6 @@
 import hashlib
 import io
+import re
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -7,9 +8,12 @@ from threading import Event
 
 import httpx
 import pytest
+from action_fixture import ActionProvider
 from conftest import serve
+from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
+from discovery_core.gallery_actions import GalleryActions
 from discovery_core.main import LocalServices
 from discovery_core.modules import ModuleRegistry
 from discovery_core.recommendations import Recommendations
@@ -49,6 +53,7 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
             archive,
             personal,
             recommend,
+            actions=GalleryActions(ActionWire(credentials, httpx.MockTransport(ActionProvider()))),
         )
 
     with (
@@ -58,6 +63,7 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
             tmp_path,
             fixtures=True,
             fixture_owner=OWNER,
+            fixture_social=True,
             module_factory=registry,
             package_factory=lambda reg: PackageManager(tmp_path, reg),
         ) as app,
@@ -117,6 +123,14 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
         expect(page.get_by_text("Some signals could not be matched.", exact=False)).to_be_visible()
         first = page.locator(".gallery-card").first
         expect(first).to_have_accessible_name("Open artwork by SingleHit")
+        expect(first).to_have_accessible_description(re.compile("^Similar to your work"))
+        badge = first.get_by_text("Similar to your work")
+        expect(badge).to_have_attribute("title", re.compile("Shared creative signals: luminous"))
+        action = first.locator("..").get_by_role("button", name="Follow or react")
+        expect(action).to_be_visible()
+        badge_bounds, action_bounds = badge.bounding_box(), action.bounding_box()
+        assert badge_bounds and action_bounds
+        assert badge_bounds["y"] > action_bounds["y"] + action_bounds["height"]
         expect(page.locator(".gallery-card").nth(1)).to_have_accessible_name(
             "Open artwork by Extra 12"
         )
@@ -138,6 +152,10 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
         expect(page.locator(".gallery-card").nth(2)).to_have_accessible_name(
             "Open artwork by EveningCreator"
         )
+        expect(
+            page.locator(".gallery-card").nth(1).get_by_text("Familiar favorite")
+        ).to_be_visible()
+        expect(page.locator(".gallery-card").nth(2).get_by_text("Emerging match")).to_have_count(0)
         expect(page.get_by_role("button", name="Open artwork by NewestTie")).to_have_count(0)
         expect(page.get_by_role("button", name="Open artwork by DailyTotal")).to_have_count(0)
         expect(page.get_by_role("button", name="Open artwork by Former Spelling")).to_have_count(0)

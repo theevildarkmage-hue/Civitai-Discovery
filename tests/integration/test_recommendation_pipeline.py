@@ -72,6 +72,7 @@ def test_recommendations_use_provider_data_from_allowed_covers_and_pin_pages(
         second, _, _ = service.read(scope, "for-you", 12, token, True)
         assert {card["id"] for card in first}.isdisjoint(card["id"] for card in second)
         assert len(first) + len(second) == 17
+        evidence_ids = {3, 11, 12, 14}
         assert all(
             set(card)
             == {
@@ -84,8 +85,18 @@ def test_recommendations_use_provider_data_from_allowed_covers_and_pin_pages(
                 "stats",
                 "position",
             }
+            | ({"indicator"} if card["id"] in evidence_ids else set())
             for card in first + second
         )
+        assert first[0]["indicator"] == {
+            "label": "Similar to your work",
+            "reasons": [
+                "Shared creative signals: luminous",
+                "Matches your taste: luminous",
+                "Uses a model found in 100% of your uploaded work",
+                "New to you",
+            ],
+        }
 
         with archive.write() as db:
             db.execute("UPDATE metadata SET rating=16 WHERE id=3")

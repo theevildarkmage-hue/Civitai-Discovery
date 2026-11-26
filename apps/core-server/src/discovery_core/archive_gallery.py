@@ -509,6 +509,14 @@ class ArchiveGallery:
         ratings: Sequence[str],
         artworks: Sequence[int],
     ) -> tuple[tuple[int, str], ...]:
+        return tuple(
+            (ident, creator)
+            for ident, creator, _ in self.visible_card_targets(window, ratings, artworks)
+        )
+
+    def visible_card_targets(
+        self, window: GalleryWindow, ratings: Sequence[str], artworks: Sequence[int]
+    ) -> tuple[tuple[int, str, int | None], ...]:
         day = window.day
         if (
             day is None
@@ -523,9 +531,9 @@ class ArchiveGallery:
         with self.archive.connection() as db:
             window.bind_filters(db)
             return tuple(
-                (row[0], row[1])
+                (row[0], row[1], row[2])
                 for row in db.execute(
-                    f"""SELECT id,creator FROM metadata WHERE id IN ({ids})
+                    f"""SELECT id,creator,creator_id FROM metadata WHERE id IN ({ids})
                     AND rating IN ({holes}) AND created_ms>=? AND created_ms<? AND availability='available'
                     AND creator IS NOT NULL AND creator<>'' AND gallery_media(media_type)
                     AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608

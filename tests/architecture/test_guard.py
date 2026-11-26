@@ -1,7 +1,10 @@
 import re
 from collections import Counter
 
+import pytest
+
 from scripts.guard import ROOT, examine
+from scripts.parity_progress import summary
 
 
 def test_synthetic_secret() -> None:
@@ -69,3 +72,16 @@ def test_every_requirement_has_exactly_one_primary_layer() -> None:
             for ident in re.findall(rf"\b{ids}\b", line.split("|")[2])
         )
         assert expected and mapped == expected
+
+
+def test_foundation_progress_counts_whole_requirements_once() -> None:
+    partial = "| D01 | Partial behavior. <!-- disposition: partial --> | two passing tests |"
+    passed = "| D02 | Clause verified. <!-- disposition: passed --> | a passing test |"
+    table = summary(partial + "\n" + passed)
+    assert "| Passed | 1 |" in table
+    assert "| Partial | 1 |" in table
+    assert "| **Total** | **2** |" in table
+    with pytest.raises(ValueError, match="D01"):
+        summary(partial + "\n" + partial)
+    with pytest.raises(ValueError, match="D01"):
+        summary(partial.replace("partial -->", "unknown -->"))

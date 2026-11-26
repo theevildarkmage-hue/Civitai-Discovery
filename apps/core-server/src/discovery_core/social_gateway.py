@@ -19,7 +19,7 @@ MAX_PAGES = 500
 POSITIVE_REACTIONS = frozenset({"Like", "Heart", "Laugh", "Cry"})
 REACTIONS = ("Like", "Dislike", "Heart", "Laugh", "Cry")
 Procedure = Literal["user.getFollowingUsers", "image.getInfinite"]
-TraitProcedure = Literal["tag.getVotableTags", "user.getCreator", "image.getResources"]
+TraitProcedure = Literal["tag.getVotableTags", "user.getCreator", "image.getResources", "image.get"]
 Cursor = str | int
 
 
@@ -242,25 +242,62 @@ class SocialGateway:
         allowed: Callable[[], bool],
     ) -> list[object]:
         if (
-            procedure not in ("tag.getVotableTags", "user.getCreator", "image.getResources")
+            procedure
+            not in ("tag.getVotableTags", "user.getCreator", "image.getResources", "image.get")
             or not 1 <= len(ids) <= 12
         ):
             raise SocialError("unknown-operation")
         if any(bounded_int(ident) is None for ident in ids) or stop.wait(0.15):
             raise SocialError("request-budget")
-        payload = {
-            str(index): {
-                "json": {
-                    "id": ident,
-                    **({"type": "image"} if procedure == "tag.getVotableTags" else {}),
-                }
-            }
-            for index, ident in enumerate(ids)
-        }
+        return self._trait_inputs(
+            procedure,
+            tuple(
+                {"id": ident, **({"type": "image"} if procedure == "tag.getVotableTags" else {})}
+                for ident in ids
+            ),
+            owner,
+            stop,
+            deadline,
+            allowed,
+        )
+
+    def creator_profiles(
+        self,
+        names: tuple[str, ...],
+        owner: int,
+        stop: Event,
+        deadline: float,
+        allowed: Callable[[], bool],
+    ) -> list[object]:
+        if (
+            not 1 <= len(names) <= 12
+            or any(not bounded_text(name, 200) for name in names)
+            or stop.wait(0.15)
+        ):
+            raise SocialError("request-budget")
+        return self._trait_inputs(
+            "user.getCreator",
+            tuple({"username": name} for name in names),
+            owner,
+            stop,
+            deadline,
+            allowed,
+        )
+
+    def _trait_inputs(
+        self,
+        procedure: TraitProcedure,
+        inputs: tuple[dict[str, object], ...],
+        owner: int,
+        stop: Event,
+        deadline: float,
+        allowed: Callable[[], bool],
+    ) -> list[object]:
+        payload = {str(index): {"json": entry} for index, entry in enumerate(inputs)}
         params = {"batch": "1", "input": json.dumps(payload, separators=(",", ":"))}
-        path = ",".join([procedure] * len(ids))
+        path = ",".join([procedure] * len(inputs))
         values = self._wire(path, params, owner, stop, deadline, allowed)
-        if not isinstance(values, list) or len(values) != len(ids):
+        if not isinstance(values, list) or len(values) != len(inputs):
             raise SocialError("provider-shape")
         return [self._extract(value, optional=True) for value in values]
 

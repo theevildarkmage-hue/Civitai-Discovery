@@ -90,12 +90,20 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         assert store.artwork(OWNER, [4, 7, 8, 9]) == {4}
         assert store.creators(OWNER, ["newesttie", "RestrictedCreator"]) == {"newesttie"}
 
+        preference = page.get_by_label("Previously viewed artwork")
+        expect(preference).to_have_value("dim")
+        preference.select_option("show")
         page.reload()
         expect(nav.get_by_role("button", name="Daily Gallery", exact=True)).to_have_attribute(
             "aria-current", "page"
         )
         seen = page.get_by_role("button", name="Open artwork by NewestTie, seen", exact=True)
         expect(seen).to_be_visible()
+        expect(preference).to_have_value("show")
+        expect(seen.locator("xpath=ancestor::section[1]")).to_have_attribute(
+            "data-viewed-preference", "show"
+        )
+        preference.select_option("dim")
         screenshots = Path("artifacts/p7/gallery-history")
         screenshots.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=screenshots / "phone.png", full_page=True)
