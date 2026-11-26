@@ -6,9 +6,23 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-Event = Literal["startup", "settings_saved", "safe_mode_enabled", "safe_mode_disabled", "shutdown"]
+Event = Literal[
+    "startup",
+    "settings_saved",
+    "safe_mode_enabled",
+    "safe_mode_disabled",
+    "shutdown",
+    "civitai_provider_verified",
+]
 EVENTS = frozenset(
-    {"startup", "settings_saved", "safe_mode_enabled", "safe_mode_disabled", "shutdown"}
+    {
+        "startup",
+        "settings_saved",
+        "safe_mode_enabled",
+        "safe_mode_disabled",
+        "shutdown",
+        "civitai_provider_verified",
+    }
 )
 
 

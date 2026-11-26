@@ -7,3 +7,13 @@ Use synthetic accounts and media, disposable data and explicitly allowed fixture
 Update the ledger and traceability with implementation locations, regression IDs, results, evidence and exact resume actions. Do not copy the old server or expose core internals to module code.
 
 Hosted Supabase acceptance is deferred. Use only local fixtures for Community until the owner explicitly resumes hosted testing. The [phase ledger](docs/roadmap/phase-ledger.md) records the current gate and links to the next work.
+
+## Permanent engineering execution
+
+- Keep a runnable application at every checkpoint. Code, compilation, endpoint responses, mock results and generated docs are not substitutes for working browser workflows.
+- Before changing or troubleshooting behavior shared by v3, inspect its working source, docs, regressions and historical fixes. Preserve proven behavior unless an approved constraint requires a documented departure.
+- Drive the real application with isolated data through every applicable user workflow. Check console and network behavior, capture and personally inspect desktop and tablet screenshots, correct defects and rerun the regressions. Use synthetic services only outside the production execution path.
+- Keep a dependency and acceptance map. Distinguish implemented, browser-verified with fixtures, live-verified, partial, blocked and missing. A service outage blocks only dependent work. Never pass a blocked requirement or call dependent work complete.
+- Do not ship auth bypasses, hardcoded success paths, hidden unfinished controls or test fixtures. Preserve existing security and privacy requirements.
+- Before closing a phase, review it independently from architecture, security, QA and end-user perspectives. Seek defects and test failure paths as well as normal usage. Record evidence and unresolved gates.
+- Resolve ordinary implementation defects without asking. Escalate only external authority, unavailable prerequisites, destructive operations or changes to approved requirements. Update the ledger and reproducible audit evidence as work progresses.

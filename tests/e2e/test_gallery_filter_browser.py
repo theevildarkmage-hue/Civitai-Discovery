@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
+import pytest
 from conftest import serve
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
@@ -15,7 +16,10 @@ from gallery_fixture import DAY, gallery_fixture
 from playwright.sync_api import expect, sync_playwright
 
 
-def test_generation_model_applies_to_cover_counts_and_carousel(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024)])
+def test_generation_model_applies_to_cover_counts_and_carousel(
+    tmp_path: Path, width: int, height: int
+) -> None:
     archive = gallery_fixture(tmp_path)
     with archive.write() as db:
         db.execute("UPDATE metadata SET thumbnail=NULL")
@@ -47,7 +51,7 @@ def test_generation_model_applies_to_cover_counts_and_carousel(tmp_path: Path) -
     ):
         browser = playwright.chromium.launch()
         page = browser.new_page(
-            viewport={"width": 768, "height": 1024}, extra_http_headers=app.headers
+            viewport={"width": width, "height": height}, extra_http_headers=app.headers
         )
         page.goto(app.url)
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
@@ -66,7 +70,7 @@ def test_generation_model_applies_to_cover_counts_and_carousel(tmp_path: Path) -
         expect(page.get_by_text("60 reactions", exact=False)).to_be_visible()
         target = Path("artifacts/p7/model-filter")
         target.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=target / "tablet.png", full_page=True)
+        page.screenshot(path=target / f"single-{width}.png", full_page=True)
         page.get_by_role("button", name="Open artwork by DAILYTOTAL", exact=True).click()
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_text("Collection record 1", exact=False)).to_be_visible()
@@ -101,7 +105,7 @@ def test_generation_model_applies_to_cover_counts_and_carousel(tmp_path: Path) -
         ).json()
         assert results["selectedModels"] == ["Illustrious", "YuE2-3B"]
         assert results["cards"][0]["id"] == 2 and results["cards"][0]["works"] == 2
-        page.screenshot(path=target / "tablet-multiple.png", full_page=True)
+        page.screenshot(path=target / f"multiple-{width}.png", full_page=True)
         selector.select_option("")
         expect(page.locator(".gallery-card")).to_have_count(12)
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")

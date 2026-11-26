@@ -15,6 +15,7 @@ import {
 import { renderHistory, type HistoryCard } from "./history";
 import { accountActions } from "./gallery-actions";
 import { renderProfile } from "./profile";
+import { renderCommunity } from "./community";
 import { createPackagePanel } from "./packages";
 
 type Registry = {
@@ -39,6 +40,7 @@ type ScreenBlock =
       seen_tracking: boolean;
     }
   | { kind: "profile"; title: string }
+  | { kind: "community"; title: string; media: boolean }
   | { kind: "history"; title: string; social_actions: boolean }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
@@ -57,6 +59,9 @@ type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 const permissionLabels: Record<string, string> = {
   "gallery.recommend": "Prepare artist recommendations from read-only activity",
   "profile.insights": "Summarize your imported Civitai activity on this device",
+  "community.read":
+    "Read recommendations with your verified Discovery identity",
+  "community.contribute": "Submit recommendations and reports when you confirm",
   "history.walk": "Read and remember the oldest work of creators you follow",
   "gallery.history": "Remember artists you scroll past, on this device",
   "gallery.actions": "Follow creators and set reactions when you choose",
@@ -393,6 +398,8 @@ export function createAppPanel(request: RequestJson): () => void {
           );
         } else if (block.kind === "profile") {
           renderProfile(section, id, request);
+        } else if (block.kind === "community") {
+          renderCommunity(section, id, block.media, request);
         } else if (block.kind === "history") {
           renderHistory(section, id, request, (card, mark) =>
             openHistory(id, card, mark, block.social_actions),

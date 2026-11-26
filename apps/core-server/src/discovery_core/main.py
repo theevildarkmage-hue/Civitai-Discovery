@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -20,6 +20,8 @@ from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryWindow, Segment
 from .catalog_wire import CatalogWire
+from .community import Community, CommunityCommand
+from .community_wire import CommunityArtwork, CommunityError, CommunityWire
 from .content_mirror import ContentMirror
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
@@ -29,9 +31,11 @@ from .identity import SessionState
 from .identity_http import (
     CALLBACK_PATH,
     LEGACY_CALLBACK,
+    LEGACY_CLIENT_ID,
     BrowserIdentity,
     legacy_callback_listener,
     make_identity,
+    make_offline_enrollment_preview,
 )
 from .module_contracts import ModuleCommand, PersonalView
 from .module_media import MediaError, MediaRelay
@@ -60,6 +64,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-seen",
     "/api/app-history",
     "/api/app-profile",
+    "/api/app-community",
     "/api/content-controls",
     "/api/app-gallery-recommendation",
     "/api/app-media",
@@ -196,7 +201,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/", response_class=FileResponse)
-    async def home() -> FileResponse:
+    async def home(request: Request) -> Response:
+        if (
+            services.identity is not None
+            and services.identity.identity.provider.redirect_uri == LEGACY_CALLBACK
+            and request.url.hostname == "127.0.0.1"
+        ):
+            return RedirectResponse(services.identity.app_origin + "/", status_code=307)
         return FileResponse(web / "index.html", media_type="text/html")
 
     @app.get("/api/bootstrap")
@@ -551,6 +562,38 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 status_code=503, detail="Could not confirm the result. Refresh your profile."
             ) from None
 
+    @app.api_route("/api/app-community", methods=["GET", "PUT"])
+    async def app_community(
+        request: Request,
+        app_id: str,
+        cursor: str | None = Query(default=None, pattern=r"^[1-9][0-9]{0,15}$"),
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Community is unavailable.")
+        command = None
+        if request.method == "PUT":
+            if cursor is not None:
+                raise HTTPException(status_code=422, detail="Invalid Community operation.")
+            try:
+                command = CommunityCommand.model_validate_json(await bounded_json(request))
+            except ValidationError:
+                raise HTTPException(
+                    status_code=422, detail="Invalid Community operation."
+                ) from None
+        try:
+            return await run_in_threadpool(
+                registry.community_view,
+                app_id,
+                request.state.discovery_viewer,
+                cursor,
+                command,
+            )
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="Community is unavailable.") from None
+        except CommunityError as error:
+            return {"state": error.code}
+
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(
         request: Request,
@@ -583,18 +626,27 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         model: ModelQuery = None,
         cover: bool = False,
         history: bool = False,
+        community: bool = False,
+        intent: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{32}$"),
     ) -> Response:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or not 0 < artwork < 2**63 or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App media is unavailable.")
         window = GalleryWindow(day, segment, tuple(model or ())) if day is not None else None
-        if (not history and window is None and (cover or model is not None)) or (
-            history and (window or model)
+        if (
+            (not (history or community) and window is None and (cover or model is not None))
+            or ((history or community) and (window or model))
+            or (community and history)
+            or (intent is not None and (not community or cover))
         ):
             raise HTTPException(status_code=404, detail="App media is unavailable.")
         try:
 
             async def locate(viewer: SessionState) -> tuple[str, str]:
+                if community:
+                    return await run_in_threadpool(
+                        registry.community_media, app_id, viewer, artwork, intent
+                    )
                 if history:
                     return await run_in_threadpool(registry.history_media, app_id, artwork, viewer)
                 return await run_in_threadpool(
@@ -611,7 +663,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             viewer = await session(request)
             if not viewer.authenticated or await locate(viewer) != source:
                 raise ModuleUnavailable("App media is unavailable.")
-        except ModuleUnavailable:
+        except ModuleUnavailable, CommunityError:
             raise HTTPException(status_code=404, detail="App media is unavailable.") from None
         except MediaError as error:
             raise HTTPException(
@@ -679,6 +731,11 @@ def main() -> None:
     )
     parser.add_argument("--discovery-edge", help="An approved Supabase identity function endpoint.")
     parser.add_argument("--vault-key-file", type=Path, help="Separate protected 32-byte key file.")
+    parser.add_argument(
+        "--oauth-development-offline",
+        action="store_true",
+        help="Use real Civitai OAuth in an isolated loopback preview without a Supabase connection.",
+    )
     args = parser.parse_args()
     if (args.app_catalog and args.app_catalog_url) or (
         bool(args.app_catalog or args.app_catalog_url) != bool(args.app_catalog_key)
@@ -692,9 +749,19 @@ def main() -> None:
         args.discovery_edge,
         args.vault_key_file,
     )
-    if any(identity_options) and not all(identity_options):
+    if args.oauth_development_offline and (
+        any(identity_options) or args.public_origin or args.app_catalog_url
+    ):
         parser.error(
-            "OAuth requires client, registered redirect, Discovery Edge and a vault key file."
+            "The offline enrollment preview requires loopback without hosted services or other OAuth configuration."
+        )
+    if any(identity_options) and not (
+        args.discovery_edge
+        and args.vault_key_file
+        and (args.oauth_redirect or not args.public_origin)
+    ):
+        parser.error(
+            "OAuth requires an approved Discovery Edge, a vault key file and an exact redirect for remote access."
         )
     with installation_lock(args.data_dir):
         port = (
@@ -713,21 +780,27 @@ def main() -> None:
             parser.error(str(error))
         services = LocalServices.from_root(args.data_dir, network)
         browser = None
-        if all(identity_options):
+        if args.oauth_development_offline or args.discovery_edge:
             try:
-                auth = make_identity(
-                    args.data_dir,
-                    args.vault_key_file,
-                    args.oauth_client,
-                    args.oauth_redirect,
-                    args.discovery_edge,
-                    network,
+                redirect = args.oauth_redirect or LEGACY_CALLBACK
+                auth = (
+                    make_offline_enrollment_preview(args.data_dir, network)
+                    if args.oauth_development_offline
+                    else make_identity(
+                        args.data_dir,
+                        args.vault_key_file,
+                        args.oauth_client or LEGACY_CLIENT_ID,
+                        redirect,
+                        args.discovery_edge,
+                        network,
+                    )
                 )
-                origin = (
-                    f"http://localhost:{port}" if args.oauth_redirect == LEGACY_CALLBACK else ""
-                )
+                origin = f"http://localhost:{port}" if redirect == LEGACY_CALLBACK else ""
                 browser = BrowserIdentity(
                     auth, secure=network.mode != "loopback", app_origin=origin
+                )
+                auth.on_provider_verified = lambda: services.diagnostics.append(
+                    "civitai_provider_verified"
                 )
                 services = replace(services, identity=browser)
             except (VaultError, ValueError) as error:
@@ -776,6 +849,12 @@ def main() -> None:
             seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
             time_machine=history,
             profile_features=profile,
+            community=Community(
+                CommunityWire(browser.identity.edge, browser.identity.community_credential),
+                CommunityArtwork(data.credential),
+            )
+            if browser is not None and browser.identity.edge is not None
+            else None,
             filtered_previews=lambda count, audience: data.archive.previews(
                 services.settings.read().core.preview_ratings,
                 limit=count,

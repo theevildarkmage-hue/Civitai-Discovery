@@ -84,6 +84,8 @@ class Transport:
         body: dict[str, object] | None = None,
         bearer: str | None = None,
         allow_empty: bool = False,
+        application_errors: bool = False,
+        timeout: float = 8.0,
     ) -> dict[str, object]:
         headers = {
             "Accept": "application/json",
@@ -92,11 +94,11 @@ class Transport:
         }
         if bearer is not None:
             headers["Authorization"] = f"Bearer {token(bearer)}"
-        deadline = time.monotonic() + 12
+        deadline = time.monotonic() + min(12, timeout * 2)
         try:
             with (
                 httpx.Client(
-                    transport=self.engine, timeout=8.0, trust_env=False, follow_redirects=False
+                    transport=self.engine, timeout=timeout, trust_env=False, follow_redirects=False
                 ) as client,
                 client.stream(
                     method,
@@ -109,7 +111,7 @@ class Transport:
                 status = response.status_code
                 if status >= 500 or status in (408, 429):
                     raise IdentityUnavailable("The identity service is temporarily unavailable.")
-                if status in (401, 403):
+                if status in (401, 403) and not application_errors:
                     raise IdentityDenied("The identity service denied authorization.")
                 if 200 <= status < 300 and allow_empty:
                     return {}
@@ -130,6 +132,12 @@ class Transport:
                     raise IdentityUnavailable("The identity response could not be read.")
                 if status == 400 and payload.get("error") in ("invalid_grant", "invalid_client"):
                     raise IdentityDenied("The identity grant is no longer valid.")
+                if (
+                    application_errors
+                    and status in (400, 401, 403, 404, 409, 422)
+                    and isinstance(payload.get("code"), str)
+                ):
+                    return payload
                 if not 200 <= status < 300:
                     raise IdentityUnavailable("The identity service did not complete the request.")
                 return payload
@@ -216,6 +224,8 @@ class Civitai:
     def profile(self, grant: CivitaiGrant) -> tuple[int, str]:
         data = self.transport.exchange("GET", f"{AUTH}/userinfo", bearer=grant.access)
         identity = numeric_id(data.get("id") or data.get("sub"))
+        if data.get("sub") is not None and numeric_id(data["sub"]) != identity:
+            raise IdentityDenied("The account identity could not be verified.")
         username = data.get("username") or data.get("preferred_username")
         if (
             not isinstance(username, str)
@@ -288,6 +298,7 @@ class DiscoveryEdge:
                 "operation": "identityChallenge",
                 "devicePublicKey": public,
             },
+            timeout=2.5,
         )
         if data.get("apiVersion") == 2 and data.get("available") is False:
             raise IdentityUnavailable("Verified enrollment is temporarily unavailable.")

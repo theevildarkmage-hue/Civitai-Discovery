@@ -1,5 +1,7 @@
 # Configuring Civitai identity for isolated validation
 
+For a live Civitai-only check, run `uv run --locked discovery --oauth-development-offline --port 8908 --data-dir artifacts/p3/live-oauth-preview/data` and open `http://localhost:8908/`. This uses the stable v3 public client and normal browser sign-in route. It cannot contact Supabase, cannot load an existing vault, and cannot unlock a first-time workspace. With a configured Development service, a transient outage is retried automatically. See the [functional audit](../roadmap/functional-audit.md) for the isolated workspace demo.
+
 The public app can be started without identity options in signed-out mode. To exercise actual sign-in, supply only an approved test configuration. Never use a production Supabase endpoint or a personal account for automated validation.
 
 - Register a Civitai public test client with the exact redirect URI. A known legacy local redirect is `http://localhost:8765/oauth/callback`, and then the app must be opened as localhost. For LAN or proxy use the configured HTTPS origin ending in `/oauth/callback`. Test registration support before making it a distributed default.

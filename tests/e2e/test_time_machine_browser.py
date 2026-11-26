@@ -18,9 +18,9 @@ from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import SocialSnapshots
 from discovery_core.time_machine import TimeMachine
 from discovery_core.time_machine_jobs import TimeMachineJobs
+from gallery_fixture import sample_image
 from playwright.sync_api import expect, sync_playwright
 from social_fixture import OWNER, credentials, envelope
-from test_daily_gallery import sample_image
 
 VIDEO_URL = "https://image.civitai.com/fixture/oldest.webm"
 IMAGE_URL = "https://image.civitai.com/fixture/oldest.png"

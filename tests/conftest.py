@@ -2,6 +2,7 @@
 
 import asyncio
 import secrets
+import shutil
 import socket
 import sys
 import threading
@@ -18,7 +19,7 @@ from discovery_core.content_mirror import ContentMirror
 from discovery_core.data_http import DataServices
 from discovery_core.identity import SessionState
 from discovery_core.identity_http import BrowserIdentity
-from discovery_core.main import LocalServices, create_app
+from discovery_core.main import WEB, LocalServices, create_app
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
 from discovery_core.network import NetworkPolicy
@@ -63,6 +64,7 @@ def serve(
     module_factory: Callable[[LocalServices], ModuleRegistry] | None = None,
     media: MediaRelay | None = None,
     package_factory: Callable[[ModuleRegistry], PackageManager] | None = None,
+    snapshot_web: bool = False,
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
@@ -94,9 +96,11 @@ def serve(
             services = replace(services, packages=package_factory(services.modules))
         services.recovery.begin()
         services.diagnostics.append("startup")
+        # The interactive acceptance demo can remain open across subsequent developer builds.
+        web = shutil.copytree(WEB, root / "built-shell") if snapshot_web else WEB
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(services),
+                create_app(services, web),
                 log_level="warning",
                 proxy_headers=False,
                 lifespan="off",

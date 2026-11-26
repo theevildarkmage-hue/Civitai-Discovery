@@ -95,5 +95,10 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         screenshots = Path("artifacts/p7/gallery-history")
         screenshots.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=screenshots / "phone.png", full_page=True)
+        for width, height in ((1440, 900), (768, 1024)):
+            page.set_viewport_size({"width": width, "height": height})
+            expect(seen).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=screenshots / f"seen-{width}.png", full_page=True)
         assert not errors
         browser.close()

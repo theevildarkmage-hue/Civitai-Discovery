@@ -1,3 +1,5 @@
+import struct
+import zlib
 from datetime import date
 from pathlib import Path
 
@@ -119,3 +121,23 @@ def gallery_fixture(root: Path) -> Archive:
         db.executemany(UPSERT, [row.columns("synthetic", 1) for row in rows])
         db.execute("UPDATE feeds SET status='complete' WHERE rating IN (1,2)")
     return archive
+
+
+def sample_image() -> bytes:
+    width, height = 192, 112
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    rows = [
+        bytes([0, *(c for x in range(width) for c in (20 + x // 2, 61 + y, 110 + x // 3))])
+        for y in range(height)
+    ]
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+        + chunk(b"IEND", b"")
+    )

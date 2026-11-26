@@ -1,6 +1,6 @@
 # P3 — Identity checkpoint and live gate
 
-Hosted Supabase acceptance: deferred by the owner. Local identity implementation remains verified and the enrollment security gate is unchanged. P4 independent work is authorized to proceed. Live Civitai provider evidence is recorded below.
+Hosted Supabase acceptance is deferred by the owner. Actual 4.0 browser Civitai sign-in is live-verified independently of Discovery enrollment. On an unavailable configured Edge, first-time users get a clear waiting state and the browser retries with bounded backoff, then uses fresh provider confirmation. Previously enrolled users keep authorized local access while valid Civitai auth is available. These enrollment and outage paths were verified with fixtures. The workspace remains locked for first-time pending users.
 
 ## Locally verified
 
@@ -28,5 +28,7 @@ The owner authorized interactive testing with their signed-in Civitai account an
 3. Record sanitized live outcomes and continue regression, documentation and commit for P3. Then begin P4. The suite already validates behavior with known synthetic IDs, but is not live OAuth or hosted Edge evidence. P9 still owns the Docker persistence and package matrix.
 
 ## Provider-only follow-up
+
+The actual 4.0 sign-in button used the stable v3 client registration and loopback callback in the already signed-in browser. The bound authorization-code exchange completed and UserInfo was verified. The browser showed “Waiting for Discovery enrollment”. No Supabase call or identity vault write occurred. The sanitized receipt is `artifacts/p3/live-oauth-preview/outcome.json`. The browser fixture matrix separately exercised automatic retry, a new challenge, fresh Civitai confirmation and verified workspace at 1440, 768 and 390. See [functional audit](functional-audit.md).
 
 In the signed-in browser, verified the registered localhost redirect, PKCE code redemption, returned ID assertion and successful Civitai UserInfo for a positive numeric account ID. Neither tokens nor personal identifiers were recorded. Zero Supabase calls, and no provider grant revocation. A separate request including offline_access also returned an access token and ID assertion but no refresh grant. Runtime now requests explicit openid and offline_access and treats an access-only grant as valid only until its normal expiry, then requires fresh sign-in. Serialized rotating refresh remains covered by fixtures. Remote registered HTTPS callback and live Supabase enrollment remain separate untested gates.

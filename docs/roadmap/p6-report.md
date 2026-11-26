@@ -1,6 +1,6 @@
 # P6 — Package Manager and reviewed catalog
 
-Scope: locally validated P6. Hosted Supabase catalog deployment and testing remain deferred. No Git remote, package publication, DM, or production service change.
+Scope: locally validated package workflows. P6 does not pass its hosted catalog acceptance. Supabase deployment and testing remain deferred. No Git remote, package publication, DM, or production service change.
 
 The installer takes a prebuilt .cadapp file or an exact GitHub release asset URL and a supplied SHA-256. It validates identity, ZIP entry type and limits, checksum and SDK before writing. It does not extract filesystem paths or run code. Installs and updates write one atomic receipt. The new generation requires separate approval, including on rollback. Uninstall preserves the app namespace, and deleting retained settings requires typing the exact uninstalled app ID.
 

@@ -1,0 +1,376 @@
+"""Broker for verified Community access, sanitized feed pages and explicit writes."""
+
+import re
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from typing import Annotated, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .archive import LEVELS
+from .civitai_gateway import bounded_int, bounded_text
+from .community_wire import CommunityArt, CommunityError, EdgeOperation
+from .content_policy import Audience
+
+PAGE = 8
+PRESENTATION_TTL = 180
+INTENT_TTL = 120
+CURSOR = re.compile(r"[1-9][0-9]{0,15}")
+Intent = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{32}$")]
+ArtworkId = Annotated[int, Field(gt=0, le=2**53 - 1)]
+Reason = Literal["inappropriate", "abuse", "ownership", "unavailable"]
+
+
+class CommunityCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    action: Literal["verify", "recommend", "report"]
+    artwork: ArtworkId | None = None
+    intent: Intent | None = None
+    reason: Reason | None = None
+
+    @model_validator(mode="after")
+    def parameters(self) -> CommunityCommand:
+        valid = (
+            self.artwork is not None and self.intent is None and self.reason is None
+            if self.action == "verify"
+            else self.artwork is None and self.intent is not None and self.reason is None
+            if self.action == "recommend"
+            else self.artwork is not None and self.intent is None and self.reason is not None
+        )
+        if not valid:
+            raise ValueError("Community operation fields do not match.")
+        return self
+
+
+class CommunityBackend(Protocol):
+    def request(
+        self, owner: int, operation: EdgeOperation, fields: dict[str, object]
+    ) -> dict[str, object]: ...
+
+
+class ArtworkBackend(Protocol):
+    def lookup(
+        self,
+        artwork: int,
+        owner: int,
+        allowed: Callable[[], bool],
+        deadline: float,
+        *,
+        tags: bool,
+    ) -> CommunityArt | None: ...
+
+
+@dataclass(frozen=True)
+class CommunityScope:
+    app: str
+    owner: int
+    approval: str
+    policy: str
+    ratings: frozenset[int]
+    media: bool
+    writes: bool
+    audience: Audience | None = field(compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class Presentation:
+    scope: CommunityScope
+    expires: float
+    cards: dict[int, CommunityArt]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True)
+class Pending:
+    scope: CommunityScope
+    expires: float
+    artwork: CommunityArt
+    key: str
+    display: bool
+
+
+def _timestamp(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not 0 < len(raw) <= 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+        return parsed.astimezone(UTC) if parsed.tzinfo else None
+    except ValueError, OverflowError:
+        return None
+
+
+def _quota(raw: object) -> dict[str, object]:
+    if (
+        not isinstance(raw, dict)
+        or type(used := raw.get("used")) is not int
+        or raw.get("limit") != 3
+        or not 0 <= used <= 3
+        or (reset := _timestamp(raw.get("resetsAt"))) is None
+    ):
+        raise CommunityError("unavailable")
+    return {"used": used, "limit": 3, "resetsAt": reset.isoformat()}
+
+
+def _permitted(scope: CommunityScope, art: CommunityArt, *, display: bool) -> bool:
+    if art.rating not in LEVELS.values() or display and art.rating not in scope.ratings:
+        return False
+    audience = scope.audience
+    if audience is None:
+        return True
+    if art.tags is not None:
+        audience = replace(
+            audience,
+            evidence={**audience.evidence, art.id: replace(art.tags, observed=audience.now)},
+        )
+    return audience.allows(art.id, art.creator, art.username)
+
+
+class Community:
+    def __init__(self, backend: CommunityBackend, artwork: ArtworkBackend):
+        self.backend = backend
+        self.artwork = artwork
+        self.operations = threading.Lock()
+        self.lock = threading.Lock()
+        self.pages: dict[str, Presentation] = {}
+        self.intents: dict[str, Pending] = {}
+
+    def _status(self, owner: int) -> tuple[dict[str, object], bool, bool]:
+        value = self.backend.request(owner, "status", {})
+        member = value.get("member")
+        if not isinstance(member, dict) or bounded_int(member.get("id")) != owner:
+            raise CommunityError("reconnect")
+        policy = value.get("beta")
+        if not isinstance(policy, dict) or policy.get("available") is not True:
+            raise CommunityError("unavailable")
+        if policy.get("accessMode") != "public" or value.get("development") is not False:
+            raise CommunityError("denied")
+        return (
+            _quota(value.get("quota")),
+            policy.get("submissions") is True,
+            policy.get("reporting") is True,
+        )
+
+    def _card(self, art: CommunityArt) -> dict[str, object]:
+        return {"artwork": art.id, "creator": art.username, "media": art.media}
+
+    def _lookup(
+        self,
+        scope: CommunityScope,
+        ident: int,
+        allowed: Callable[[], bool],
+        deadline: float,
+    ) -> CommunityArt | None:
+        audience = scope.audience
+        if audience and ident in audience.exclusions:
+            return None
+        art = self.artwork.lookup(
+            ident,
+            scope.owner,
+            allowed,
+            deadline,
+            tags=bool(audience and audience.needs_tag_evidence and audience.known(ident) is None),
+        )
+        return art if art is not None and art.id == ident else None
+
+    def page(
+        self,
+        scope: CommunityScope,
+        cursor: str | None,
+        allowed: Callable[[], bool],
+    ) -> dict[str, object]:
+        if not self.operations.acquire(blocking=False):
+            raise CommunityError("busy")
+        try:
+            if cursor is not None:
+                with self.lock:
+                    previous = self.pages.get(scope.app)
+                if (
+                    previous is None
+                    or previous.scope != scope
+                    or previous.next_cursor != cursor
+                    or previous.expires < time.monotonic()
+                ):
+                    raise CommunityError("expired")
+            if not allowed():
+                raise CommunityError("expired")
+            quota, submit, report = self._status(scope.owner)
+            raw = self.backend.request(scope.owner, "gallery", {"cursor": cursor, "limit": PAGE})
+            items, next_cursor = raw.get("items"), raw.get("nextCursor")
+            if (
+                raw.get("feedVersion") != 3
+                or not isinstance(items, list)
+                or len(items) > PAGE
+                or "nextCursor" not in raw
+                or next_cursor is not None
+                and (
+                    not isinstance(next_cursor, str)
+                    or CURSOR.fullmatch(next_cursor) is None
+                    or cursor is not None
+                    and int(next_cursor) >= int(cursor)
+                )
+            ):
+                raise CommunityError("unavailable")
+            deadline = time.monotonic() + 15
+            cards: dict[int, CommunityArt] = {}
+            seen: set[int] = set()
+            visible = []
+            for row in items:
+                if (
+                    not isinstance(row, dict)
+                    or (ident := bounded_int(row.get("imageId"))) is None
+                    or ident in seen
+                    or (creator := bounded_int(row.get("creatorId"))) is None
+                    or (recommender := bounded_text(row.get("recommender"), 200)) is None
+                    or (stamp := _timestamp(row.get("submittedAt"))) is None
+                ):
+                    raise CommunityError("unavailable")
+                seen.add(ident)
+                audience = scope.audience
+                if audience and not audience.allows(ident, creator, None, skip_tags=True):
+                    continue
+                art = self._lookup(scope, ident, allowed, deadline)
+                if (
+                    art is not None
+                    and art.creator == creator
+                    and _permitted(scope, art, display=True)
+                ):
+                    cards[ident] = art
+                    visible.append(
+                        {
+                            **self._card(art),
+                            "recommender": recommender,
+                            "submittedAt": stamp.isoformat(),
+                        }
+                    )
+            if not allowed():
+                raise CommunityError("expired")
+            with self.lock:
+                self.pages[scope.app] = Presentation(
+                    scope, time.monotonic() + PRESENTATION_TTL, cards, next_cursor
+                )
+            return {
+                "state": "ready",
+                "items": visible,
+                "more": next_cursor,
+                "quota": quota,
+                "submissions": scope.writes and submit,
+                "reporting": scope.writes and report,
+            }
+        finally:
+            self.operations.release()
+
+    def command(
+        self,
+        scope: CommunityScope,
+        command: CommunityCommand,
+        allowed: Callable[[], bool],
+    ) -> dict[str, object]:
+        if not scope.writes:
+            raise CommunityError("denied")
+        if not self.operations.acquire(blocking=False):
+            raise CommunityError("busy")
+        try:
+            if not allowed():
+                raise CommunityError("expired")
+            _, submit, report = self._status(scope.owner)
+            if command.action == "report":
+                assert command.artwork is not None
+                if not report:
+                    raise CommunityError("read-only")
+                if self._presented(scope, command.artwork) is None or not allowed():
+                    raise CommunityError("expired")
+                response = self.backend.request(
+                    scope.owner, "report", {"artwork": command.artwork, "reason": command.reason}
+                )
+                if response.get("reported") is not True:
+                    raise CommunityError("unavailable")
+                return {"state": "reported"}
+            if not submit:
+                raise CommunityError("read-only")
+            deadline = time.monotonic() + 15
+            if command.action == "verify":
+                assert command.artwork is not None
+                art = self._lookup(scope, command.artwork, allowed, deadline)
+                if art is None or not _permitted(scope, art, display=False):
+                    raise CommunityError("artwork-unavailable")
+                if not allowed():
+                    raise CommunityError("expired")
+                response = self.backend.request(scope.owner, "verify", {"artwork": art.id})
+                if bounded_int(response.get("imageId")) != art.id:
+                    raise CommunityError("unavailable")
+                intent = secrets.token_urlsafe(24)
+                display = _permitted(scope, art, display=True)
+                with self.lock:
+                    for old in [
+                        key for key, value in self.intents.items() if value.scope.app == scope.app
+                    ]:
+                        self.intents.pop(old)
+                    self.intents[intent] = Pending(
+                        scope,
+                        time.monotonic() + INTENT_TTL,
+                        art,
+                        secrets.token_urlsafe(24),
+                        display,
+                    )
+                return {
+                    "state": "review",
+                    "intent": intent,
+                    "previewHidden": not display,
+                    "item": self._card(art) if display else {"artwork": art.id, "media": art.media},
+                }
+            assert command.intent is not None
+            with self.lock:
+                pending = self.intents.pop(command.intent, None)
+            if pending is None or pending.scope != scope or pending.expires < time.monotonic():
+                raise CommunityError("expired")
+            current = self._lookup(scope, pending.artwork.id, allowed, deadline)
+            if (
+                current is None
+                or current != pending.artwork
+                or not _permitted(scope, current, display=False)
+                or not allowed()
+            ):
+                raise CommunityError("expired")
+            response = self.backend.request(
+                scope.owner,
+                "recommend",
+                {"artwork": current.id, "idempotencyKey": pending.key},
+            )
+            if bounded_int(response.get("imageId")) != current.id:
+                raise CommunityError("unavailable")
+            return {"state": "submitted", "quota": _quota(response.get("quota"))}
+        finally:
+            self.operations.release()
+
+    def _presented(self, scope: CommunityScope, artwork: int) -> CommunityArt | None:
+        with self.lock:
+            page = self.pages.get(scope.app)
+        if page is None or page.scope != scope or page.expires < time.monotonic():
+            return None
+        art = page.cards.get(artwork)
+        return art if art and _permitted(scope, art, display=True) else None
+
+    def media(self, scope: CommunityScope, artwork: int, intent: str | None) -> tuple[str, str]:
+        if not scope.media:
+            raise CommunityError("expired")
+        if intent is None:
+            art = self._presented(scope, artwork)
+        else:
+            with self.lock:
+                pending = self.intents.get(intent)
+            art = (
+                pending.artwork
+                if pending
+                and pending.scope == scope
+                and pending.display
+                and pending.expires >= time.monotonic()
+                and pending.artwork.id == artwork
+                else None
+            )
+        if art is None or not _permitted(scope, art, display=True):
+            raise CommunityError("expired")
+        return art.source, art.media

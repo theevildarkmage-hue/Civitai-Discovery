@@ -1,0 +1,17 @@
+{
+  "sdk": 1,
+  "id": "community",
+  "name": "Community",
+  "version": "0.1.0",
+  "summary": "Discover artwork recommended by verified Discovery members.",
+  "theme": "mint",
+  "permissions": ["community.read", "community.contribute", "archive.media"],
+  "screen": [
+    {
+      "kind": "community",
+      "title": "Community recommendations",
+      "media": true,
+      "contribute": true
+    }
+  ]
+}

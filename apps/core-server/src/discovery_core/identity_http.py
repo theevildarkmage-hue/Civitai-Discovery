@@ -1,5 +1,6 @@
 """Browser wire boundary. Provider credentials never enter responses or cookies."""
 
+import secrets
 import socket
 import threading
 import time
@@ -24,6 +25,8 @@ from .vault import Vault, VaultError
 
 CALLBACK_PATH = "/oauth/callback"
 LEGACY_CALLBACK = "http://localhost:8765/oauth/callback"
+# The stable v3 public registration, not an OAuth secret or issuer signing key.
+LEGACY_CLIENT_ID = "b9e2edf5-4bf0-4381-8823-ed01603256c5"
 LOCAL_SESSION = "discovery-session"
 LOCAL_FLOW = "discovery-flow"
 
@@ -48,6 +51,20 @@ def make_identity(
         Civitai(client_id, redirect_uri, transport),
         DiscoveryEdge(endpoint, client_id, transport),
         Vault.from_key_file(root, key_file),
+    )
+
+
+def make_offline_enrollment_preview(root: Path, network: NetworkPolicy) -> Identity:
+    """Use real Civitai OAuth with hosted enrollment deliberately disconnected."""
+    vault_file = root / "identity.vault"
+    if network.mode != "loopback" or vault_file.exists() or vault_file.is_symlink():
+        raise ValueError(
+            "The offline enrollment preview needs isolated loopback data without an identity vault."
+        )
+    return Identity(
+        Civitai(LEGACY_CLIENT_ID, LEGACY_CALLBACK, Transport()),
+        None,
+        Vault(vault_file, secrets.token_bytes(32)),
     )
 
 
@@ -82,7 +99,7 @@ class BrowserIdentity:
                 status_code=409,
             )
         try:
-            url, browser = self.identity.begin()
+            url, browser = self.identity.begin(request.cookies.get(self.session_name))
         except IdentityDenied:
             return JSONResponse(
                 {"detail": "Sign-in is in progress or was denied."}, status_code=409

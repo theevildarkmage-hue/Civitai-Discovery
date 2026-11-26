@@ -1,6 +1,6 @@
 # P7 — Official apps and feature parity
 
-Status: in progress. Daily Gallery, Time Machine and My Profile have locally verified checkpoints. Community is pending. There has been no live Civitai or Supabase traffic for these P7 checks. All browser fixtures use an owned loopback server and synthetic media.
+Status: in progress. Daily Gallery, Time Machine, My Profile and the Community client have locally verified workflows. Full Community online acceptance and other v3 parity gaps remain open. There has been no live Civitai or Supabase traffic for these P7 checks. Browser fixtures use an owned loopback server and synthetic media.
 
 | Legacy workflow and reference | Replacement evidence | Disposition |
 |---|---|---|
@@ -12,7 +12,7 @@ Status: in progress. Daily Gallery, Time Machine and My Profile have locally ver
 | For You and Emerging use taste signals and follower eligibility, avoid volume bias, and use a consistent representative. Legacy tests/gallery_views.py, tests/foryou_volume_balance.py and discovery/taste.py. | tests/integration/test_gallery_taste.py, test_recommendation_pipeline.py and tests/e2e/test_gallery_recommendation_browser.py. | Locally verified from provider protocol fixture through Chromium. Bounded sampling, incomplete traits and missing seen state are explicit. |
 | Time Machine oldest-first walk, per-creator cursor and position, history search and filters. | tests/integration/test_time_machine_store.py and tests/e2e/test_time_machine_browser.py. | Verified against local fixtures on three viewports. |
 | My Profile summary, Worth Following, reaction mix and bounded recent-work analysis. | tests/integration/test_profile_summary.py and tests/e2e/test_my_profile_browser.py. | Locally verified from explicit import through Chromium. Live account behavior remains unverified. |
-| Community. | Pending. | Verified membership and hosted server-side acceptance require the owner-deferred Development Supabase gate. |
+| Community feed, reporting, quota and hidden-rating recommendation. | tests/e2e/test_community_browser.py and tests/demo_workspace.py. | Independent client package driven in Chromium. Server parity and hosted acceptance remain open. |
 
 Popular and artwork navigation are shared data-only SDK features. The manifest can be built with the prebuilt package script. Screen and navigation payloads never return upstream URLs, credentials or raw rows. The media relay handles detail requests separately and checks active app, current selection, availability and rating upon admission and delivery. The shell waits for covers to enter the viewport and loads them sequentially. Core offers one cover slot globally, at most 12 starts per 10 seconds, and a 256 KiB response limit. Cover errors fall back to a plain card. The cover slot cannot consume both relay reservations or use the detail rate budget.
 
@@ -36,4 +36,4 @@ Time Machine checkpoint: built and ran the independent history package. Tests co
 
 My Profile checkpoint: the separately installed package shows owner-only imported activity, exact reaction distribution, eligible creator suggestions and bounded taste analysis with current rating limits. Tests verified independent import, recent models and tags, and an explicit fixture follow action. Visually inspected the dashboard at 1440, 768 and 390 pixels with no horizontal overflow. The full verifier passed 121 tests after correcting a Windows browser-harness connection teardown failure without changing assertions. The 0.1.0 `.cadapp` passed package validation. The wheel and source distribution built, and the wheel includes the profile services and shell. See ADR-0013.
 
-Next is [Community](p7-community-handoff.md). Before relying on hosted enrollment, confirm the Development branch is active and explicitly re-enable hosted Supabase testing. Do not use Production. Offline contract and policy work remains possible while the hosted gate is deferred.
+See the [Community handoff](p7-community-handoff.md) for the remaining service work and the [functional audit](functional-audit.md) for parity gaps beyond Community. Before relying on hosted enrollment, confirm the Development branch is active and explicitly re-enable hosted Supabase testing. Do not use Production.

@@ -316,7 +316,7 @@ function retryAvailability(previous: Bootstrap, attempt = 0): void {
   }, delay * 1_000);
 }
 
-signIn.addEventListener("click", async () => {
+async function startSignIn() {
   signIn.disabled = true;
   try {
     const result = await fetch("/api/auth/start", {
@@ -340,7 +340,9 @@ signIn.addEventListener("click", async () => {
       error instanceof Error ? error.message : "Sign-in could not start.";
     signIn.disabled = false;
   }
-});
+}
+
+signIn.addEventListener("click", () => void startSignIn());
 
 signOut.addEventListener("click", async () => {
   signOut.disabled = true;
@@ -380,7 +382,12 @@ async function boot(): Promise<void> {
     } else {
       element("welcome").hidden = false;
       signIn.hidden = !bootstrap.identityConfigured;
-      signOut.hidden = bootstrap.blocked !== "civitai-unavailable";
+      signOut.hidden = ![
+        "civitai-unavailable",
+        "enrollment-pending",
+        "enrollment-ready",
+        "enrollment-disabled",
+      ].includes(bootstrap.blocked);
       const wasRejected =
         new URLSearchParams(location.search).get("signin") === "failed";
       if (wasRejected)
@@ -391,7 +398,23 @@ async function boot(): Promise<void> {
       else if (bootstrap.blocked === "verification-required")
         signInMessage.textContent =
           "Your verification expired or was revoked. Sign in again.";
-      else if (!bootstrap.identityConfigured)
+      else if (bootstrap.blocked === "enrollment-pending") {
+        signIn.hidden = true;
+        showEnrollmentStep();
+        signInMessage.textContent =
+          "Signed in with Civitai. Discovery enrollment is temporarily unavailable. We’ll retry automatically. Your workspace will open after enrollment is verified.";
+      } else if (bootstrap.blocked === "enrollment-ready") {
+        showEnrollmentStep();
+        signIn.textContent = "Continue enrollment";
+        signInMessage.textContent =
+          "Civitai sign-in succeeded. Discovery is available again and needs fresh Civitai confirmation to finish enrollment.";
+        void startSignIn();
+      } else if (bootstrap.blocked === "enrollment-disabled") {
+        signIn.hidden = true;
+        showEnrollmentStep();
+        signInMessage.textContent =
+          "Signed in with Civitai. Supabase enrollment is disabled in this local preview. The workspace stays locked until enrollment is verified.";
+      } else if (!bootstrap.identityConfigured)
         signInMessage.textContent =
           "The installer has not configured Civitai sign-in.";
     }
@@ -402,6 +425,13 @@ async function boot(): Promise<void> {
     return;
   }
   loading.hidden = true;
+}
+
+function showEnrollmentStep(): void {
+  element("welcome-step").textContent = "Civitai verified";
+  element("welcome-title").textContent = "Waiting for Discovery enrollment";
+  element("welcome-intro").textContent =
+    "Your settings and private apps stay locked until Discovery verifies enrollment.";
 }
 
 function mountWorkspace(): void {

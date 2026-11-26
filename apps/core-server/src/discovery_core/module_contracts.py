@@ -17,6 +17,8 @@ Permission = Literal[
     "gallery.history",
     "history.walk",
     "profile.insights",
+    "community.read",
+    "community.contribute",
     "archive.media",
     "events.publish",
     "events.subscribe",
@@ -67,6 +69,13 @@ class ProfileBlock(Spec):
     social_actions: bool = False
 
 
+class CommunityBlock(Spec):
+    kind: Literal["community"]
+    title: ShortText
+    media: bool = False
+    contribute: bool = False
+
+
 class LinkBlock(Spec):
     kind: Literal["capability"]
     title: ShortText
@@ -80,7 +89,14 @@ class EventBlock(Spec):
 
 
 Block = Annotated[
-    TextBlock | ArchiveBlock | GalleryBlock | HistoryBlock | ProfileBlock | LinkBlock | EventBlock,
+    TextBlock
+    | ArchiveBlock
+    | GalleryBlock
+    | HistoryBlock
+    | ProfileBlock
+    | CommunityBlock
+    | LinkBlock
+    | EventBlock,
     Field(discriminator="kind"),
 ]
 
@@ -97,7 +113,7 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=13)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=15)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
@@ -155,8 +171,16 @@ class ModulePackage(Spec):
                 self.permissions
             ):
                 raise ValueError("Profile requires profile and personal read permission.")
+            if block.kind == "community" and (
+                "community.read" not in self.permissions
+                or block.contribute
+                and "community.contribute" not in self.permissions
+            ):
+                raise ValueError(
+                    "Community requires read permission and separate contribution permission."
+                )
             if (
-                block.kind in ("archive", "gallery", "history")
+                block.kind in ("archive", "gallery", "history", "community")
                 and block.media
                 and "archive.media" not in self.permissions
             ):

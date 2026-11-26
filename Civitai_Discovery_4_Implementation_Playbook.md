@@ -26,6 +26,17 @@ The agent is expected to complete phases sequentially without routine questions.
 
 Approved product decisions outrank proposed implementation details. Latest explicitly approved change wins; record superseded ADRs rather than silently editing history. Agents may choose libraries, file names, internal algorithms, test fixtures and UI refinements consistent with requirements. Stop before production writes, deleting the old repo, changing live OAuth registration, publishing packages, exposing secrets, spending money, changing licensing, broadening module privileges or relaxing security. Do not repeatedly ask for routine confirmation. If context resets, resume from the phase ledger and last verified commit. No arbitrary deadline is implied; use bounded retries and document unresolved failures.
 
+### Permanent engineering execution directive
+
+1. Keep the actual application runnable and usable throughout development. Code, compilation, endpoints, passing mock tests and documentation do not complete a phase.
+2. Before implementing or troubleshooting a v3 behavior, study the working implementation, documentation, regressions and history. Preserve proven behavior unless an approved architectural constraint requires a documented change.
+3. For each user-facing feature, start the application, complete realistic workflows in Playwright or equivalent, check browser console and network events, capture and visually inspect desktop and tablet screenshots, correct defects and retest. A health response alone is not acceptance.
+4. Maintain explicit requirement dependencies and separate implemented, fixture-verified, live-verified, partial, blocked and missing outcomes. An unavailable dependency blocks only dependent acceptance, never independent implementation. A blocked acceptance requirement cannot count toward a passed phase.
+5. Keep simulated services and fixtures isolated from production. Never ship temporary auth bypasses, hardcoded success, placeholders advertised as functional or unfinished production paths. Preserve approved security and privacy boundaries.
+6. Review each phase before closing from distinct architecture, security, QA and end-user perspectives. Look deliberately for architectural violations, leakage, regression, missing workflows and UX defects.
+7. Maintain auditable project status tied to reproducible tests, screenshots and clearly labeled external verification. Never claim feature completion without supporting evidence.
+8. Fix independently resolvable defects before advancing and escalate only genuine external prerequisites, actions needing authority or material requirement choices. Do not require the owner to discover basic functional defects.
+
 ## 2. Reference implementation and preservation plan
 
 Reference repository: https://github.com/theevildarkmage-hue/Civitai-Artist-Discovery (main; stable v3.0.2 as identified in planning). Directory inventory inspected on 26 November 2026. Pin the actual stable tag and main commit before coding; compare differences rather than assuming main equals the released binary. The legacy repo remains read-only to this project. The new repository is Civitai-Discovery; do not import old Git history. Keep a private authorized archive before eventual retirement.

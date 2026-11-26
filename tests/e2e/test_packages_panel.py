@@ -135,7 +135,10 @@ def test_package_manager_real_browser(tmp_path: Path, width: int, height: int) -
             browser.close()
 
 
-def test_signed_reviewed_store_entry_does_not_enable_automatically(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024)])
+def test_signed_reviewed_store_entry_does_not_enable_automatically(
+    tmp_path: Path, width: int, height: int
+) -> None:
     asset = build("1.1.0")
     private = Ed25519PrivateKey.generate()
     now = int(time.time())
@@ -192,7 +195,7 @@ def test_signed_reviewed_store_entry_does_not_enable_automatically(tmp_path: Pat
     ):
         browser = playwright.chromium.launch()
         page = browser.new_page(
-            viewport={"width": 768, "height": 1024}, extra_http_headers=app.headers
+            viewport={"width": width, "height": height}, extra_http_headers=app.headers
         )
         page.goto(app.url)
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
@@ -207,5 +210,5 @@ def test_signed_reviewed_store_entry_does_not_enable_automatically(tmp_path: Pat
         expect(page.get_by_text("Automatic staging is on.", exact=False)).to_be_visible()
         artifacts = Path("artifacts/p6/packages")
         artifacts.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=artifacts / "reviewed-768.png", full_page=True)
+        page.screenshot(path=artifacts / f"reviewed-{width}.png", full_page=True)
         browser.close()

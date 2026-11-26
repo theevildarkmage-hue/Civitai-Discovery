@@ -4,7 +4,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from .identity_models import CivitaiGrant, CloudGrant, VaultRecord
@@ -24,6 +24,7 @@ SESSION_TTL = 8 * 3600
 CIVITAI_POSITIVE_TTL = 60
 CLOUD_POSITIVE_TTL = 900
 CLOUD_BACKOFF = (30, 60, 120, 300, 900)
+PENDING_TTL = 1800
 
 
 @dataclass(frozen=True)
@@ -31,15 +32,35 @@ class PendingFlow:
     state: str = field(repr=False)
     browser: str = field(repr=False)
     verifier: str = field(repr=False)
-    challenge: Challenge = field(repr=False)
+    challenge: Challenge | None = field(repr=False)
     expires_at: int
+    required_owner: int | None = field(default=None, repr=False)
+    enrollment_denied: bool = False
+
+
+@dataclass(frozen=True)
+class PendingEnrollment:
+    browser: str = field(repr=False)
+    owner: int = field(repr=False)
+    expires_at: int
+    retry_at: int
+    failures: int = 1
+    ready: Challenge | None = field(default=None, repr=False)
+    denied: bool = False
 
 
 @dataclass(frozen=True)
 class SessionState:
     authenticated: bool = False
     cloud: Literal["online", "unavailable", "signed-out"] = "signed-out"
-    blocked: Literal["", "civitai-unavailable", "verification-required"] = ""
+    blocked: Literal[
+        "",
+        "civitai-unavailable",
+        "verification-required",
+        "enrollment-pending",
+        "enrollment-ready",
+        "enrollment-disabled",
+    ] = ""
     owner_id: int | None = field(default=None, repr=False)
     owner_name: str | None = field(default=None, repr=False)
     social_write: bool = False
@@ -49,7 +70,7 @@ class Identity:
     def __init__(
         self,
         provider: Civitai,
-        edge: DiscoveryEdge,
+        edge: DiscoveryEdge | None,
         vault: Vault,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -59,6 +80,7 @@ class Identity:
         self.clock = clock
         self.lock = threading.Lock()
         self.flow: PendingFlow | None = None
+        self.pending: PendingEnrollment | None = None
         self.flow_limit = 0
         self.memory_update: VaultRecord | None = None
         self.civitai_until = 0
@@ -66,8 +88,9 @@ class Identity:
         self.cloud_until = 0
         self.cloud_retry = 0
         self.cloud_failures = 0
+        self.on_provider_verified: Callable[[], None] = lambda: None
 
-    def begin(self) -> tuple[str, str]:
+    def begin(self, pending_session: str | None = None) -> tuple[str, str]:
         with self.lock:
             now = int(self.clock())
             if self.flow is not None and self.flow.expires_at > now:
@@ -75,17 +98,40 @@ class Identity:
             if self.flow_limit > now:
                 raise IdentityUnavailable("Please wait before trying sign-in again.")
             self.flow_limit = now + 3
-            challenge = self.edge.challenge()
+            pending = self._pending_for(pending_session, now)
+            challenge = (
+                pending.ready
+                if pending and pending.ready and pending.ready.expires_at > now
+                else None
+            )
+            enrollment_denied = False
+            if (
+                challenge is None
+                and self.edge is not None
+                and (not pending or pending.retry_at <= now)
+            ):
+                try:
+                    challenge = self.edge.challenge()
+                except IdentityUnavailable:
+                    pass
+                except IdentityDenied:
+                    enrollment_denied = True
+            if pending and challenge is not None:
+                self.pending = replace(pending, ready=None, retry_at=now + FLOW_TTL)
             flow = PendingFlow(
                 secrets.token_urlsafe(32),
                 secrets.token_urlsafe(32),
                 secrets.token_urlsafe(64),
                 challenge,
-                min(now + FLOW_TTL, challenge.expires_at),
+                now + FLOW_TTL,
+                pending.owner if pending else None,
+                enrollment_denied,
             )
             self.flow = flow
             return self.provider.authorization_url(
-                flow.state, flow.verifier, challenge.nonce
+                flow.state,
+                flow.verifier,
+                challenge.nonce if challenge else secrets.token_urlsafe(32),
             ), flow.browser
 
     def complete(
@@ -108,29 +154,117 @@ class Identity:
                 raise IdentityDenied("Sign-in was canceled.")
             prior = self._load()
             grant, assertion = self.provider.redeem(code, flow.verifier)
-            try:
-                member, username = self.provider.profile(grant)
-                if prior.owner_id is not None and prior.owner_id != member:
-                    raise IdentityDenied("This installation belongs to another Civitai account.")
-                cloud = self.edge.enroll(assertion, flow.challenge, member)
-            except IdentityDenied, IdentityUnavailable:
-                self.provider.revoke(grant)
-                raise
+            member, username = self.provider.profile(grant)
+            if any(
+                owner is not None and owner != member
+                for owner in (prior.owner_id, flow.required_owner)
+            ):
+                raise IdentityDenied("This installation belongs to another Civitai account.")
             now = int(self.clock())
             session = secrets.token_urlsafe(32)
-            self._save(
-                VaultRecord(
-                    owner_id=member,
-                    username=username,
-                    civitai=grant,
-                    cloud=cloud,
-                    browser_sessions={digest(session): now + SESSION_TTL},
+            try:
+                self.on_provider_verified()
+            except OSError:
+                pass
+            denied = flow.enrollment_denied
+            if (
+                self.edge is not None
+                and flow.challenge is not None
+                and flow.challenge.expires_at > now
+            ):
+                try:
+                    cloud = self.edge.enroll(assertion, flow.challenge, member)
+                except IdentityUnavailable:
+                    # The write may have committed. Never replay a possibly consumed assertion.
+                    pass
+                except IdentityDenied:
+                    denied = True
+                else:
+                    self._accept(member, username, grant, cloud, digest(session), now)
+                    return session
+            if not denied and prior.cloud is not None and prior.owner_id == member:
+                self._accept(
+                    member, username, grant, prior.cloud, digest(session), now, online=False
                 )
+                return session
+            if denied and prior.cloud is not None:
+                self._clear_browser()
+            self.pending = PendingEnrollment(
+                digest(session),
+                member,
+                now + PENDING_TTL,
+                now + CLOUD_BACKOFF[0],
+                denied=denied,
             )
-            self.civitai_until = min(now + CIVITAI_POSITIVE_TTL, grant.expires_at)
-            self.cloud_until = min(now + CLOUD_POSITIVE_TTL, cloud.expires_at)
-            self.civitai_retry = self.cloud_retry = self.cloud_failures = 0
             return session
+
+    def _accept(
+        self,
+        owner: int,
+        username: str,
+        grant: CivitaiGrant,
+        cloud: CloudGrant,
+        session: str,
+        now: int,
+        *,
+        online: bool = True,
+    ) -> None:
+        self._save(
+            VaultRecord(
+                owner_id=owner,
+                username=username,
+                civitai=grant,
+                cloud=cloud,
+                browser_sessions={session: now + SESSION_TTL},
+            )
+        )
+        self.pending = None
+        self.civitai_until = min(now + CIVITAI_POSITIVE_TTL, grant.expires_at)
+        self.cloud_until = min(now + CLOUD_POSITIVE_TTL, cloud.expires_at) if online else 0
+        self.civitai_retry = 0
+        self.cloud_retry = 0 if online else now + CLOUD_BACKOFF[0]
+        self.cloud_failures = 0 if online else 1
+
+    def _pending_for(self, raw_session: str | None, now: int) -> PendingEnrollment | None:
+        pending = self.pending
+        if pending is not None and pending.expires_at <= now:
+            self.pending = None
+            return None
+        if (
+            pending
+            and raw_session
+            and RANDOM_ID.fullmatch(raw_session)
+            and secrets.compare_digest(digest(raw_session), pending.browser)
+        ):
+            return pending
+        return None
+
+    def _pending_status(self, pending: PendingEnrollment, now: int) -> SessionState:
+        if pending.denied:
+            return SessionState(blocked="verification-required")
+        if self.edge is None:
+            return SessionState(blocked="enrollment-disabled")
+        if pending.ready and pending.ready.expires_at > now:
+            return SessionState(cloud="unavailable", blocked="enrollment-ready")
+        if pending.retry_at <= now:
+            try:
+                challenge = self.edge.challenge()
+            except IdentityUnavailable:
+                index = min(pending.failures, len(CLOUD_BACKOFF) - 1)
+                pending = replace(
+                    pending,
+                    retry_at=now + CLOUD_BACKOFF[index] + secrets.randbelow(6),
+                    failures=min(index + 1, len(CLOUD_BACKOFF)),
+                )
+            except IdentityDenied:
+                # Never treat explicit denial as a cloud outage or grant local access.
+                self.pending = replace(pending, denied=True)
+                return SessionState(blocked="verification-required")
+            else:
+                self.pending = replace(pending, ready=challenge)
+                return SessionState(cloud="unavailable", blocked="enrollment-ready")
+        self.pending = pending
+        return SessionState(cloud="unavailable", blocked="enrollment-pending")
 
     def status(self, raw_session: str | None) -> SessionState:
         if raw_session is None or RANDOM_ID.fullmatch(raw_session) is None:
@@ -139,6 +273,9 @@ class Identity:
             try:
                 record = self._load()
                 now = int(self.clock())
+                pending = self._pending_for(raw_session, now)
+                if pending is not None:
+                    return self._pending_status(pending, now)
                 if (
                     record.browser_sessions.get(digest(raw_session), 0) <= now
                     or record.owner_id is None
@@ -155,7 +292,7 @@ class Identity:
             except VaultError:
                 return SessionState(blocked="civitai-unavailable")
             except IdentityDenied:
-                self._clear_browser()
+                self._clear_provider()
                 return SessionState(blocked="verification-required")
             try:
                 cloud_ok = self._cloud(record, now)
@@ -209,6 +346,8 @@ class Identity:
         expected = record.owner_id
         if cloud is None or expected is None:
             raise IdentityDenied("Discovery verification is unavailable.")
+        if self.edge is None:
+            return False
         if self.cloud_retry > now:
             return False
         if self.cloud_until > now and cloud.expires_at > now:
@@ -239,6 +378,10 @@ class Identity:
         if raw_session is None or RANDOM_ID.fullmatch(raw_session) is None:
             return None, None
         with self.lock:
+            if self._pending_for(raw_session, int(self.clock())) is not None:
+                self.pending = None
+                self.flow = None
+                return None, None
             record = self._load()
             if record.browser_sessions.get(digest(raw_session), 0) <= self.clock():
                 return None, None
@@ -273,9 +416,28 @@ class Identity:
                 return None
             return None
 
+    def community_credential(self, owner: int) -> CloudGrant | None:
+        """Only a current browser session for the verified owner can act online."""
+        with self.lock:
+            try:
+                record = self._load()
+                now = int(self.clock())
+                if (
+                    record.owner_id == owner
+                    and record.cloud is not None
+                    and record.cloud.expires_at > now
+                    and self.civitai_until > now
+                    and self.cloud_until > now
+                    and any(expiry > now for expiry in record.browser_sessions.values())
+                ):
+                    return record.cloud
+            except VaultError:
+                pass
+            return None
+
     def revoke(self, credentials: tuple[CivitaiGrant | None, CloudGrant | None]) -> None:
         civitai, cloud = credentials
-        if cloud:
+        if cloud and self.edge is not None:
             self.edge.revoke(cloud)
         if civitai:
             self.provider.revoke(civitai)
@@ -284,6 +446,16 @@ class Identity:
         try:
             record = self._load()
             self._save(VaultRecord(owner_id=record.owner_id))
+        except VaultError:
+            return
+
+    def _clear_provider(self) -> None:
+        try:
+            record = self._load()
+            self._save(
+                VaultRecord(owner_id=record.owner_id, username=record.username, cloud=record.cloud)
+            )
+            self.civitai_until = self.civitai_retry = 0
         except VaultError:
             return
 

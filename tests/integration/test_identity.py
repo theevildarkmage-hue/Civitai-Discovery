@@ -6,7 +6,7 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.identity_http import LOCAL_SESSION, BrowserIdentity, make_identity
-from discovery_core.identity_transport import IdentityDenied, IdentityUnavailable, digest
+from discovery_core.identity_transport import IdentityDenied, digest
 from discovery_core.network import NetworkPolicy
 from discovery_core.vault import Vault, VaultError
 from identity_harness import ACCESS, CLIENT, EDGE, MEMBER, REFRESH, ProviderFixture, authorize
@@ -49,8 +49,10 @@ def test_state_cancellation_replay_and_identity_lock(tmp_path: Path) -> None:
 def test_outages_never_turn_denial_into_offline_access(tmp_path: Path) -> None:
     fake = ProviderFixture(cloud_down=True)
     auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
-    with pytest.raises(IdentityUnavailable):
-        auth.begin()
+    pending = authorize(auth, fake)
+    assert not auth.status(pending).authenticated
+    assert auth.status(pending).blocked == "enrollment-pending"
+    assert fake.profile_reads == 1 and not fake.enrolled
     assert auth.vault.load().owner_id is None
     fake.cloud_down = False
     fake.clock += 4
@@ -78,6 +80,52 @@ def test_outages_never_turn_denial_into_offline_access(tmp_path: Path) -> None:
     fake.denied = False
     fake.cloud_down = True
     assert not auth.status(browser).authenticated
+
+
+def test_failed_enrollment_does_not_replay_proof_and_waits_for_fresh_consent(
+    tmp_path: Path,
+) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    start, flow = auth.begin()
+    state, code = fake.issue_code(start)
+    fake.cloud_down = True
+    browser = auth.complete(flow, state, code)
+    assert auth.status(browser).blocked == "enrollment-pending"
+    assert not auth.vault.path.exists() and not fake.enrolled
+    fake.clock += 31
+    fake.cloud_down = False
+    assert auth.status(browser).blocked == "enrollment-ready"
+    assert fake.edge_operations.count("identityExchange") == 1
+    start, flow = auth.begin(browser)
+    state, code = fake.issue_code(start)
+    assert auth.status(auth.complete(flow, state, code)).authenticated
+    assert fake.profile_reads == 2
+    assert fake.enrolled == {MEMBER}
+
+
+def test_provider_reauthentication_can_resume_a_previously_enrolled_account_offline(
+    tmp_path: Path,
+) -> None:
+    fake = ProviderFixture(issue_refresh=False)
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    browser = authorize(auth, fake)
+    record = auth.vault.load()
+    assert record.civitai and record.cloud
+    auth.vault.save(
+        record.model_copy(
+            update={"civitai": record.civitai.model_copy(update={"expires_at": fake.clock + 1})}
+        )
+    )
+    fake.clock += 4
+    fake.cloud_down = True
+    assert auth.status(browser).blocked == "verification-required"
+    assert auth.vault.load().cloud == record.cloud
+    browser = authorize(auth, fake)
+    result = auth.status(browser)
+    assert result.authenticated and result.cloud == "unavailable"
+    assert not auth.community_credential(MEMBER)
+    assert fake.edge_operations.count("identityExchange") == 1
 
 
 def test_serialized_refresh_and_device_retry_identity(tmp_path: Path) -> None:

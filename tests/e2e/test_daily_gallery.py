@@ -2,9 +2,7 @@ import base64
 import hashlib
 import io
 import re
-import struct
 import zipfile
-import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -16,28 +14,8 @@ from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
-from gallery_fixture import CDN, DAY, VIDEO, gallery_fixture
+from gallery_fixture import CDN, DAY, VIDEO, gallery_fixture, sample_image
 from playwright.sync_api import expect, sync_playwright
-
-
-def sample_image() -> bytes:
-    width, height = 192, 112
-
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-        )
-
-    rows = [
-        bytes([0, *(c for x in range(width) for c in (20 + x // 2, 61 + y, 110 + x // 3))])
-        for y in range(height)
-    ]
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(b"".join(rows)))
-        + chunk(b"IEND", b"")
-    )
 
 
 @pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024), (390, 844)])

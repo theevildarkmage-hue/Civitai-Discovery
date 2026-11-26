@@ -14,6 +14,8 @@ from pydantic import ValidationError
 
 from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryOrder, GalleryWindow
+from .community import Community, CommunityCommand, CommunityScope
+from .community_wire import CommunityError
 from .content_mirror import ContentMirror
 from .content_policy import Audience, Switches
 from .gallery_actions import ActionCommand, GalleryActions, Target
@@ -56,6 +58,7 @@ class ModuleRegistry:
         seen: SeenStore | None = None,
         time_machine: TimeMachineJobs | None = None,
         profile_features: ProfileFeatures | None = None,
+        community: Community | None = None,
         filtered_previews: Callable[[int, Audience], list[dict[str, object]]] | None = None,
     ) -> None:
         self.root = root
@@ -70,6 +73,7 @@ class ModuleRegistry:
         self.seen = seen
         self.time_machine = time_machine
         self.profile_features = profile_features
+        self.community = community
         self.filtered_previews = filtered_previews
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
@@ -225,6 +229,58 @@ class ModuleRegistry:
     def _scoped_window(self, window: GalleryWindow, viewer: SessionState | None) -> GalleryWindow:
         audience, key = self._audience(viewer)
         return replace(window, audience=audience, policy_key=key)
+
+    def _community_scope(self, app: str, viewer: SessionState) -> CommunityScope:
+        with self.lock:
+            package = self.packages.get(app)
+            if (
+                package is None
+                or not self._enabled(app)
+                or "community.read" not in package.permissions
+            ):
+                raise ModuleUnavailable("Community is unavailable.")
+            blocks = [block for block in package.screen if block.kind == "community"]
+            if not blocks:
+                raise ModuleUnavailable("Community is unavailable.")
+            if viewer.owner_id is None:
+                raise CommunityError("reconnect")
+            if viewer.cloud != "online" or self.community is None:
+                raise CommunityError("unavailable")
+            audience, policy = self._audience(viewer)
+            return CommunityScope(
+                app,
+                viewer.owner_id,
+                self._approval(package),
+                policy,
+                frozenset(LEVELS[rating] for rating in self.settings.read().core.preview_ratings),
+                "archive.media" in package.permissions and any(block.media for block in blocks),
+                "community.contribute" in package.permissions
+                and any(block.contribute for block in blocks),
+                audience,
+            )
+
+    def community_view(
+        self, app: str, viewer: SessionState, cursor: str | None, command: CommunityCommand | None
+    ) -> dict[str, object]:
+        scope = self._community_scope(app, viewer)
+        assert self.community is not None
+
+        def allowed() -> bool:
+            try:
+                return self._community_scope(app, viewer) == scope
+            except ModuleUnavailable, CommunityError:
+                return False
+
+        if command is None:
+            return self.community.page(scope, cursor, allowed)
+        return self.community.command(scope, command, allowed)
+
+    def community_media(
+        self, app: str, viewer: SessionState, artwork: int, intent: str | None
+    ) -> tuple[str, str]:
+        scope = self._community_scope(app, viewer)
+        assert self.community is not None
+        return self.community.media(scope, artwork, intent)
 
     def _previews_for(self, count: int, viewer: SessionState | None) -> list[dict[str, object]]:
         audience, _ = self._audience(viewer)

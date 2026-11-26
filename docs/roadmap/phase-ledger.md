@@ -6,15 +6,25 @@ Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 |---|---|---|---|---|
 | P0 — Reference and stack | PASSED | R11 R16 R27 R28 | 2026-11-26 | 2026-11-26 / 523d823 |
 | P1 — Foundation | PASSED | R12 R21 R30 | 2026-11-26 | 2026-11-26 / 9eabe8c |
-| P2 — Core shell | PASSED | R02 R06 R17 R22 R23 R24 | 2026-11-26 | 2026-11-26 / 49f2c18 |
-| P3 — Identity | BLOCKED | R03 R18 R28 | 2026-11-26 | Local checkpoint a6bfcc8; owner deferred hosted Supabase gate |
-| P4 — Data | PASSED | R05 R07 R08 R19 R25 | 2026-11-26 | 2026-11-26 / b42e658 |
-| P5 — SDK | PASSED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | 2026-11-26 | fdcc861 |
-| P6 — App Manager | PASSED | R01 R04 R05 R06 R10 R15 R20 R26 R28 | 2026-11-26 | 2026-11-26 / 6d44e46; hosted catalog deferred |
-| P7 — Official apps | IN_PROGRESS | R06 R09 R21 | 2026-11-26 | Daily Gallery, Time Machine and My Profile local checks; Community and hosted acceptance pending |
+| P2 — Core shell | PASSED | R02 R06 R17 R22 R23 R24 | 2026-11-26 | 49f2c18; local browser, settings, recovery and diagnostics verified. Physical network acceptance is P9. |
+| P3 — Identity | BLOCKED | R03 R18 R28 | 2026-11-26 | Implemented and fixture-verified enrollment/outage behavior. Actual 4.0 Civitai OAuth live-verified. Hosted Development enrollment and registered remote callback remain open. |
+| P4 — Data | IN_PROGRESS | R05 R07 R08 R19 R25 | 2026-11-26 | b42e658; collection, archive, storage and backup work locally against listings fixtures. Live listing completeness and recovery/pacing parity not verified. |
+| P5 — SDK | PASSED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | 2026-11-26 | fdcc861; declarative implementation and actual package workflows verified locally. No arbitrary code runtime. |
+| P6 — App Manager | BLOCKED | R01 R04 R05 R06 R10 R15 R20 R26 R28 | 2026-11-26 | 6d44e46; package lifecycle verified in actual browser with local fixtures. Hosted catalog deferred. |
+| P7 — Official apps | IN_PROGRESS | R06 R09 R21 | 2026-11-26 | Daily Gallery, Time Machine, My Profile and Community client exercised with fixtures. Remaining v3 parity and authoritative Community service acceptance are open. |
 | P8 — Migration | NOT_STARTED | R13 R25 | — | — |
 | P9 — Distribution | NOT_STARTED | R02 R10 R15 R16 R17 R24 | — | — |
 | P10 — Transition | NOT_STARTED | R14 R30 | — | — |
+
+See the [functional audit and evidence map](functional-audit.md). Use the status labels above for phase exits. A browser verified against synthetic upstreams is real application evidence, but not provider or hosted-service acceptance. Feature development was paused for the audit.
+
+| Acceptance dependency | Independent evidence | Not cleared by fixtures |
+|---|---|---|
+| Civitai OAuth registration and browser callback → private core access | Actual Civitai provider callback and UserInfo verified. First-time waiting and previous-member local fallback validated separately. | Full access also requires verified enrollment. Live refresh grant, remote callback and devices remain open. |
+| Development identity and catalog → live P3/P6 and Community online operations | Signed and protected protocol fixtures, local SQLite, prior isolated legacy SQL and catalog signing. | Enabled and authorized non-production endpoint, live identity, catalog and Community policy. |
+| Provider listings and account signals → P4/P7 data parity | Browser workflows with real core and synthetic protocol responses. | Live coverage, provider response map and account workflows. |
+| v3 read-only source, P7 parity and P3/P4 data → P8 migration | Pinned source and early schema inventory. | Migration implementation, mapping and v3-to-v4 acceptance. |
+| P3/P8 plus platform and distribution → P9/P10 | Developer builds only. | Supported native and container release, upgrade, rollback, scale and transition. |
 
 ## P0 working plan
 

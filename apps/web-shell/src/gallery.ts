@@ -208,7 +208,7 @@ export function renderGallery(
   const modelChoice = element("select");
   modelChoice.className = "gallery-model-choice";
   modelChoice.multiple = true;
-  modelChoice.size = 3;
+  modelChoice.size = 4;
   const modelLabel = element("label", "Generation model");
   modelChoice.setAttribute("title", "Choose one or more generation models");
   modelLabel.append(modelChoice);
