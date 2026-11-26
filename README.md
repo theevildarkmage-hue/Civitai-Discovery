@@ -1,5 +1,7 @@
 # Civitai Discovery
 
-An unofficial, single-user Civitai companion. This repository is a clean 4.0 development effort and is not affiliated with or endorsed by Civitai.
+An unofficial, single-user Civitai companion. This is a clean 4.0 development effort and is not affiliated with or endorsed by Civitai.
 
-The current development preview only exposes the local server health shell. It does not sign in to Civitai, collect metadata or connect to Supabase. See the [phase ledger](docs/roadmap/phase-ledger.md) and [contributor instructions](CONTRIBUTING.md).
+This development build serves the first-run screen and implements the local workspace shell, settings, diagnostics and Safe Mode. Private features remain locked in normal launches until the OAuth phase. Browser verification uses an isolated test identity that is not part of the CLI or release package. No metadata collection or production Supabase connection is implemented.
+
+See the [phase ledger](docs/roadmap/phase-ledger.md), [local development](CONTRIBUTING.md) and [listener and recovery instructions](docs/operations/network.md).

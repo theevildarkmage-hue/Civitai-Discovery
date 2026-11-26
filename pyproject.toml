@@ -22,6 +22,7 @@ artifacts = ["apps/core-server/src/discovery_core/web"]
 
 [dependency-groups]
 dev = [
+  "cryptography==50.0.2",
   "httpx",
   "mypy==2.4.1",
   "pip-audit==2.10.1",

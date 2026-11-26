@@ -5,8 +5,8 @@ Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 | Phase | Status | Requirements | Started | Ended / checkpoint |
 |---|---|---|---|---|
 | P0 — Reference and stack | PASSED | R11 R16 R27 R28 | 2026-11-26 | 2026-11-26 / 523d823 |
-| P1 — Foundation | PASSED | R12 R21 R30 | 2026-11-26 | 2026-11-26 / phase completion commit |
-| P2 — Core shell | NOT_STARTED | R02 R06 R17 R22 R23 R24 | — | — |
+| P1 — Foundation | PASSED | R12 R21 R30 | 2026-11-26 | 2026-11-26 / 9eabe8c |
+| P2 — Core shell | PASSED | R02 R06 R17 R22 R23 R24 | 2026-11-26 | 2026-11-26 / phase completion commit |
 | P3 — Identity | NOT_STARTED | R03 R18 R28 | — | — |
 | P4 — Data | NOT_STARTED | R05 R07 R08 R19 R25 | — | — |
 | P5 — SDK | NOT_STARTED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | — | — |
@@ -27,3 +27,9 @@ P0 evidence and reproduction are in [the phase report](p0-report.md). Advance to
 R12/R21/R30: implement mechanical dependency and privacy checks, cross-platform CI, locked packaging and a loopback health shell. Prove negative controls and smoke on built assets in a clean checkout. Runtime auth is out of scope; no provider traffic.
 
 See [P1 phase report](p1-report.md), tested implementation 6bcde9d. Advance to P2.
+
+## P2 working plan
+
+R02/R06/R17/R22–R24: core routes with zero modules, tab and alternative navigation registry, atomic namespaces, strict network configuration, bounded diagnostics and persistent boot receipts. Test real loopback server, authorized fixture only, invalid settings, responsive screenshots and safe-mode recovery.
+
+See [P2 phase report](p2-report.md). Advance to P3 identity and service boundary.

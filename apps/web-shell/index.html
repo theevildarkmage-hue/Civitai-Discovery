@@ -3,25 +3,182 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <title>Civitai Discovery</title>
     <link rel="stylesheet" href="/src/shell.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <main class="shell">
-      <p class="eyebrow">Local workspace</p>
-      <h1>Civitai Discovery</h1>
-      <p class="summary">
-        An unofficial companion for finding artists on Civitai.
-      </p>
-      <section class="status" aria-labelledby="service-title">
-        <h2 id="service-title">Server status</h2>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="wordmark">
+          <span class="logo" aria-hidden="true">D</span>
+          <span>Discovery <span class="version">4.0</span></span>
+        </div>
+        <span class="environment"
+          ><span aria-hidden="true"></span> Local installation</span
+        >
+      </div>
+    </header>
+
+    <main class="container workspace">
+      <div class="intro">
+        <p class="eyebrow">Your Civitai workspace</p>
+        <h1>Civitai Discovery</h1>
+        <p class="lede">
+          An independent companion for finding artists and keeping track of the
+          work that inspires you.
+        </p>
+      </div>
+      <nav id="navigation" aria-label="Workspace" hidden></nav>
+      <p id="loading" class="hint">Connecting to the local server…</p>
+
+      <section
+        id="welcome"
+        class="panel entry"
+        aria-labelledby="welcome-title"
+        hidden
+      >
+        <p class="eyebrow">First run</p>
+        <h2 id="welcome-title">Sign in to get started</h2>
+        <p>
+          Civitai sign-in is required before settings or private data can be
+          opened.
+        </p>
+        <p class="hint">Sign-in is not available in this development build.</p>
+      </section>
+
+      <section
+        id="overview"
+        class="panel"
+        aria-labelledby="overview-title"
+        hidden
+      >
+        <p class="eyebrow">Workspace</p>
+        <h2 id="overview-title">Ready for your apps</h2>
+        <p>
+          Discovery works with no optional apps installed. Core settings, App
+          Manager and diagnostics are always available.
+        </p>
+        <button class="action" type="button" data-open="apps">
+          Open App Manager
+        </button>
+      </section>
+
+      <section
+        id="settings"
+        class="panel"
+        aria-labelledby="settings-title"
+        hidden
+      >
+        <p class="eyebrow">Core preferences</p>
+        <h2 id="settings-title">Settings</h2>
+        <p>These preferences apply across Discovery.</p>
+        <form id="settings-form">
+          <div class="fields">
+            <label for="theme"
+              >Theme
+              <select id="theme" name="theme">
+                <option value="system">Use device theme</option>
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </label>
+            <label for="port"
+              >Local port
+              <input
+                id="port"
+                name="port"
+                aria-describedby="port-help port-error"
+                type="number"
+                min="1024"
+                max="65535"
+                step="1"
+                required
+              />
+              <span id="port-help" class="hint"
+                >Takes effect on the next start. Port 8765 is reserved.</span
+              >
+              <span
+                id="port-error"
+                class="hint error"
+                aria-live="polite"
+              ></span>
+            </label>
+          </div>
+          <fieldset>
+            <legend>Allowed preview ratings</legend>
+            <div class="levels">
+              <label
+                ><input type="checkbox" name="rating" value="PG" /> PG</label
+              >
+              <label
+                ><input type="checkbox" name="rating" value="PG-13" />
+                PG-13</label
+              >
+              <label><input type="checkbox" name="rating" value="R" /> R</label>
+              <label><input type="checkbox" name="rating" value="X" /> X</label>
+              <label
+                ><input type="checkbox" name="rating" value="XXX" /> XXX</label
+              >
+            </div>
+            <p class="hint">
+              Saved here for the shared filter service. No media is collected in
+              this build.
+            </p>
+          </fieldset>
+          <div class="actions">
+            <button class="action" type="submit">Save settings</button>
+            <button class="secondary" type="button" id="reload-settings">
+              Reload saved settings
+            </button>
+          </div>
+          <p id="settings-message" class="hint" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section id="apps" class="panel" aria-labelledby="apps-title" hidden>
+        <p class="eyebrow">Optional features</p>
+        <h2 id="apps-title">App Manager</h2>
+        <p id="app-message">Checking installed apps…</p>
+        <p class="hint">
+          Module installation is not available in this development build.
+        </p>
+      </section>
+
+      <section
+        id="diagnostics"
+        class="panel"
+        aria-labelledby="diagnostics-title"
+        hidden
+      >
+        <p class="eyebrow">Local maintenance</p>
+        <h2 id="diagnostics-title">Diagnostics</h2>
+        <p>
+          Events stay on this device. The report excludes credentials, private
+          paths and request content.
+        </p>
+        <p id="diagnostics-summary" class="hint" aria-live="polite"></p>
+        <div class="actions">
+          <button class="action" type="button" id="export" disabled>
+            Download report
+          </button>
+          <button class="secondary" type="button" id="safe-mode" disabled>
+            Turn on Safe Mode
+          </button>
+        </div>
+        <p class="hint">
+          Safe Mode prevents optional apps from starting. It does not delete
+          data.
+        </p>
+      </section>
+
+      <footer class="workspace-footer">
         <p id="service-status" role="status" aria-live="polite">
           Checking connection…
         </p>
-      </section>
-      <p class="footnote">4.0 development foundation</p>
+        <p>Unofficial companion · Development build</p>
+      </footer>
     </main>
   </body>
 </html>
