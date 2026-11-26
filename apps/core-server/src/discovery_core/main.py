@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -42,6 +42,8 @@ from .recommendations import PlanView, Recommendations
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
+from .time_machine import HistoryConflict, TimeMachine
+from .time_machine_jobs import TimeMachineJobs
 from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
@@ -55,6 +57,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-tags",
     "/api/app-gallery-actions",
     "/api/app-gallery-seen",
+    "/api/app-history",
     "/api/content-controls",
     "/api/app-gallery-recommendation",
     "/api/app-media",
@@ -76,6 +79,15 @@ class SeenUpdate(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     artworks: tuple[Annotated[int, Field(gt=0, le=2**53 - 1)], ...] = Field(
         min_length=1,
+        max_length=MAX_MARK,
+    )
+
+
+class HistoryUpdate(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    action: Literal["prepare", "import", "seen"]
+    artworks: tuple[Annotated[int, Field(gt=0, le=2**53 - 1)], ...] = Field(
+        default=(),
         max_length=MAX_MARK,
     )
 
@@ -394,14 +406,18 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     async def gallery_actions(
         request: Request,
         app_id: str,
-        day: date,
         artwork: int,
+        day: date | None = None,
+        history: bool = False,
         segment: Segment = "all",
         model: ModelQuery = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork <= 2**53 - 1:
             raise HTTPException(status_code=404, detail="Account actions are unavailable.")
+        if (history and (day is not None or model is not None)) or (not history and day is None):
+            raise HTTPException(status_code=404, detail="Account actions are unavailable.")
+        window = None if history else GalleryWindow(day, segment, tuple(model or ()))
         command = None
         if request.method == "PUT":
             try:
@@ -412,7 +428,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             return await run_in_threadpool(
                 registry.gallery_action,
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ())),
+                window,
                 artwork,
                 request.state.discovery_viewer,
                 command,
@@ -458,6 +474,45 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Gallery history is unavailable.") from None
 
+    @app.api_route("/api/app-history", methods=["GET", "PUT"])
+    async def app_history(
+        request: Request,
+        app_id: str,
+        offset: int = Query(default=0, ge=0, le=12_000),
+        search: str | None = Query(default=None, min_length=1, max_length=80),
+        creator: int | None = Query(default=None, gt=0, le=2**53 - 1),
+        after: int | None = Query(default=None, ge=0, le=2**53 - 1),
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Time Machine is unavailable.")
+        command = None
+        if request.method == "PUT":
+            if search is not None:
+                raise HTTPException(status_code=422, detail="Search is read-only.")
+            try:
+                command = HistoryUpdate.model_validate_json(await bounded_json(request))
+            except ValidationError:
+                raise HTTPException(
+                    status_code=422, detail="Invalid Time Machine operation."
+                ) from None
+        try:
+            return await run_in_threadpool(
+                registry.history,
+                app_id,
+                request.state.discovery_viewer,
+                offset,
+                command.action if command else "",
+                command.artworks if command else (),
+                search,
+                creator,
+                after,
+            )
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="Time Machine is unavailable.") from None
+        except HistoryConflict, SocialError:
+            raise HTTPException(status_code=409, detail="Time Machine data changed.") from None
+
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(
         request: Request,
@@ -489,17 +544,26 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         segment: Segment = "all",
         model: ModelQuery = None,
         cover: bool = False,
+        history: bool = False,
     ) -> Response:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or not 0 < artwork < 2**63 or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App media is unavailable.")
         window = GalleryWindow(day, segment, tuple(model or ())) if day is not None else None
-        if window is None and (cover or model is not None):
+        if (not history and window is None and (cover or model is not None)) or (
+            history and (window or model)
+        ):
             raise HTTPException(status_code=404, detail="App media is unavailable.")
         try:
-            source = await run_in_threadpool(
-                registry.media_source, app_id, artwork, window, request.state.discovery_viewer
-            )
+
+            async def locate(viewer: SessionState) -> tuple[str, str]:
+                if history:
+                    return await run_in_threadpool(registry.history_media, app_id, artwork, viewer)
+                return await run_in_threadpool(
+                    registry.media_source, app_id, artwork, window, viewer
+                )
+
+            source = await locate(request.state.discovery_viewer)
             ranges = request.headers.getlist("range")
             if len(ranges) > 1:
                 raise MediaError(416)
@@ -507,11 +571,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 relay.read, app_id, *source, ranges[0] if ranges else None, cover
             )
             viewer = await session(request)
-            if (
-                not viewer.authenticated
-                or await run_in_threadpool(registry.media_source, app_id, artwork, window, viewer)
-                != source
-            ):
+            if not viewer.authenticated or await locate(viewer) != source:
                 raise ModuleUnavailable("App media is unavailable.")
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="App media is unavailable.") from None
@@ -646,6 +706,12 @@ def main() -> None:
         gallery = ArchiveGallery(data.archive)
         recommendations = Recommendations(gallery, social_wire)
         content = ContentMirror(args.data_dir, social_wire)
+        history = TimeMachineJobs(
+            TimeMachine(args.data_dir / "creator-history.sqlite"),
+            social_wire,
+            data.gateway,
+            content,
+        )
         social_identity = browser.identity if browser else None
         actions = GalleryActions(
             ActionWire(
@@ -669,6 +735,7 @@ def main() -> None:
             content=content,
             actions=actions,
             seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
+            time_machine=history,
             filtered_previews=lambda count, audience: data.archive.previews(
                 services.settings.read().core.preview_ratings,
                 limit=count,
@@ -715,6 +782,7 @@ def main() -> None:
             social.running(),
             recommendations.running(),
             content.lifecycle(),
+            history.lifecycle(),
         ):
             uvicorn.run(
                 create_app(services),

@@ -1,8 +1,9 @@
 /** Version 1 data-only Discovery module declarations. */
-export type Permission = "archive.read" | "archive.gallery" | "gallery.personal" | "gallery.recommend" | "gallery.actions" | "gallery.history" | "archive.media" | "events.publish" | "events.subscribe" | "settings.write" | "jobs.summary";
+export type Permission = "archive.read" | "archive.gallery" | "gallery.personal" | "gallery.recommend" | "gallery.actions" | "gallery.history" | "history.walk" | "archive.media" | "events.publish" | "events.subscribe" | "settings.write" | "jobs.summary";
 
 export type Block =
   | { kind: "text"; title: string; body: string }
+  | { kind: "history"; title: string; media?: boolean; social_actions?: boolean }
   | { kind: "archive"; title: string; maximum?: 4 | 8 | 12; media?: boolean }
   | { kind: "gallery"; title: string; media?: boolean; social_actions?: boolean; seen_tracking?: boolean; personal_views?: ("followed" | "new" | "for-you" | "emerging")[] }
   | { kind: "capability"; title: string; target: string }

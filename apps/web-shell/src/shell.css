@@ -618,3 +618,12 @@ input[type="date"] {
   color: var(--muted);
   font-size: 0.8rem;
 }
+
+.history-search {
+  margin-block: 0.75rem;
+}
+.history-search input {
+  display: block;
+  max-inline-size: 100%;
+  margin-block: 0.3rem;
+}

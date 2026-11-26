@@ -1,0 +1,56 @@
+from pathlib import Path
+
+import pytest
+from discovery_core.archive import Artwork
+from discovery_core.time_machine import HistoryConflict, HistoryCursor, TimeMachine
+from social_fixture import OWNER
+
+
+def item(ident: int, owner: int = 11, name: str = "Aster", rating: int | None = 1) -> Artwork:
+    return Artwork(
+        ident,
+        ident * 100,
+        name,
+        creator_id=owner,
+        rating=rating,
+        media_type="image",
+        availability="available",
+    )
+
+
+def test_oldest_first_walk_refills_and_keeps_position_separate_from_filters(tmp_path: Path) -> None:
+    file = tmp_path / "time-machine.sqlite"
+    initial = TimeMachine(file)
+    follows = frozenset({11, 22})
+    assert initial.todo(OWNER, follows, ("PG",), None, 12) == (11, 22)
+    check = HistoryCursor(OWNER, 11, "Aster", None, False, 0)
+    assert initial.put(check, (item(1), item(2, rating=16), item(3, rating=None)), "a") == 3
+    initial.put(HistoryCursor(OWNER, 22, "Birch", None, False, 0), (item(4, 22, "Birch"),), None)
+
+    def keys(machine: TimeMachine, ratings: tuple[str, ...] = ("PG",)) -> list[int]:
+        cards = machine.cards(OWNER, follows, ratings, None, 0)["cards"]
+        assert isinstance(cards, list)
+        return [row["id"] for row in cards]
+
+    assert keys(initial) == [1, 4]
+    assert not initial.advance(OWNER, follows, ("PG",), None, 2)
+    assert keys(initial, ("XXX",)) == [2]
+    assert keys(initial) == [1, 4]
+    assert initial.advance(OWNER, follows, ("PG",), None, 1)
+    reopened = TimeMachine(file)
+    assert reopened.todo(OWNER, follows, ("PG",), None, 12) == (11,)
+    assert keys(reopened) == [4]
+    current = reopened.checkpoint(OWNER, 11)
+    assert current is not None and current.cursor == "a"
+    with pytest.raises(HistoryConflict):
+        reopened.put(current, (item(9),), "a")
+    assert reopened.checkpoint(OWNER, 11) == current
+    with pytest.raises(HistoryConflict):
+        reopened.put(current, (item(9, owner=22),), None)
+    assert reopened.put(current, (item(1), item(9)), None) == 1
+    assert keys(reopened) == [4, 9]
+    assert reopened.artwork(OWNER + 1, follows, ("PG",), None, 9) is None
+    assert reopened.artwork(OWNER, frozenset({22}), ("PG",), None, 9) is None
+    assert reopened.advance(OWNER, follows, ("PG",), None, 9)
+    assert reopened.todo(OWNER, follows, ("PG",), None, 12) == ()
+    assert keys(reopened) == [4]

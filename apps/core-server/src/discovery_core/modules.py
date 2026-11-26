@@ -24,6 +24,7 @@ from .module_jobs import JobLedger
 from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
 from .social_snapshots import SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
+from .time_machine_jobs import TimeMachineJobs
 
 MAX_PACKAGE_BYTES = 48 * 1024
 MAX_PACKAGES = 64
@@ -51,6 +52,7 @@ class ModuleRegistry:
         content: ContentMirror | None = None,
         actions: GalleryActions | None = None,
         seen: SeenStore | None = None,
+        time_machine: TimeMachineJobs | None = None,
         filtered_previews: Callable[[int, Audience], list[dict[str, object]]] | None = None,
     ) -> None:
         self.root = root
@@ -63,6 +65,7 @@ class ModuleRegistry:
         self.content = content
         self.actions = actions
         self.seen = seen
+        self.time_machine = time_machine
         self.filtered_previews = filtered_previews
         self.lock = threading.RLock()
         self.policy: Callable[[str], bool] = lambda _: True
@@ -322,6 +325,124 @@ class ModuleRegistry:
             ]
         return result
 
+    def _history_for(
+        self, app: str, viewer: SessionState | None
+    ) -> tuple[int, TimeMachineJobs, SocialSnapshots, bool]:
+        if (
+            not self._enabled(app)
+            or self.time_machine is None
+            or self.social is None
+            or viewer is None
+            or not viewer.authenticated
+            or viewer.owner_id is None
+        ):
+            raise ModuleUnavailable("Time Machine is unavailable.")
+        package = self.packages[app]
+        blocks = [block for block in package.screen if block.kind == "history"]
+        if not blocks or not {"history.walk", "gallery.personal"}.issubset(package.permissions):
+            raise ModuleUnavailable("Time Machine is unavailable.")
+        return viewer.owner_id, self.time_machine, self.social, any(block.media for block in blocks)
+
+    def history(
+        self,
+        app: str,
+        viewer: SessionState,
+        offset: int,
+        action: str = "",
+        artworks: Sequence[int] = (),
+        search: str | None = None,
+        creator: int | None = None,
+        after: int | None = None,
+    ) -> dict[str, object]:
+        with self.lock:
+            owner, history, social, can_media = self._history_for(app, viewer)
+            digest = self._approval(self.packages[app])
+            snap, personal = social.read(owner)
+            ratings = self.settings.read().core.preview_ratings
+            audience, _ = self._audience(viewer)
+            rule = audience.rules.generation if audience and audience.rules else None
+
+            def consent() -> bool:
+                with self.lock:
+                    try:
+                        return (
+                            self._history_for(app, viewer)[0] == owner
+                            and self._approval(self.packages[app]) == digest
+                        )
+                    except ModuleUnavailable:
+                        return False
+
+            if action == "import":
+                social.begin(owner, consent)
+                _, personal = social.read(owner)
+            if snap is None:
+                return {
+                    "followed": 0,
+                    "prepared": 0,
+                    "offset": 0,
+                    "pageSize": 12,
+                    "hasNext": False,
+                    "cards": [],
+                    "personal": personal,
+                    **history.status(owner),
+                }
+            if search is not None:
+                return {
+                    "suggestions": history.store.search(
+                        owner, snap.followed, ratings, audience, search
+                    )
+                }
+            if creator is not None and creator not in snap.followed:
+                raise ModuleUnavailable("Creator history is unavailable.")
+            if action == "prepare":
+
+                def current() -> bool:
+                    with self.lock:
+                        current_audience, _ = self._audience(viewer)
+                        current_rule = (
+                            current_audience.rules.generation
+                            if current_audience and current_audience.rules
+                            else None
+                        )
+                        return (
+                            consent()
+                            and current_rule == rule
+                            and (current_audience.switches if current_audience else None)
+                            == (audience.switches if audience else None)
+                            and self.settings.read().core.preview_ratings == ratings
+                            and social.read(owner)[1]["generation"] == personal["generation"]
+                        )
+
+                if audience is None or not audience.required or audience.rules is not None:
+                    history.begin(owner, snap.followed, ratings, audience, current, creator)
+            if action == "seen":
+                for artwork in artworks:
+                    history.store.advance(owner, snap.followed, ratings, audience, artwork, creator)
+            result = history.store.cards(owner, snap.followed, ratings, audience, offset)
+            if creator is not None:
+                result = {
+                    **result,
+                    **history.store.creator_page(
+                        owner, snap.followed, ratings, audience, creator, after
+                    ),
+                }
+            if not can_media and isinstance(cards := result.get("cards"), list):
+                for card in cards:
+                    card["hasMedia"] = False
+            return {**result, "personal": personal, **history.status(owner)}
+
+    def history_media(self, app: str, artwork: int, viewer: SessionState) -> tuple[str, str]:
+        with self.lock:
+            owner, history, social, media = self._history_for(app, viewer)
+            snap, _ = social.read(owner)
+            if snap is not None and media:
+                ratings = self.settings.read().core.preview_ratings
+                audience, _ = self._audience(viewer)
+                row = history.store.artwork(owner, snap.followed, ratings, audience, artwork)
+                if row is not None and isinstance(row["thumbnail"], str):
+                    return row["thumbnail"], row["media"]
+            raise ModuleUnavailable("History media is unavailable.")
+
     def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:
         if not self._enabled(app) or self.archive_gallery is None:
             raise ModuleUnavailable("App gallery is unavailable.")
@@ -517,7 +638,7 @@ class ModuleRegistry:
     def gallery_action(
         self,
         app: str,
-        window: GalleryWindow,
+        window: GalleryWindow | None,
         artwork: int,
         viewer: SessionState,
         command: ActionCommand | None = None,
@@ -527,6 +648,29 @@ class ModuleRegistry:
             raise ModuleUnavailable("Account actions are unavailable.")
 
         def target() -> Target:
+            if window is None:
+                _, history, social, _ = self._history_for(app, viewer)
+                package = self.packages[app]
+                snap, _ = social.read(owner)
+                if (
+                    snap is None
+                    or "gallery.actions" not in package.permissions
+                    or not any(
+                        block.kind == "history" and block.social_actions for block in package.screen
+                    )
+                ):
+                    raise ModuleUnavailable("Account actions are unavailable.")
+                audience, _ = self._audience(viewer)
+                historical = history.store.artwork(
+                    owner,
+                    snap.followed,
+                    self.settings.read().core.preview_ratings,
+                    audience,
+                    artwork,
+                )
+                if historical is None:
+                    raise ModuleUnavailable("Account actions are unavailable.")
+                return Target(historical["id"], historical["creator"])
             gallery, _ = self._gallery_for(app)
             package = self.packages[app]
             if "gallery.actions" not in package.permissions or not any(
@@ -650,6 +794,7 @@ class ModuleRegistry:
                 rendered = block.model_dump(mode="json")
                 if block.kind == "gallery":
                     rendered["seen_tracking"] = block.seen_tracking and self._has_seen(app, viewer)
+                if block.kind in ("gallery", "history"):
                     rendered["social_actions"] = (
                         block.social_actions
                         and self.actions is not None

@@ -1,0 +1,22 @@
+{
+  "sdk": 1,
+  "id": "time-machine",
+  "name": "Time Machine",
+  "version": "0.1.0",
+  "summary": "Walk the oldest unseen work of creators you follow.",
+  "theme": "mint",
+  "permissions": [
+    "history.walk",
+    "gallery.personal",
+    "archive.media",
+    "gallery.actions"
+  ],
+  "screen": [
+    {
+      "kind": "history",
+      "title": "Oldest unseen work",
+      "media": true,
+      "social_actions": true
+    }
+  ]
+}

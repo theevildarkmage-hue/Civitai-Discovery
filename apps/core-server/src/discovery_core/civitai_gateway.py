@@ -198,6 +198,58 @@ class ListingGateway:
                 self.inflight.remove(key)
                 self.condition.notify_all()
 
+    def fetch_creator(
+        self,
+        owner: int,
+        creator: int,
+        cursor: str | None,
+        cancel: threading.Event,
+        allowed: Callable[[], bool],
+    ) -> Page:
+        if (
+            bounded_int(owner) is None
+            or bounded_int(creator) is None
+            or (cursor is not None and bounded_text(cursor, 1024) is None)
+        ):
+            raise GatewayError("creator-parameter")
+        reservation = self.lanes["collection"]
+        deadline = time.monotonic() + 10
+        acquired = False
+        try:
+            while not cancel.is_set() and time.monotonic() < deadline:
+                if reservation.acquire(timeout=0.2):
+                    acquired = True
+                    break
+            if not acquired or not allowed():
+                raise GatewayError("request-canceled")
+            with self.condition:
+                if self.blocked_until > self.clock():
+                    raise GatewayError("provider-backoff", self.blocked_until - self.clock())
+                wait = max(0.0, self.next_collection - self.clock())
+                self.next_collection = max(self.next_collection, self.clock()) + self.interval
+            if cancel.wait(wait) or not allowed():
+                raise GatewayError("request-canceled")
+            grant = self.credential()
+            if grant is None or grant[0] != owner:
+                raise GatewayError("civitai-sign-in-required")
+            params = {
+                "userId": str(creator),
+                "sort": "Oldest",
+                "period": "AllTime",
+                "browsingLevel": str(sum(LEVELS.values())),
+                "limit": str(MAX_PAGE),
+                "withMeta": "false",
+            }
+            if cursor is not None:
+                params["cursor"] = cursor
+            result = self._request_page(params, grant[1], cancel)
+            if not allowed() or cancel.is_set():
+                raise GatewayError("request-canceled")
+            return result
+        finally:
+            if acquired:
+                reservation.release()
+
     def _load(self, rating: int, cursor: str | None, access: str, cancel: threading.Event) -> Page:
         params = {
             "browsingLevel": str(rating),
@@ -208,6 +260,9 @@ class ListingGateway:
         }
         if cursor is not None:
             params["cursor"] = cursor
+        return self._request_page(params, access, cancel)
+
+    def _request_page(self, params: dict[str, str], access: str, cancel: threading.Event) -> Page:
         headers = {
             "Authorization": "Bearer " + access,
             "Accept": "application/json",

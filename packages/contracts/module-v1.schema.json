@@ -117,6 +117,38 @@
       "title": "GalleryBlock",
       "type": "object"
     },
+    "HistoryBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "history",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "media": {
+          "default": false,
+          "title": "Media",
+          "type": "boolean"
+        },
+        "social_actions": {
+          "default": false,
+          "title": "Social Actions",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "HistoryBlock",
+      "type": "object"
+    },
     "LinkBlock": {
       "additionalProperties": false,
       "properties": {
@@ -248,6 +280,7 @@
           "gallery.recommend",
           "gallery.actions",
           "gallery.history",
+          "history.walk",
           "archive.media",
           "events.publish",
           "events.subscribe",
@@ -256,7 +289,7 @@
         ],
         "type": "string"
       },
-      "maxItems": 11,
+      "maxItems": 12,
       "title": "Permissions",
       "type": "array"
     },
@@ -288,6 +321,7 @@
             "capability": "#/$defs/LinkBlock",
             "event": "#/$defs/EventBlock",
             "gallery": "#/$defs/GalleryBlock",
+            "history": "#/$defs/HistoryBlock",
             "text": "#/$defs/TextBlock"
           },
           "propertyName": "kind"
@@ -301,6 +335,9 @@
           },
           {
             "$ref": "#/$defs/GalleryBlock"
+          },
+          {
+            "$ref": "#/$defs/HistoryBlock"
           },
           {
             "$ref": "#/$defs/LinkBlock"

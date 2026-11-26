@@ -1,0 +1,11 @@
+# ADR-0012 — Independent oldest-first creator walks
+
+Status: Time Machine 0.1.0 implemented and locally exercised. Live provider checks remain deferred.
+
+The Time Machine package uses a trusted history block with followed-creators read consent and optional media and account actions. It does not need another optional app installed. It shares the single owner's social snapshot, credential custody, content policy, and paced Civitai listing lane with core. On explicit preparation, a cancellable worker resolves up to 24 creators and requests one oldest-first page per creator using the stable creator ID. Creator-specific refill resumes the opaque cursor and does not query a terminal creator again.
+
+The owner/creator SQLite walk keeps separate positions and cursor receipts. Invalid creator substitution, out-of-order records, nonadvancing pages, and repeated cursors cannot publish a partial transaction. Explicit seen choices and user-driven scroll dwell update the saved position; changing presentation filters does not. Each walk card selects the next allowed work. Search and counts only use known, currently allowed items for current follows, and do not make provider calls. Creator pages are anchored by saved positions and independent from the main walk order.
+
+Metadata, detail admission and relayed media share the account and rating gate. A tag that is unknown or expired blocks presentation. The history preparation worker can contribute bounded evidence to the shared private cache without replacing another owner's controls. Follow and reaction operations reuse the same explicit no-replay policy. They are only exposed under app approval and current Civitai write scope.
+
+The shell has explicit import, prepare and creator refill actions rather than immediately priming hundreds of creators on the first open. Saved history survives an unfollow/re-follow with the same creator ID. The current local tests verify independent installs, oldest-first media, reload, search, creator-scoped refill and filtered/caught-up states. No real account change, provider history read, or Supabase operation was used. [Civitai Images request schema](https://github.com/civitai/civitai/blob/main/src/server/schema/images-endpoint.schema.ts)

@@ -178,7 +178,7 @@ class ContentMirror:
                     self.deferred = {}
             else:
                 with self.lock:
-                    rules, previous = self.rules, self.tag_cache
+                    rules = self.rules
                 if rules is None or rules.owner != owner:
                     raise ContentShape("controls-unavailable")
                 fresh: dict[int, ArtworkTags] = {}
@@ -204,22 +204,7 @@ class ContentMirror:
                         list({**retained, **dict.fromkeys(missing, now + 300)}.items())[-MAX_TAGS:]
                     )
                 if fresh:
-                    entries = dict(list({**previous, **fresh}.items())[-MAX_TAGS:])
-                    record = TagCache(
-                        owner=owner,
-                        rules=rules.generation,
-                        entries={
-                            ident: TagEntry(
-                                ids=item.ids, names=item.names, observed=item.observed or 0
-                            )
-                            for ident, item in entries.items()
-                        },
-                    )
-                    with self.lock:
-                        if self.rules is not rules:
-                            raise ContentShape("rules-changed")
-                        self._write(self.tags_path, record)
-                        self.tag_cache, self.serial = entries, uuid.uuid4().hex
+                    self.accept_tags(owner, rules.generation, fresh)
         except (SocialError, ContentShape, ValidationError, OSError) as error:
             if isinstance(error, SocialError):
                 delay = max(delay, error.retry)
@@ -232,6 +217,40 @@ class ContentMirror:
                 self.running_for = None
                 self.retry_at = time.monotonic() + delay
                 self.last_kind = kind
+
+    def accept_tags(
+        self,
+        owner: int,
+        generation: str,
+        fresh: dict[int, ArtworkTags],
+    ) -> None:
+        if not fresh or len(fresh) > 240:
+            return
+        with self.lock:
+            if self.rules is None or (self.rules.owner, self.rules.generation) != (
+                owner,
+                generation,
+            ):
+                raise ContentShape("rules-changed")
+            now = int(time.time())
+            entries = dict(
+                list(
+                    {
+                        **self.tag_cache,
+                        **{ident: replace(value, observed=now) for ident, value in fresh.items()},
+                    }.items()
+                )[-MAX_TAGS:]
+            )
+            record = TagCache(
+                owner=owner,
+                rules=generation,
+                entries={
+                    ident: TagEntry(ids=item.ids, names=item.names, observed=item.observed or 0)
+                    for ident, item in entries.items()
+                },
+            )
+            self._write(self.tags_path, record)
+            self.tag_cache, self.serial = entries, uuid.uuid4().hex
 
     def _authorized(self, owner: int, allowed: Callable[[], bool]) -> bool:
         if self.stop.is_set() or not allowed():

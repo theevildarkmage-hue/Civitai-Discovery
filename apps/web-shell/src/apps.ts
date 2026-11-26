@@ -12,6 +12,7 @@ import {
   type GalleryWindow,
   type PersonalView,
 } from "./gallery";
+import { renderHistory, type HistoryCard } from "./history";
 import { accountActions } from "./gallery-actions";
 import { createPackagePanel } from "./packages";
 
@@ -36,6 +37,7 @@ type ScreenBlock =
       social_actions: boolean;
       seen_tracking: boolean;
     }
+  | { kind: "history"; title: string; social_actions: boolean }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
   | { kind: "capability"; title: string; resolved: string | null };
@@ -52,6 +54,7 @@ type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
   "gallery.recommend": "Prepare artist recommendations from read-only activity",
+  "history.walk": "Read and remember the oldest work of creators you follow",
   "gallery.history": "Remember artists you scroll past, on this device",
   "gallery.actions": "Follow creators and set reactions when you choose",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
@@ -186,17 +189,48 @@ export function createAppPanel(request: RequestJson): () => void {
     void navigate(card.id, true);
   }
 
+  function openHistory(
+    app: string,
+    card: HistoryCard,
+    mark: () => Promise<void>,
+    social: boolean,
+  ): void {
+    detailNav.replaceChildren();
+    actionPanel.replaceChildren();
+    const params = new URLSearchParams({
+      app_id: app,
+      artwork: String(card.id),
+      history: "true",
+    });
+    showCard(app, card, card.creator, undefined, `/api/app-media?${params}`);
+    const hint = node("span");
+    hint.setAttribute("role", "status");
+    const read = button("Mark as seen", () => {
+      read.disabled = true;
+      void mark()
+        .then(() => details.close())
+        .catch(() => {
+          read.disabled = false;
+          hint.textContent = "Could not save history progress.";
+        });
+    });
+    detailNav.append(read, hint);
+    if (social) accountActions(actionPanel, app, card.id, undefined, request);
+    details.showModal();
+  }
+
   function showCard(
     app: string,
     card: Card,
     name: string,
     window?: GalleryWindow,
+    customUrl?: string,
   ): void {
     releaseMedia();
     detailName.textContent = name;
     detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
     if (!card.hasMedia) return;
-    const url = galleryMedia(app, card.id, window);
+    const url = customUrl ?? galleryMedia(app, card.id, window);
     const media = card.media_type === "video" ? node("video") : node("img");
     if (media instanceof HTMLVideoElement) {
       media.controls = true;
@@ -353,6 +387,10 @@ export function createAppPanel(request: RequestJson): () => void {
             request,
             (card, window) =>
               openCard(id, card, card.creator, window, block.social_actions),
+          );
+        } else if (block.kind === "history") {
+          renderHistory(section, id, request, (card, mark) =>
+            openHistory(id, card, mark, block.social_actions),
           );
         } else if (block.kind === "archive") {
           const cards = node("div");

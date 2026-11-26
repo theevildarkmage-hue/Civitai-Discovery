@@ -15,6 +15,7 @@ Permission = Literal[
     "gallery.recommend",
     "gallery.actions",
     "gallery.history",
+    "history.walk",
     "archive.media",
     "events.publish",
     "events.subscribe",
@@ -52,6 +53,13 @@ class GalleryBlock(Spec):
     seen_tracking: bool = False
 
 
+class HistoryBlock(Spec):
+    kind: Literal["history"]
+    title: ShortText
+    media: bool = False
+    social_actions: bool = False
+
+
 class LinkBlock(Spec):
     kind: Literal["capability"]
     title: ShortText
@@ -65,7 +73,8 @@ class EventBlock(Spec):
 
 
 Block = Annotated[
-    TextBlock | ArchiveBlock | GalleryBlock | LinkBlock | EventBlock, Field(discriminator="kind")
+    TextBlock | ArchiveBlock | GalleryBlock | HistoryBlock | LinkBlock | EventBlock,
+    Field(discriminator="kind"),
 ]
 
 
@@ -81,7 +90,7 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=11)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=12)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
@@ -120,7 +129,7 @@ class ModulePackage(Spec):
             ):
                 raise ValueError("Recommendation views require separate recommendation permission.")
             if (
-                block.kind == "gallery"
+                block.kind in ("gallery", "history")
                 and block.social_actions
                 and "gallery.actions" not in self.permissions
             ):
@@ -131,8 +140,12 @@ class ModulePackage(Spec):
                 and "gallery.history" not in self.permissions
             ):
                 raise ValueError("Gallery history requires separate permission.")
+            if block.kind == "history" and not {"history.walk", "gallery.personal"}.issubset(
+                self.permissions
+            ):
+                raise ValueError("Time Machine requires history and personal read permission.")
             if (
-                block.kind in ("archive", "gallery")
+                block.kind in ("archive", "gallery", "history")
                 and block.media
                 and "archive.media" not in self.permissions
             ):
@@ -145,7 +158,7 @@ class ModulePackage(Spec):
 class ModuleCommand(Spec):
     op: Literal["enable", "disable", "settings", "publish"]
     app: AppId
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=11)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=12)
     compact: bool | None = None
     topic: Capability | None = None
 
