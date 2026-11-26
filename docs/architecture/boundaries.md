@@ -1,5 +1,7 @@
 # Dependency boundaries
 
+[CORE_MODULE_BOUNDARIES.md](../CORE_MODULE_BOUNDARIES.md) is the binding three-layer contract and ownership index. This document retains the earlier implementation notes.
+
 ```mermaid
 flowchart LR
   Browser --> Shell[Web shell]

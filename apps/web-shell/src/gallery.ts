@@ -1,4 +1,13 @@
-import { labelSeen, watchSeen } from "./gallery-seen";
+import {
+  ArtworkDeck,
+  renderArtworkCard,
+  watchArtworkCovers,
+  type ArtistArtwork,
+} from "../../../packages/sdk/src/artwork-card";
+import {
+  viewingPreference,
+  watchSeen,
+} from "../../../packages/sdk/src/viewing-observer";
 
 export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
@@ -49,25 +58,7 @@ export type GalleryWindow = {
   selectedModels: string[];
 };
 
-export type GalleryCard = {
-  id: number;
-  creator: string;
-  media_type: "image" | "video";
-  hasMedia: boolean;
-  reactions: number;
-  works: number;
-  seen?: boolean;
-  stats?: Record<string, number>;
-  position?: number;
-};
-
-type ArtworkDetail = Pick<
-  GalleryCard,
-  "id" | "media_type" | "hasMedia" | "stats" | "position"
-> & {
-  older: number | null;
-  newer: number | null;
-};
+export type GalleryCard = ArtistArtwork;
 
 type GalleryPage = GalleryWindow & {
   offset: number;
@@ -85,103 +76,6 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
-}
-
-function deckButton(
-  label: string,
-  text: string,
-  style: string,
-  click: () => void,
-) {
-  const control = element("button", text);
-  control.type = "button";
-  control.className = style;
-  control.setAttribute("aria-label", label);
-  control.addEventListener("click", click);
-  return control;
-}
-
-class InlineDeck {
-  private active?: {
-    stage: HTMLElement;
-    player: HTMLVideoElement;
-    button: HTMLButtonElement;
-  };
-  private readonly listeners = new AbortController();
-  private readonly viewport = new IntersectionObserver((entries) => {
-    if (
-      entries.some(
-        (entry) => entry.target === this.active?.stage && !entry.isIntersecting,
-      )
-    )
-      this.stop();
-  });
-  private readonly lifetime = new MutationObserver(() => {
-    if (!this.section.isConnected) this.dispose();
-  });
-
-  constructor(private readonly section: HTMLElement) {
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (document.hidden) this.stop();
-      },
-      { signal: this.listeners.signal },
-    );
-    window.addEventListener("discovery-content-change", () => this.stop(), {
-      signal: this.listeners.signal,
-    });
-    if (section.parentElement)
-      this.lifetime.observe(section.parentElement, { childList: true });
-  }
-
-  play(
-    stage: HTMLElement,
-    preview: HTMLElement,
-    button: HTMLButtonElement,
-    source: string,
-  ) {
-    this.stop();
-    const player = element("video");
-    player.playsInline = true;
-    player.preload = "none";
-    player.muted = true;
-    player.loop = true;
-    player.src = source;
-    this.active = { stage, player, button };
-    preview.append(player);
-    this.viewport.observe(stage);
-    button.textContent = "Ⅱ";
-    button.setAttribute("aria-label", "Pause video on card");
-    const failed = () => {
-      if (this.active?.player !== player) return;
-      this.stop(stage);
-      button.title = "Inline video unavailable. Open artwork for details.";
-    };
-    player.addEventListener("error", failed, { once: true });
-    player.addEventListener("ended", () => this.stop(stage), { once: true });
-    void player.play().catch(failed);
-  }
-
-  stop(stage?: HTMLElement): boolean {
-    if (!this.active || (stage && this.active.stage !== stage)) return false;
-    const { player, button } = this.active;
-    this.active = undefined;
-    this.viewport.disconnect();
-    player.pause();
-    player.removeAttribute("src");
-    player.load();
-    player.remove();
-    button.textContent = "▶";
-    button.setAttribute("aria-label", "Play video on card");
-    return true;
-  }
-
-  dispose(): void {
-    this.stop();
-    this.lifetime.disconnect();
-    this.listeners.abort();
-  }
 }
 
 export function appendGalleryWindow(
@@ -203,80 +97,6 @@ export function galleryMedia(
   if (window) appendGalleryWindow(params, window);
   if (cover) params.set("cover", "true");
   return `/api/app-media?${params}`;
-}
-
-function watchCovers(
-  section: HTMLElement,
-  sources: Map<HTMLElement, string>,
-): () => void {
-  const visible = new Set<HTMLElement>();
-  let active: HTMLImageElement | undefined;
-  let disposed = false;
-
-  function next(): void {
-    if (disposed || active || section.closest("[hidden]")) return;
-    for (const frame of visible) {
-      visible.delete(frame);
-      observer.unobserve(frame);
-      const url = sources.get(frame);
-      if (!url || !frame.isConnected) continue;
-      sources.delete(frame);
-      const image = element("img");
-      image.alt = "";
-      image.decoding = "async";
-      active = image;
-      function done(): void {
-        active = undefined;
-        next();
-      }
-      image.addEventListener(
-        "load",
-        () => {
-          image.dataset.loaded = "true";
-          done();
-        },
-        { once: true },
-      );
-      image.addEventListener(
-        "error",
-        () => {
-          image.remove();
-          done();
-        },
-        { once: true },
-      );
-      frame.append(image);
-      image.src = url;
-      break;
-    }
-  }
-
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      const frame = entry.target as HTMLElement;
-      if (entry.isIntersecting) visible.add(frame);
-      else visible.delete(frame);
-    }
-    next();
-  });
-  for (const frame of sources.keys()) observer.observe(frame);
-
-  const parent = section.parentElement;
-  const lifecycle = new MutationObserver(() => {
-    if (!section.isConnected) dispose();
-  });
-  if (parent) lifecycle.observe(parent, { childList: true });
-
-  function dispose(): void {
-    disposed = true;
-    observer.disconnect();
-    lifecycle.disconnect();
-    active?.removeAttribute("src");
-    visible.clear();
-    sources.clear();
-  }
-
-  return dispose;
 }
 
 export function renderGallery(
@@ -331,16 +151,14 @@ export function renderGallery(
   modelLabel.append(modelChoice);
   modelLabel.hidden = true;
   let modelPanelOpen = false;
-  const filterToggle = deckButton(
-    "Filters",
-    "Filters",
-    "gallery-filter-toggle",
-    () => {
-      modelPanelOpen = !modelPanelOpen;
-      modelLabel.hidden = !modelPanelOpen;
-      filterToggle.setAttribute("aria-expanded", String(modelPanelOpen));
-    },
-  );
+  const filterToggle = element("button", "Filters");
+  filterToggle.type = "button";
+  filterToggle.className = "gallery-filter-toggle";
+  filterToggle.addEventListener("click", () => {
+    modelPanelOpen = !modelPanelOpen;
+    modelLabel.hidden = !modelPanelOpen;
+    filterToggle.setAttribute("aria-expanded", String(modelPanelOpen));
+  });
   filterToggle.setAttribute("aria-expanded", "false");
   filterToggle.hidden = true;
   controls.append(dateLabel, segmentLabel, filterToggle, submit, modelLabel);
@@ -405,6 +223,7 @@ export function renderGallery(
     status,
     results,
   );
+  if (trackSeen) controls.append(viewingPreference(section, "dim", false));
   let generation = 0;
   let clearCovers: (() => void) | undefined;
   let stopSeen: (() => void) | undefined;
@@ -707,242 +526,54 @@ export function renderGallery(
               : `No artists match this window and your global filters. ${coverage}`;
       const cards = element("ol");
       const sources = new Map<HTMLElement, string>();
-      const unseen = new Map<HTMLElement, number>();
+      const unseen = new Map<HTMLElement, () => number>();
       cards.className = "gallery-cards artist-deck";
       cards.start = data.offset + 1;
-      const deck = new InlineDeck(section);
+      const deck = new ArtworkDeck(section);
       releaseDeck = () => deck.dispose();
       for (const card of data.cards) {
-        const cell = element("li");
-        cell.className = "artist-card";
-        const stage = element("div");
-        stage.className = "artist-stage";
-        const action = element("button");
-        action.type = "button";
-        action.className = "gallery-card";
-        action.setAttribute("aria-label", `Open artwork by ${card.creator}`);
-        const preview = element("span");
-        preview.className = "artist-preview";
-        preview.setAttribute("aria-hidden", "true");
-        const kind = element("span");
-        kind.className = "artist-kind";
-        const title = element("span");
-        title.className = "artist-identity";
-        const avatar = element(
-          "span",
-          Array.from(card.creator.trim())[0]?.toUpperCase() ?? "?",
-        );
-        avatar.className = "artist-initial";
-        avatar.setAttribute("aria-hidden", "true");
-        const byline = element("span");
-        byline.append(
-          element("strong", card.creator),
-          element("small", data.day),
-        );
-        title.append(avatar, byline);
-        action.append(preview, kind, title);
-        const activity = element(
-          "span",
-          `${card.reactions.toLocaleString()} reactions · ${card.works} ${card.works === 1 ? "work" : "works"}`,
-        );
-        activity.className = "gallery-activity";
-        const stats = element("div");
-        stats.className = "artist-stats";
-        const breakdown = element("div");
-        breakdown.className = "artist-reactions";
-        const progress = element("div");
-        progress.className = "artist-progress";
-        progress.setAttribute("role", "group");
-        progress.setAttribute("aria-label", "Artwork carousel positions");
-        const footer = element("div");
-        footer.className = "artist-footer";
-        const position = element("span");
-        const external = element("a", "Open on Civitai ↗");
-        external.target = "_blank";
-        external.rel = "noopener noreferrer";
-        footer.append(position, external);
-        let displayed: ArtworkDetail = {
-          ...card,
-          newer: null,
-          older: null,
-        };
-        function displayedCard(): GalleryCard {
-          return { ...card, ...displayed };
-        }
-        const openCurrent = () => {
-          deck.stop();
-          open(displayedCard(), selected);
-        };
-        const info = deckButton(
-          "Artwork details",
-          "ⓘ",
-          "artist-details",
-          openCurrent,
-        );
-        const older = deckButton(
-          "Browse older artwork",
-          "‹",
-          "artist-prev",
-          () => void move("older"),
-        );
-        const newer = deckButton(
-          "Browse newer artwork",
-          "›",
-          "artist-next",
-          () => void move("newer"),
-        );
-        const play = deckButton(
-          "Play video on card",
-          "▶",
-          "artist-play",
-          () => {
-            if (deck.stop(stage)) return;
-            deck.play(
-              stage,
-              preview,
-              play,
-              galleryMedia(app, displayed.id, selected),
-            );
-          },
-        );
-        const error = element("span");
-        error.className = "artist-error";
-        error.setAttribute("role", "status");
-        const follow = deckButton(
-          "Follow or react",
-          "Account actions",
-          "artist-account",
-          openCurrent,
-        );
-        follow.hidden = !social;
-        const markerCount = Math.min(card.works, 22);
-        const markers = Array.from({ length: markerCount }, (_, i) => {
-          const index =
-            1 +
-            Math.round((i * (card.works - 1)) / Math.max(1, markerCount - 1));
-          return deckButton(
-            `Show artwork ${index} of ${card.works}`,
-            "",
-            "artist-marker",
-            () => void move(index),
-          );
-        });
-        progress.append(...markers);
-        let moving = false;
-        function paint(initial = false) {
-          kind.textContent =
-            displayed.media_type === "video"
-              ? "Video"
-              : view === "emerging"
-                ? "Emerging"
-                : "Artwork";
-          play.hidden = displayed.media_type !== "video" || !displayed.hasMedia;
-          const index = displayed.position ?? 1;
-          const marker = Math.round(
-            ((index - 1) / Math.max(1, card.works - 1)) * (markers.length - 1),
-          );
-          markers.forEach((part, i) => {
-            part.classList.toggle("current", i === marker);
-            if (
-              i === marker &&
-              part.getAttribute("aria-label") ===
-                `Show artwork ${index} of ${card.works}`
-            )
-              part.setAttribute("aria-current", "true");
-            else part.removeAttribute("aria-current");
-          });
-          position.textContent = `${index} of ${card.works} · ${displayed.media_type === "video" ? "video" : "image"}`;
-          external.href = `https://civitai.com/images/${displayed.id}`;
-          older.hidden = newer.hidden = card.works < 2;
-          if (card.works < 2)
-            markers.forEach((part) => {
-              part.disabled = true;
-            });
-          breakdown.replaceChildren();
-          for (const [key, symbol, label] of [
-            ["likeCount", "👍", "Likes"],
-            ["heartCount", "❤️", "Hearts"],
-            ["laughCount", "😆", "Laughs"],
-            ["cryCount", "😢", "Cries"],
-          ] as const) {
-            const count = displayed.stats?.[key];
-            if (count === undefined) continue;
-            const measure = element(
-              "span",
-              `${symbol} ${count.toLocaleString()}`,
-            );
-            measure.setAttribute("aria-label", `${label}: ${count}`);
-            breakdown.append(measure);
-          }
-          if (displayed.hasMedia && displayed.media_type === "image") {
-            const src = galleryMedia(app, displayed.id, selected, true);
-            if (initial) sources.set(preview, src);
-            else {
-              const image = element("img");
-              image.alt = "";
-              image.addEventListener(
-                "load",
-                () => {
-                  image.dataset.loaded = "true";
-                },
-                { once: true },
-              );
-              image.addEventListener("error", () => image.remove(), {
-                once: true,
+        const rendered = renderArtworkCard(
+          card,
+          {
+            element: "li",
+            subtitle: data.day,
+            indicator: view === "emerging" ? "Emerging" : undefined,
+            accountActions: social,
+            media: (id, cover) => galleryMedia(app, id, selected, cover),
+            navigate: (id, destination) => {
+              const query = new URLSearchParams({
+                app_id: app,
+                artwork: String(id),
               });
-              preview.append(image);
-              image.src = src;
-            }
-          }
-        }
-        async function move(
-          destination: "newer" | "older" | number,
-        ): Promise<void> {
-          if (moving || destination === displayed.position) return;
-          const query = new URLSearchParams({
-            app_id: app,
-            artwork: String(displayed.id),
-          });
-          query.set(
-            typeof destination === "number" ? "position" : "step",
-            String(destination),
-          );
-          appendGalleryWindow(query, selected);
-          moving = true;
-          error.textContent = "";
-          try {
-            const updated = await request<ArtworkDetail>(
-              `/api/app-gallery-artwork?${query}`,
-            );
-            if (!stage.isConnected) return;
-            deck.stop(stage);
-            sources.delete(preview);
-            preview.replaceChildren();
-            displayed = updated;
-            paint();
-          } catch {
-            if (stage.isConnected)
-              error.textContent = "Artwork is unavailable.";
-          } finally {
-            moving = false;
-          }
-        }
-        if (card.seen) labelSeen(action);
-        else if (trackSeen) unseen.set(action, card.id);
-        action.addEventListener("click", openCurrent);
-        stage.append(action, older, newer, play, follow, error);
-        stats.append(breakdown, activity, info);
-        cell.append(stage, progress, stats, footer);
-        paint(true);
-        cards.append(cell);
+              query.set(
+                typeof destination === "number" ? "position" : "step",
+                String(destination),
+              );
+              appendGalleryWindow(query, selected);
+              return request<GalleryCard>(`/api/app-gallery-artwork?${query}`);
+            },
+            open: (artwork) => open(artwork, selected),
+          },
+          deck,
+          sources,
+        );
+        if (trackSeen) unseen.set(rendered.trigger, rendered.artwork);
+        cards.append(rendered.element);
       }
       if (data.cards.length) results.append(cards);
-      if (sources.size) clearCovers = watchCovers(section, sources);
+      if (sources.size) clearCovers = watchArtworkCovers(section, sources);
       if (trackSeen) {
         const seenQuery = new URLSearchParams({ app_id: app });
         appendGalleryWindow(seenQuery, selected);
-        stopSeen = watchSeen(unseen, (artworks) =>
-          request(`/api/app-gallery-seen?${seenQuery}`, { artworks }),
+        stopSeen = watchSeen(
+          unseen,
+          async (artworks) =>
+            (
+              await request<{ viewed: number[] }>(
+                `/api/app-gallery-seen?${seenQuery}`,
+                { artworks },
+              )
+            ).viewed,
         );
       }
       const pages = element("div");

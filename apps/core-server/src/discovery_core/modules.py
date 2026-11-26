@@ -350,7 +350,7 @@ class ModuleRegistry:
         window: GalleryWindow,
         artworks: Sequence[int],
         viewer: SessionState,
-    ) -> int:
+    ) -> tuple[int, tuple[int, ...]]:
         if (
             self.seen is None
             or viewer.owner_id is None
@@ -362,12 +362,14 @@ class ModuleRegistry:
             gallery, _ = self._gallery_for(app)
             if not self._has_seen(app, viewer):
                 raise ModuleUnavailable("Gallery history is unavailable.")
-            names = gallery.visible_creators(
+            visible = gallery.visible_artworks(
                 self._scoped_window(window, viewer),
                 self.settings.read().core.preview_ratings,
                 artworks,
             )
-            return self.seen.mark(viewer.owner_id, window.day, names)
+            return self.seen.record(viewer.owner_id, visible, window.day), tuple(
+                ident for ident, _ in visible
+            )
 
     def _decorate_seen(
         self,
@@ -380,8 +382,15 @@ class ModuleRegistry:
         seen = self._seen_set(app, viewer, date.fromisoformat(str(result["day"])))
         cards = result.get("cards")
         if isinstance(cards, list):
+            assert self.seen is not None and viewer is not None and viewer.owner_id is not None
+            seen_art = self.seen.artwork(viewer.owner_id, [int(row["id"]) for row in cards])
             result["cards"] = [
-                {**row, "seen": str(row.get("creator", "")).casefold() in seen} for row in cards
+                {
+                    **row,
+                    "seen": str(row.get("creator", "")).casefold() in seen,
+                    "seenArtwork": row["id"] in seen_art,
+                }
+                for row in cards
             ]
         return result
 
@@ -475,9 +484,16 @@ class ModuleRegistry:
 
                 if audience is None or not audience.required or audience.rules is not None:
                     history.begin(owner, snap.followed, ratings, audience, current, creator)
+            viewed: list[tuple[int, str]] = []
             if action == "seen":
                 for artwork in artworks:
+                    record = history.store.artwork(owner, snap.followed, ratings, audience, artwork)
+                    if record is None or (creator is not None and record["creator"] != creator):
+                        continue
+                    viewed.append((record["id"], record["name"]))
                     history.store.advance(owner, snap.followed, ratings, audience, artwork, creator)
+                if self.seen is not None:
+                    self.seen.record(owner, viewed)
             result = history.store.cards(owner, snap.followed, ratings, audience, offset)
             if creator is not None:
                 result = {
@@ -486,10 +502,23 @@ class ModuleRegistry:
                         owner, snap.followed, ratings, audience, creator, after
                     ),
                 }
-            if not can_media and isinstance(cards := result.get("cards"), list):
+            if isinstance(cards := result.get("cards"), list):
+                seen_art = (
+                    self.seen.artwork(owner, [row["id"] for row in cards])
+                    if self.seen
+                    else frozenset()
+                )
                 for card in cards:
-                    card["hasMedia"] = False
-            return {**result, "personal": personal, **history.status(owner)}
+                    if not can_media:
+                        card["hasMedia"] = False
+                    if self.seen is not None:
+                        card["seenArtwork"] = card["id"] in seen_art
+            return {
+                **result,
+                "personal": personal,
+                **history.status(owner),
+                "viewed": [ident for ident, _ in viewed],
+            }
 
     def history_media(self, app: str, artwork: int, viewer: SessionState) -> tuple[str, str]:
         with self.lock:
@@ -900,6 +929,17 @@ class ModuleRegistry:
             )
             if selected is None:
                 raise ModuleUnavailable("Artwork is unavailable.")
+            selected_id = selected["id"]
+            if (
+                self.seen is not None
+                and viewer is not None
+                and viewer.owner_id is not None
+                and self._has_seen(app, viewer)
+                and isinstance(selected_id, int)
+            ):
+                selected["seenArtwork"] = selected_id in self.seen.artwork(
+                    viewer.owner_id, [selected_id]
+                )
             return selected
 
     def media_source(

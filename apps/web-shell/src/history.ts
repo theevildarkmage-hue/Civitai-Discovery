@@ -1,4 +1,12 @@
-import { watchSeen } from "./gallery-seen";
+import {
+  ArtworkDeck,
+  renderArtworkCard,
+  watchArtworkCovers,
+} from "../../../packages/sdk/src/artwork-card";
+import {
+  viewingPreference,
+  watchSeen,
+} from "../../../packages/sdk/src/viewing-observer";
 
 export type HistoryCard = {
   id: number;
@@ -6,6 +14,7 @@ export type HistoryCard = {
   media_type: "image" | "video";
   hasMedia: boolean;
   complete: boolean;
+  seenArtwork?: boolean;
 };
 
 type HistoryPage = {
@@ -27,6 +36,7 @@ type HistoryPage = {
   seenCount?: number;
   complete?: boolean;
   nextAfter?: number | null;
+  viewed?: number[];
 };
 
 type HistoryCommand = {
@@ -76,6 +86,7 @@ export function renderHistory(
   let current = 0;
   let timer: number | undefined;
   let stopSeen: (() => void) | undefined;
+  let releaseDeck: (() => void) | undefined;
   let searchPoll: number | undefined;
   let searchRevision = 0;
   let activeCreator: number | undefined;
@@ -140,6 +151,7 @@ export function renderHistory(
       );
       if (generation !== current || !section.isConnected) return;
       stopSeen?.();
+      releaseDeck?.();
       tools.replaceChildren();
       cards.replaceChildren();
       controls.replaceChildren();
@@ -192,35 +204,52 @@ export function renderHistory(
           );
           tools.append(button("Reload history", () => void load()));
         }
+        tools.append(viewingPreference(section, "dim"));
         const list = node("div");
-        list.className = "gallery-cards";
+        list.className = "sdk-artwork-grid";
+        const deck = new ArtworkDeck(section);
+        const sources = new Map<HTMLElement, string>();
         const pending = new Map<HTMLElement, number>();
         for (const card of page.cards) {
-          const openArt = button(card.creator, () =>
-            open(card, async () => {
-              await request(selectedPath(), {
-                action: "seen",
-                artworks: [card.id],
-              });
-              await load();
-            }),
+          const rendered = renderArtworkCard(
+            { ...card, works: 1 },
+            {
+              openLabel:
+                activeCreator === undefined
+                  ? `Open oldest unseen work by ${card.creator}`
+                  : `Open artwork ${card.id} by ${card.creator}`,
+              media: (id, cover) =>
+                `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
+              open: () =>
+                open(card, async () => {
+                  await request(selectedPath(), {
+                    action: "seen",
+                    artworks: [card.id],
+                  });
+                  await load();
+                }),
+            },
+            deck,
+            sources,
           );
-          openArt.className = "gallery-card";
-          openArt.setAttribute(
-            "aria-label",
-            activeCreator === undefined
-              ? `Open oldest unseen work by ${card.creator}`
-              : `Open artwork ${card.id} by ${card.creator}`,
-          );
-          openArt.append(
-            node("small", card.media_type === "video" ? "Video" : "Artwork"),
-          );
-          list.append(openArt);
-          pending.set(openArt, card.id);
+          list.append(rendered.element);
+          pending.set(rendered.trigger, card.id);
         }
         if (page.cards.length) cards.append(list);
-        stopSeen = watchSeen(pending, (artworks) =>
-          request(selectedPath(), { action: "seen", artworks }),
+        const releaseCovers = watchArtworkCovers(section, sources);
+        releaseDeck = () => {
+          releaseCovers();
+          deck.dispose();
+        };
+        stopSeen = watchSeen(
+          pending,
+          async (artworks) =>
+            (
+              await request<HistoryPage>(selectedPath(), {
+                action: "seen",
+                artworks,
+              })
+            ).viewed ?? [],
         );
         if (activeCreator !== undefined) {
           if (after !== undefined)
@@ -264,6 +293,7 @@ export function renderHistory(
 
   const refresh = () => {
     stopSeen?.();
+    releaseDeck?.();
     if (section.isConnected && !section.closest("[hidden]")) {
       cards.replaceChildren();
       void load();
@@ -273,6 +303,7 @@ export function renderHistory(
   const observer = new MutationObserver(() => {
     if (section.isConnected) return;
     stopSeen?.();
+    releaseDeck?.();
     window.clearTimeout(timer);
     window.clearTimeout(searchPoll);
     window.removeEventListener("discovery-content-change", refresh);

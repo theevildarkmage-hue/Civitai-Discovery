@@ -114,6 +114,8 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
         card = page.get_by_role("button", name="Open artwork by DailyTotal")
         artist = page.locator(".artist-card", has=card)
+        expect(artist).to_have_attribute("data-sdk-component", "artwork-card")
+        expect(artist).to_have_attribute("data-presentation", "creator")
         inline_newer = artist.get_by_role("button", name="Browse newer artwork")
         inline_older = artist.get_by_role("button", name="Browse older artwork")
         progress = artist.get_by_role("group", name="Artwork carousel positions")

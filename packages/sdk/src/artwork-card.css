@@ -1,0 +1,301 @@
+.artist-card {
+  overflow: hidden;
+  border: 1px solid #4d395e;
+  border-radius: 1rem;
+  background: #171522;
+  color: #faf4ff;
+  box-shadow: 0 0.5rem 1.4rem #07070d46;
+}
+
+.artist-stage {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 4 / 5.6;
+  background: radial-gradient(ellipse at 20% 15%, #472953, #191727 70%);
+}
+
+.artist-stage > .gallery-card {
+  position: absolute;
+  inset: 0;
+  display: block;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.artist-stage > .gallery-card:focus-visible {
+  outline-offset: -4px;
+}
+
+.artist-preview,
+.artist-preview :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.artist-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    0deg,
+    #080711f5 0%,
+    #0b0a136b 20%,
+    transparent 45%,
+    transparent 75%,
+    #0a071644 100%
+  );
+  pointer-events: none;
+}
+
+.artist-kind,
+.artist-identity,
+.artist-stage .seen-badge {
+  position: absolute;
+  z-index: 1;
+}
+
+.artist-kind,
+.artist-stage .seen-badge {
+  top: 0.55rem;
+  left: 0.55rem;
+  padding: 0.22rem 0.55rem;
+  color: #f6ddff;
+  background: #211433ea;
+  border: 1px solid #9056ad;
+  border-radius: 1rem;
+  font-weight: 650;
+  font-size: 0.72rem;
+}
+
+.artist-stage .seen-badge {
+  left: auto;
+  right: 0.5rem;
+}
+
+.artist-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  left: 0.65rem;
+  right: 0.65rem;
+  bottom: 0.65rem;
+}
+
+.artist-initial {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  aspect-ratio: 1;
+  border: 1px solid #d8b5f2;
+  border-radius: 50%;
+  background: #381c53;
+  font-weight: bold;
+}
+
+.artist-identity > span:last-child {
+  min-width: 0;
+}
+.artist-identity :is(strong, small) {
+  display: block;
+}
+.artist-identity strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artist-identity small {
+  color: #e0d7ed;
+  font-size: 0.72rem;
+}
+
+.artist-stage > :is(.artist-prev, .artist-next, .artist-play, .artist-account) {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid #aa76c6;
+  background: #151222ed;
+  color: #fff7ff;
+}
+
+.artist-stage > :is(.artist-prev, .artist-next, .artist-play) {
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.4rem;
+  height: 2.4rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  line-height: 1;
+}
+
+.artist-stage > :is(.artist-prev, .artist-next) {
+  font-size: 1.55rem;
+}
+.artist-prev {
+  left: 0.5rem;
+}
+.artist-next {
+  right: 0.5rem;
+}
+.artist-play {
+  left: 50%;
+  translate: -50% 0;
+}
+.artist-card[data-presentation="artwork"] .artist-play {
+  top: 0.55rem;
+  right: 0.55rem;
+  left: auto;
+  translate: none;
+}
+.artist-stage > button:disabled {
+  opacity: 0.45;
+}
+.artist-stage > .artist-account {
+  top: 0.55rem;
+  right: 0.55rem;
+  min-height: 0;
+  padding: 0.3rem 0.48rem;
+  border-radius: 1rem;
+  font-size: 0.68rem;
+}
+.artist-stage:has(.artist-account:not([hidden])) .seen-badge {
+  top: 2.45rem;
+}
+.artist-error {
+  position: absolute;
+  left: 0.6rem;
+  bottom: 3.2rem;
+  color: #ffe2a5;
+  font-size: 0.74rem;
+}
+
+.artist-progress {
+  display: flex;
+  gap: 0.2rem;
+  padding-inline: 0.6rem;
+  background: #0e0c17;
+}
+.artist-progress > .artist-marker {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.artist-marker::after {
+  content: "";
+  display: block;
+  border-radius: 0.5rem;
+  height: 0.22rem;
+  background: #50445e;
+}
+.artist-marker.current::after,
+.artist-marker:hover::after {
+  background: #d9a1ff;
+}
+.artist-marker:focus-visible {
+  outline: 2px solid #d9a1ff;
+  outline-offset: -2px;
+}
+.artist-stats,
+.artist-footer {
+  position: relative;
+  padding: 0.54rem 0.65rem;
+}
+.artist-reactions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  margin-bottom: 0.22rem;
+}
+.artist-reactions:empty {
+  display: none;
+}
+.artist-stats .gallery-activity {
+  display: block;
+  color: #ffd28d;
+  padding-right: 1.6rem;
+}
+.artist-stats .artist-details {
+  position: absolute;
+  bottom: 0.31rem;
+  right: 0.47rem;
+  min-height: 0;
+  padding: 0.14rem 0.3rem;
+  border: 0;
+  color: #dac9eb;
+  background: transparent;
+}
+.artist-footer {
+  border-top: 1px solid #342b3f;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem;
+  color: #d3c7e2;
+  font-size: 0.69rem;
+}
+.artist-footer a {
+  color: #f0dfff;
+}
+
+:is(
+    [data-viewed-preference="dim"] .artist-card,
+    .artist-card[data-seen-display="dim"]
+  ).is-seen-artwork
+  .artist-preview {
+  opacity: 0.45;
+}
+:is(
+  [data-viewed-preference="hide"] .artist-card,
+  .artist-card[data-seen-display="hide"]
+).is-seen-artwork {
+  display: none;
+}
+.artist-initial {
+  position: relative;
+  overflow: hidden;
+}
+.artist-initial img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.artist-menu {
+  position: absolute;
+  z-index: 2;
+  right: 0.5rem;
+  top: 0.5rem;
+}
+.artist-menu summary,
+.artist-menu-item {
+  border-radius: 0.5rem;
+  background: #161423;
+  color: #f6efff;
+  padding: 0.35rem;
+}
+.artist-menu-item {
+  display: block;
+}
+.sdk-artwork-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.artist-card[data-density="compact"] .artist-stage {
+  aspect-ratio: auto;
+  min-height: 7.25rem;
+}

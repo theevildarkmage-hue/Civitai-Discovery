@@ -3,16 +3,24 @@ const DWELL_MS = 650;
 const INPUT_WINDOW = 3500;
 
 export function watchSeen(
-  nodes: Map<HTMLElement, number>,
-  save: (ids: number[]) => Promise<unknown>,
+  nodes: ReadonlyMap<HTMLElement, number | (() => number)>,
+  save: (ids: number[]) => Promise<readonly number[]>,
 ): () => void {
   if (!nodes.size) return () => undefined;
-  const entered = new Map<HTMLElement, { when: number; top: number }>();
+  const entered = new Map<
+    HTMLElement,
+    { when: number; top: number; id: number }
+  >();
   const pending = new Map<number, HTMLElement>();
   const lifecycle = new AbortController();
   let drivenUntil = 0;
   let timer: number | undefined;
   let active = true;
+
+  function work(node: HTMLElement): number | undefined {
+    const source = nodes.get(node);
+    return typeof source === "function" ? source() : source;
+  }
 
   function intent(event: Event): void {
     if (!event.isTrusted) return;
@@ -37,9 +45,14 @@ export function watchSeen(
     for (const [id] of batch) pending.delete(id);
     if (!active || !batch.length) return;
     try {
-      await save(batch.map(([id]) => id));
+      const accepted = new Set(await save(batch.map(([id]) => id)));
       if (!active) return;
-      for (const [, node] of batch) labelSeen(node);
+      for (const [id, node] of batch) {
+        if (accepted.has(id) && work(node) === id) {
+          labelSeen(node, true);
+          if (typeof nodes.get(node) !== "function") observer.unobserve(node);
+        }
+      }
     } catch {
       // Leave the prior state unchanged. The next visit can independently record it.
     } finally {
@@ -56,14 +69,18 @@ export function watchSeen(
         const node = entry.target as HTMLElement;
         if (!node.isConnected || node.closest("[hidden]") || document.hidden)
           continue;
-        const id = nodes.get(node);
+        const id = work(node);
         if (id === undefined) continue;
         if (
           entry.isIntersecting &&
           entry.intersectionRatio >= 0.5 &&
           !entered.has(node)
         ) {
-          entered.set(node, { when: performance.now(), top: window.scrollY });
+          entered.set(node, {
+            when: performance.now(),
+            top: window.scrollY,
+            id,
+          });
           continue;
         }
         if (entry.isIntersecting) continue;
@@ -72,6 +89,7 @@ export function watchSeen(
         const now = performance.now();
         if (
           !dwell ||
+          dwell.id !== id ||
           now > drivenUntil ||
           now - dwell.when < DWELL_MS ||
           entry.boundingClientRect.bottom > 0 ||
@@ -79,7 +97,6 @@ export function watchSeen(
         )
           continue;
         pending.set(id, node);
-        observer.unobserve(node);
         window.clearTimeout(timer);
         timer = window.setTimeout(() => void flush(), 200);
       }
@@ -87,15 +104,32 @@ export function watchSeen(
     { threshold: [0, 0.5] },
   );
   for (const node of nodes.keys()) observer.observe(node);
+  // A carousel can change artwork without a fresh intersection. Reset the dwell
+  // for that stage rather than attributing a pass to its previous artwork.
+  const cardChanges = new AbortController();
+  for (const [node, resolver] of nodes)
+    if (typeof resolver === "function") {
+      node.addEventListener(
+        "discovery-artwork-changed",
+        () => {
+          entered.delete(node);
+          observer.unobserve(node);
+          observer.observe(node);
+        },
+        { signal: cardChanges.signal },
+      );
+    }
   return () => {
     active = false;
     observer.disconnect();
     lifecycle.abort();
+    cardChanges.abort();
     window.clearTimeout(timer);
   };
 }
 
-export function labelSeen(node: HTMLElement): void {
+export function labelSeen(node: HTMLElement, artwork = false): void {
+  if (artwork) node.closest(".artist-card")?.classList.add("is-seen-artwork");
   if (node.querySelector(".seen-badge")) return;
   const badge = document.createElement("span");
   badge.className = "seen-badge";
@@ -103,4 +137,45 @@ export function labelSeen(node: HTMLElement): void {
   node.append(badge);
   const name = node.getAttribute("aria-label");
   if (name) node.setAttribute("aria-label", `${name}, seen`);
+  node.closest(".artist-card")?.classList.add("is-seen");
+}
+
+export function clearSeen(node: HTMLElement): void {
+  node.closest(".artist-card")?.classList.remove("is-seen-artwork");
+  if (!node.querySelector(".seen-badge")) return;
+  node.querySelector(".seen-badge")?.remove();
+  const name = node.getAttribute("aria-label");
+  if (name?.endsWith(", seen"))
+    node.setAttribute("aria-label", name.slice(0, -6));
+  node.closest(".artist-card")?.classList.remove("is-seen");
+}
+
+export function viewingPreference(
+  root: HTMLElement,
+  initial: "show" | "dim" = "show",
+  allowHide = true,
+): HTMLLabelElement {
+  const label = document.createElement("label");
+  label.className = "viewed-control";
+  label.textContent = "Previously viewed artwork";
+  const select = document.createElement("select");
+  for (const [value, title] of [
+    ["show", "Show viewed"],
+    ["dim", "Dim viewed"],
+    ["hide", "Hide viewed"],
+  ] as const) {
+    if (value === "hide" && !allowHide) continue;
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = title;
+    select.append(option);
+  }
+  select.value = root.dataset.viewedPreference ?? initial;
+  const apply = () => {
+    root.dataset.viewedPreference = select.value;
+  };
+  label.append(select);
+  select.addEventListener("change", apply);
+  apply();
+  return label;
 }

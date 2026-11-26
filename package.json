@@ -7,7 +7,7 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc -p apps/web-shell/tsconfig.json --noEmit",
-    "format:check": "prettier --check apps/web-shell"
+    "format:check": "prettier --check apps/web-shell packages/sdk/src"
   },
   "devDependencies": {
     "prettier": "3.10.1",

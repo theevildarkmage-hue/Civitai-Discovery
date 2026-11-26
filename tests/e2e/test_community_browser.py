@@ -213,6 +213,11 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
         page.screenshot(path=artifact / f"feed-{width}.png", full_page=True)
         card = page.get_by_role("button", name="Open artwork by Aster")
+        expect(
+            page.locator(
+                '[data-sdk-component="artwork-card"][data-presentation="artwork"]', has=card
+            )
+        ).to_be_visible()
         card.click()
         dialog = page.get_by_role("dialog")
         dialog.locator("img").evaluate("(img) => img.decode()")

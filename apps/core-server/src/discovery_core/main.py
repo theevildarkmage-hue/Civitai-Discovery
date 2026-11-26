@@ -475,20 +475,20 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         day: date,
         segment: Segment = "all",
         model: ModelQuery = None,
-    ) -> dict[str, int]:
+    ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Gallery history is unavailable.")
         try:
             update = SeenUpdate.model_validate_json(await bounded_json(request))
-            saved = await run_in_threadpool(
+            saved, ids = await run_in_threadpool(
                 registry.mark_gallery_seen,
                 app_id,
                 GalleryWindow(day, segment, tuple(model or ())),
                 update.artworks,
                 request.state.discovery_viewer,
             )
-            return {"marked": saved}
+            return {"marked": saved, "viewed": ids}
         except ValidationError:
             raise HTTPException(status_code=422, detail="Invalid gallery history update.") from None
         except ModuleUnavailable:

@@ -1,7 +1,8 @@
+import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from discovery_core.gallery_seen import SeenStore
+from discovery_core.gallery_seen import APPLICATION_ID, SeenStore
 from gallery_fixture import DAY
 from social_fixture import OWNER
 
@@ -16,3 +17,25 @@ def test_seen_is_idempotent_persistent_and_owner_and_day_scoped(tmp_path: Path) 
     second = SeenStore(path)
     assert second.names(OWNER, DAY) == frozenset({"one", "two"})
     assert second.names(OWNER, date(2024, 11, 2)) == frozenset()
+
+
+def test_v1_creator_history_upgrades_without_inventing_artwork_views(tmp_path: Path) -> None:
+    path = tmp_path / "seen.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA user_version=1")
+        db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+        db.execute(
+            "CREATE TABLE seen(owner INTEGER NOT NULL, day TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(owner,day,name)) STRICT"
+        )
+        db.execute("INSERT INTO seen VALUES (?,?,?)", (OWNER, DAY.isoformat(), "aster"))
+    store = SeenStore(path)
+    assert store.creators(OWNER, ["Aster", "Birch"]) == {"aster"}
+    assert store.artwork(OWNER, [11, 12]) == set()
+    assert store.record(OWNER, [(11, "Aster"), (11, "ASTER"), (12, "Birch")]) == 2
+    assert store.record(OWNER, [(11, "Aster")]) == 0
+    assert store.names(OWNER, DAY) == {"aster"}
+    assert store.creators(OWNER + 1, ["aster"]) == set()
+    assert store.artwork(OWNER + 1, [11, 12]) == set()
+    reopened = SeenStore(path)
+    assert reopened.artwork(OWNER, [11, 12, 13]) == {11, 12}
+    assert reopened.creators(OWNER, ["ASTER", "Birch"]) == {"aster", "birch"}

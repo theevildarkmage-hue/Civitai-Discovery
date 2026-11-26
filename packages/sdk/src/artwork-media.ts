@@ -1,0 +1,38 @@
+export function localMedia(source?: string): string | undefined {
+  // Only a shell-issued same-origin path can reach a media element.
+  if (!source || !/^\/(?!\/)[^\\\u0000-\u0020]*$/.test(source)) return;
+  return source;
+}
+
+export function createArtworkMedia(
+  kind: "image" | "video",
+  creator: string,
+  path: string,
+): HTMLImageElement | HTMLVideoElement | undefined {
+  const source = localMedia(path);
+  if (!source) return;
+  if (kind === "video") {
+    const player = document.createElement("video");
+    player.controls = true;
+    player.playsInline = true;
+    player.preload = "metadata";
+    player.setAttribute("aria-label", `Video by ${creator}`);
+    player.src = source;
+    return player;
+  }
+  const image = document.createElement("img");
+  image.alt = `Artwork by ${creator}`;
+  image.src = source;
+  return image;
+}
+
+export function releaseArtworkMedia(container: HTMLElement): void {
+  for (const source of container.querySelectorAll("video, img")) {
+    if (source instanceof HTMLVideoElement) {
+      source.pause();
+      source.removeAttribute("src");
+      source.load();
+    } else source.removeAttribute("src");
+  }
+  container.replaceChildren();
+}

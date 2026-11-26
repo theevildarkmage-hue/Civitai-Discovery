@@ -30,6 +30,10 @@ REVIEWED_BINARY = {
     "apps/web-shell/src/discovery-header.png": "987d15db1efa6d3bf37a0150d0f57a35cb782134672c2fea0c9115ffd9eee0ec",
 }
 IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"]([^'"]+)['"]""")
+ARTWORK_DOM = re.compile(
+    r"""(?:className\s*=\s*['"]artist-(?:card|stage|preview|progress)|dataset\.sdkComponent\s*=\s*['"]artwork-card)"""
+)
+TRANSPORT = re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(")
 FORBIDDEN_ALIASES = {
     "discovery_core": "core",
     "@discovery/core": "core",
@@ -99,6 +103,11 @@ def architecture(path: str, source: str) -> list[str]:
         layer = imported_zone(path, target)
         if layer and layer != origin and layer[0] not in APPROVED[origin[0]]:
             violations.append("forbidden dependency direction")
+    if PurePosixPath(path).suffix in SOURCE_EXTENSIONS:
+        if ARTWORK_DOM.search(source) and path != "packages/sdk/src/artwork-card.ts":
+            violations.append("artwork card DOM outside shared SDK")
+        if origin[0] in {"sdk", "module"} and TRANSPORT.search(source):
+            violations.append("unbrokered SDK or module transport")
     return violations
 
 

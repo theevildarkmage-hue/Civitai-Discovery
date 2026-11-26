@@ -10,7 +10,9 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.app_packages import PackageManager
+from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.civitai_gateway import ENDPOINT, ListingGateway
+from discovery_core.gallery_seen import SeenStore
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
@@ -18,7 +20,7 @@ from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import SocialSnapshots
 from discovery_core.time_machine import TimeMachine
 from discovery_core.time_machine_jobs import TimeMachineJobs
-from gallery_fixture import sample_image
+from gallery_fixture import DAY, gallery_fixture, sample_image
 from playwright.sync_api import expect, sync_playwright
 from social_fixture import OWNER, credentials, envelope
 
@@ -33,7 +35,9 @@ def work(ident: int, actor: int, name: str, rating: int = 1) -> dict[str, object
         "username": name,
         "browsingLevel": rating,
         "type": "video" if ident == 2 else "image",
-        "createdAt": f"2025-01-{ident:02}T00:00:00Z",
+        "createdAt": f"2024-11-03T05:00:00.00{ident}Z"
+        if ident in (1, 2)
+        else f"2025-01-{ident:02}T00:00:00Z",
         "url": VIDEO_URL if ident == 2 else IMAGE_URL,
         "stats": {},
     }
@@ -96,6 +100,14 @@ def test_time_machine_primes_independently_and_reloads_progress(
         wire,
         ListingGateway(credentials, engine=relay),
     )
+    shared_views = SeenStore(tmp_path / "viewed.sqlite")
+    archive = gallery_fixture(tmp_path)
+    with archive.write() as db:
+        db.execute("UPDATE metadata SET creator='Aster',thumbnail=? WHERE id=1", (IMAGE_URL,))
+        db.execute(
+            "UPDATE metadata SET creator='Aster',media_type='video',thumbnail=? WHERE id=2",
+            (VIDEO_URL,),
+        )
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as container:
         container.writestr("app.json", Path("modules/time-machine/app.json").read_bytes())
@@ -107,8 +119,10 @@ def test_time_machine_primes_independently_and_reloads_progress(
             services.settings,
             services.recovery,
             lambda _: [],
+            ArchiveGallery(archive),
             social=personal,
             time_machine=history,
+            seen=shared_views,
         )
 
     with (
@@ -138,7 +152,46 @@ def test_time_machine_primes_independently_and_reloads_progress(
         page.get_by_label("Package SHA-256").fill(hashlib.sha256(prebuilt).hexdigest())
         page.get_by_role("button", name="Install or update package").click()
         page.get_by_role("button", name="Enable Time Machine").click()
-        page.get_by_role("button", name="Open Time Machine").click()
+        target = Path("artifacts/p7/time-machine")
+        target.mkdir(parents=True, exist_ok=True)
+        if width != 390:
+            daily = io.BytesIO()
+            with zipfile.ZipFile(daily, "w") as container:
+                container.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
+            gallery_package = daily.getvalue()
+            page.get_by_label("Or choose a .cadapp file").set_input_files(
+                {
+                    "name": "daily-gallery.cadapp",
+                    "mimeType": "application/zip",
+                    "buffer": gallery_package,
+                }
+            )
+            page.get_by_label("Package SHA-256").fill(hashlib.sha256(gallery_package).hexdigest())
+            page.get_by_role("button", name="Install or update package").click()
+            page.get_by_role("button", name="Enable Daily Gallery").click()
+            result = page.request.put(
+                f"{app.url}/api/app-gallery-seen?app_id=daily-gallery&day={DAY.isoformat()}",
+                headers={**app.headers, "Origin": app.url},
+                data={"artworks": [1]},
+            )
+            assert result.ok and result.json()["viewed"] == [1]
+            page.get_by_role("button", name="Open Daily Gallery").click()
+            gallery_artist = page.locator(
+                '[data-sdk-component="artwork-card"][data-presentation="creator"]',
+                has=page.get_by_role("button", name="Open artwork by Aster"),
+            )
+            gallery_artist.get_by_role("button", name="Show artwork 2 of 2").click()
+            expect(
+                gallery_artist.get_by_role("link", name="Open on Civitai", exact=False)
+            ).to_have_attribute("href", "https://civitai.com/images/1")
+            gallery_artist.locator(".artist-preview img").evaluate("(img) => img.decode()")
+            expect(gallery_artist.get_by_text("Seen", exact=True)).to_be_visible()
+            page.screenshot(path=target / f"shared-id-daily-{width}.png")
+            page.get_by_role("navigation").get_by_role(
+                "button", name="Time Machine", exact=True
+            ).click()
+        else:
+            page.get_by_role("button", name="Open Time Machine").click()
         page.get_by_role("button", name="Import Civitai activity").click()
         expect(page.get_by_text("0 of 2 creators prepared.", exact=False)).to_be_visible()
         assert not hits
@@ -149,14 +202,30 @@ def test_time_machine_primes_independently_and_reloads_progress(
         birch = page.get_by_role("button", name="Open oldest unseen work by Birch")
         expect(aster).to_be_visible()
         expect(birch).to_be_visible()
-        target = Path("artifacts/p7/time-machine")
-        target.mkdir(parents=True, exist_ok=True)
+        shared_card = page.locator(
+            '[data-sdk-component="artwork-card"][data-presentation="artwork"]', has=aster
+        )
+        expect(shared_card).to_have_count(1)
+        if width != 390:
+            shared_card.locator(".artist-preview img").evaluate("(img) => img.decode()")
+            expect(aster).to_have_accessible_name("Open oldest unseen work by Aster, seen")
+            expect(shared_card.locator(".artist-preview")).to_have_css("opacity", "0.45")
+            page.screenshot(path=target / f"shared-id-history-{width}.png")
+            viewed = page.get_by_label("Previously viewed artwork")
+            viewed.select_option("hide")
+            expect(shared_card).to_be_hidden()
+            expect(birch).to_be_visible()
+            page.screenshot(path=target / f"viewed-hidden-{width}.png")
+            viewed.select_option("show")
+            expect(shared_card).to_be_visible()
         page.screenshot(path=target / f"walk-{width}.png", full_page=True)
         aster.click()
         modal = page.get_by_role("dialog")
         expect(modal.get_by_text("Collection record 1", exact=False)).to_be_visible()
         modal.get_by_role("button", name="Mark as seen").click()
         expect(modal).not_to_be_visible()
+        assert shared_views.artwork(OWNER, [1, 2, 3]) == {1}
+        assert shared_views.creators(OWNER + 1, ["Aster"]) == set()
         aster.click()
         expect(modal.get_by_text("Collection record 2", exact=False)).to_be_visible()
         player = modal.locator("video")

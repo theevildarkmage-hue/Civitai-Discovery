@@ -1,4 +1,7 @@
-from scripts.guard import examine
+import re
+from collections import Counter
+
+from scripts.guard import ROOT, examine
 
 
 def test_synthetic_secret() -> None:
@@ -21,3 +24,48 @@ def test_private_denylist_and_path() -> None:
     assert examine("status.txt", "only SyntheticIdentifier", ["syntheticidentifier"]) == [
         "private denylist match"
     ]
+
+
+def test_sdk_cannot_call_transport_or_import_shell_or_core() -> None:
+    sdk = "packages/sdk/src/artwork-card.ts"
+    assert examine(sdk, 'fetch("/api/raw");', []) == ["unbrokered SDK or module transport"]
+    for dependency in ("@discovery/web-shell", "@discovery/core", "../../../modules/time-machine"):
+        assert examine(sdk, f'import "{dependency}";', []) == ["forbidden dependency direction"]
+    assert examine("modules/daily-gallery/view.ts", 'card.className = "artist-card";', []) == [
+        "artwork card DOM outside shared SDK"
+    ]
+
+
+def test_all_artwork_blocks_render_the_same_sdk_component() -> None:
+    shell = ROOT / "apps/web-shell/src"
+    for adapter in ("gallery.ts", "history.ts", "community.ts", "apps.ts"):
+        source = (shell / adapter).read_text(encoding="utf-8")
+        assert "packages/sdk/src/artwork-card" in source
+        assert "renderArtworkCard(" in source
+        assert examine(f"apps/web-shell/src/{adapter}", source, []) == []
+
+
+def test_every_requirement_has_exactly_one_primary_layer() -> None:
+    boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
+    approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)
+    for table, file, ids in (
+        (
+            approved.split("## Approved requirement ownership", 1)[1],
+            "Civitai_Discovery_4_Implementation_Playbook.md",
+            r"R\d{2}",
+        ),
+        (
+            parity.split("## Enforcement and acceptance", 1)[0],
+            "docs/V3_FEATURE_PARITY.md",
+            r"[A-Z]\d{2}",
+        ),
+    ):
+        requirements = (ROOT / file).read_text(encoding="utf-8")
+        expected = Counter(re.findall(rf"^\| ({ids}) \|", requirements, re.MULTILINE))
+        mapped = Counter(
+            ident
+            for line in table.splitlines()
+            if line.startswith("| ")
+            for ident in re.findall(rf"\b{ids}\b", line.split("|")[2])
+        )
+        assert expected and mapped == expected

@@ -34,6 +34,9 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R28 | Supabase free-tier resource limits formal design objective; no new central infrastructure without approval. | 0,3,6 | Free-tier budget, identity cache, conditional catalog cache | P3 and P6 local fixtures; hosted checks deferred | LOCAL EVIDENCE |
 | R29 | Core-mediated communication; no hard optional-module dependencies. | 5 | Capability broker and module namespace isolation | P5 package and independent module checks | LOCAL EVIDENCE |
 | R30 | Name Civitai Discovery; unofficial companion; separate clean repo. | 1,10 | README and web shell | P1 brand, browser and privacy evidence | P1 EVIDENCE |
+| R31 | Three layers and mandatory shared artwork cards | 5,7 | [Ownership map](../CORE_MODULE_BOUNDARIES.md); shared SDK card, media and action controls | Architecture negative controls and per-surface Playwright markers | LOCAL EVIDENCE; component integrations still tracked |
+| R32 | Locally persisted, shared creator and artwork viewing history | 4,5,7 | SQLite v2 owner-scoped store and SDK observer and presentation | v1 migration, owner isolation and shared-ID browser run | LOCAL EVIDENCE; persistent display settings open |
+| R33 | Independently verifiable v3 behavior within the three layers | 7 | [Behavior register](../V3_FEATURE_PARITY.md) | Per-row statuses and replay | OPEN |
 
 ## Behavioral parity evidence
 

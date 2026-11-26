@@ -20,3 +20,7 @@ A history block uses history.walk and gallery.personal. It displays an owner-onl
 
 A profile block requires profile.insights and gallery.personal. Its output is bounded owner-only aggregation. Optional suggestions may use gallery.actions after a current provider write grant and an explicit owner choice.
 Community read and contribution are separate capabilities. A Community block requires `community.read`. Its contribution controls also require `community.contribute`, and opt-in media uses `archive.media`. The broker sends fixed operations through the verified Discovery session. Browser modules never receive credentials or provider/CDN URLs. A fixture-verified client is not evidence of authoritative Community service acceptance.
+
+## Shared UI ownership
+
+The public declarative SDK mounts trusted shared components. Use a gallery block for creator carousels, a history block for chronological single works, a community block for recommendation artwork, or an archive block for previews. The host selects the component and supplies an authorized capability. See [the artwork, media and viewing contract](../../docs/CORE_MODULE_BOUNDARIES.md). The renderer is not authority and cannot call the provider directly.

@@ -493,12 +493,12 @@ class ArchiveGallery:
             "position": position,
         }
 
-    def visible_creators(
+    def visible_artworks(
         self,
         window: GalleryWindow,
         ratings: Sequence[str],
         artworks: Sequence[int],
-    ) -> tuple[str, ...]:
+    ) -> tuple[tuple[int, str], ...]:
         day = window.day
         if (
             day is None
@@ -513,9 +513,9 @@ class ArchiveGallery:
         with self.archive.connection() as db:
             window.bind_filters(db)
             return tuple(
-                row[0]
+                (row[0], row[1])
                 for row in db.execute(
-                    f"""SELECT DISTINCT creator FROM metadata WHERE id IN ({ids})
+                    f"""SELECT id,creator FROM metadata WHERE id IN ({ids})
                     AND rating IN ({holes}) AND created_ms>=? AND created_ms<? AND availability='available'
                     AND creator IS NOT NULL AND creator<>'' AND media_type IN ('image','video')
                     AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608

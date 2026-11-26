@@ -1,3 +1,12 @@
+import {
+  ArtworkDeck,
+  renderArtworkCard,
+} from "../../../packages/sdk/src/artwork-card";
+import {
+  openArtworkDialog,
+  renderArtworkDetailMedia,
+} from "../../../packages/sdk/src/artwork-detail";
+
 type Media = "image" | "video";
 type Card = {
   artwork: number;
@@ -87,6 +96,7 @@ export function renderCommunity(
   const endpoint = `/api/app-community?app_id=${encodeURIComponent(app)}`;
   let generation = 0;
   let localFilter = "all";
+  let disposeCards: (() => void) | undefined;
 
   async function execute(path: string, body?: unknown): Promise<State> {
     try {
@@ -101,59 +111,33 @@ export function renderCommunity(
       messages[state.state] ?? "Community is temporarily unavailable.";
   }
 
-  function mediaElement(card: Card, intent?: string) {
+  function mediaSource(card: Card, intent?: string) {
     const url = new URLSearchParams({
       app_id: app,
       community: "true",
       artwork: String(card.artwork),
     });
     if (intent) url.set("intent", intent);
-    const source = `/api/app-media?${url}`;
-    if (card.media === "video") {
-      const video = node("video");
-      video.controls = true;
-      video.preload = "metadata";
-      video.setAttribute("playsinline", "");
-      video.setAttribute(
-        "aria-label",
-        `Video by ${card.creator ?? "Community creator"}`,
-      );
-      video.src = source;
-      return video;
-    }
-    const img = node("img");
-    img.alt = `Artwork by ${card.creator ?? "Community creator"}`;
-    img.src = source;
-    return img;
+    return `/api/app-media?${url}`;
   }
 
-  function dialogFor(title: string, trigger: HTMLButtonElement) {
-    const dialog = node("dialog");
-    dialog.className = "community-dialog";
-    dialog.setAttribute("aria-label", title);
-    const frame = node("div");
-    frame.className = "community-detail";
-    frame.append(
-      node("h4", title),
-      button("Close", () => dialog.close()),
-    );
-    dialog.append(frame);
-    section.append(dialog);
-    dialog.addEventListener(
-      "close",
-      () => {
-        dialog.remove();
-        if (trigger.isConnected) trigger.focus();
-      },
-      { once: true },
-    );
-    dialog.showModal();
-    return { dialog, frame };
+  function previewFor(frame: HTMLElement, card: Card, intent?: string): void {
+    const preview = node("div");
+    frame.append(preview);
+    renderArtworkDetailMedia(preview, {
+      kind: card.media,
+      creator: card.creator ?? "Community creator",
+      media: mediaSource(card, intent),
+    });
   }
 
   function detail(card: Card, report: boolean, trigger: HTMLButtonElement) {
-    const { dialog, frame } = dialogFor(`Artwork by ${card.creator}`, trigger);
-    if (media) frame.append(mediaElement(card));
+    const { dialog, frame } = openArtworkDialog(
+      section,
+      `Artwork by ${card.creator}`,
+      trigger,
+    );
+    if (media) previewFor(frame, card);
     if (report) {
       const label = node("label", "Report reason");
       const picker = node("select");
@@ -214,7 +198,11 @@ export function renderCommunity(
         return;
       }
       const review = result.item;
-      const { dialog, frame } = dialogFor("Review recommendation", verify);
+      const { dialog, frame } = openArtworkDialog(
+        section,
+        "Review recommendation",
+        verify,
+      );
       feedback.textContent = "";
       frame.append(
         node(
@@ -225,7 +213,7 @@ export function renderCommunity(
         ),
       );
       if (media && !result.previewHidden)
-        frame.append(mediaElement(review, result.intent));
+        previewFor(frame, review, result.intent);
       const note = node("p");
       note.setAttribute("role", "status");
       const confirm = button("Submit recommendation", async () => {
@@ -249,6 +237,7 @@ export function renderCommunity(
   async function load(cursor: string | null, notice = "") {
     const version = ++generation;
     status.textContent = "Loading Community…";
+    disposeCards?.();
     controls.replaceChildren();
     browse.replaceChildren();
     contribution.replaceChildren();
@@ -296,26 +285,34 @@ export function renderCommunity(
       ),
     );
     const cards = node("div");
-    cards.className = "community-cards";
+    cards.className = "community-cards sdk-artwork-grid";
+    const deck = new ArtworkDeck(section);
+    disposeCards = () => deck.dispose();
+    const sources = new Map<HTMLElement, string>();
     browse.append(cards);
     function paint() {
       cards.replaceChildren();
       for (const card of state.items ?? []) {
         if (localFilter !== "all" && localFilter !== card.media) continue;
-        const panel = node("article");
-        panel.className = "profile-panel";
-        const action = button(`Open artwork by ${card.creator}`, () =>
-          detail(card, !!state.reporting, action),
+        const rendered = renderArtworkCard(
+          {
+            id: card.artwork,
+            creator: card.creator ?? "Community creator",
+            media_type: card.media,
+            hasMedia: false,
+            works: 1,
+          },
+          {
+            density: "compact",
+            subtitle: card.recommender
+              ? `Recommended by ${card.recommender}`
+              : undefined,
+            open: (_, trigger) => detail(card, !!state.reporting, trigger),
+          },
+          deck,
+          sources,
         );
-        panel.append(
-          node("h5", card.creator),
-          node(
-            "p",
-            `${card.media === "video" ? "Video" : "Image"} · Recommended by ${card.recommender}`,
-          ),
-          action,
-        );
-        cards.append(panel);
+        cards.append(rendered.element);
       }
       if (!cards.childElementCount)
         cards.append(

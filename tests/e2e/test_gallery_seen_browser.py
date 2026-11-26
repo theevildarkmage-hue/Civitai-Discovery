@@ -86,7 +86,9 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
             headers={**app.headers, "Origin": app.url},
             json={"artworks": [7, 8, 9]},
         )
-        assert marks.status_code == 200 and marks.json() == {"marked": 0}
+        assert marks.status_code == 200 and marks.json() == {"marked": 0, "viewed": []}
+        assert store.artwork(OWNER, [4, 7, 8, 9]) == {4}
+        assert store.creators(OWNER, ["newesttie", "RestrictedCreator"]) == {"newesttie"}
 
         page.reload()
         expect(nav.get_by_role("button", name="Daily Gallery", exact=True)).to_have_attribute(

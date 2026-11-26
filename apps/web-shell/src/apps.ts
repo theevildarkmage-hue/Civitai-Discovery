@@ -1,3 +1,9 @@
+import { renderArtworkDetailMedia } from "../../../packages/sdk/src/artwork-detail";
+import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
+import {
+  ArtworkDeck,
+  renderArtworkCard,
+} from "../../../packages/sdk/src/artwork-card";
 type AppRow = {
   id: string;
   name: string;
@@ -63,7 +69,7 @@ const permissionLabels: Record<string, string> = {
     "Read recommendations with your verified Discovery identity",
   "community.contribute": "Submit recommendations and reports when you confirm",
   "history.walk": "Read and remember the oldest work of creators you follow",
-  "gallery.history": "Remember artists you scroll past, on this device",
+  "gallery.history": "Remember creators and artwork you view, on this device",
   "gallery.actions": "Follow creators and set reactions when you choose",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
@@ -131,16 +137,7 @@ export function createAppPanel(
   });
 
   function releaseMedia(): void {
-    for (const source of detailMedia.querySelectorAll("video, img")) {
-      if (source instanceof HTMLVideoElement) {
-        source.pause();
-        source.removeAttribute("src");
-        source.load();
-      } else {
-        source.removeAttribute("src");
-      }
-    }
-    detailMedia.replaceChildren();
+    releaseArtworkMedia(detailMedia);
   }
 
   let detailGeneration = 0;
@@ -248,29 +245,15 @@ export function createAppPanel(
     window?: GalleryWindow,
     customUrl?: string,
   ): void {
-    releaseMedia();
     detailName.textContent = name;
     detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
-    if (!card.hasMedia) return;
-    const url = customUrl ?? galleryMedia(app, card.id, window);
-    const media = card.media_type === "video" ? node("video") : node("img");
-    if (media instanceof HTMLVideoElement) {
-      media.controls = true;
-      media.playsInline = true;
-      media.preload = "metadata";
-      media.setAttribute("aria-label", `Video by ${name}`);
-    } else {
-      media.alt = `Artwork by ${name}`;
-    }
-    media.addEventListener("error", () => {
-      if (details.open && media.isConnected) {
-        detailMedia.replaceChildren(
-          node("p", "This preview is not available."),
-        );
-      }
+    renderArtworkDetailMedia(detailMedia, {
+      kind: card.media_type,
+      creator: name,
+      media: card.hasMedia
+        ? (customUrl ?? galleryMedia(app, card.id, window))
+        : undefined,
     });
-    detailMedia.append(media);
-    media.src = url;
   }
 
   async function load(): Promise<void> {
@@ -428,9 +411,21 @@ export function createAppPanel(
         } else if (block.kind === "archive") {
           const cards = node("div");
           cards.className = "module-cards";
+          const deck = new ArtworkDeck(section);
+          const sources = new Map<HTMLElement, string>();
           for (const card of block.cards) {
             const name = card.creator || "Unknown creator";
-            cards.append(button(name, () => openCard(id, card, name)));
+            const rendered = renderArtworkCard(
+              { ...card, creator: name, works: 1 },
+              {
+                density: "compact",
+                openLabel: name,
+                open: () => openCard(id, card, name),
+              },
+              deck,
+              sources,
+            );
+            cards.append(rendered.element);
           }
           if (!block.cards.length)
             section.append(node("p", "No allowed archive previews."));
