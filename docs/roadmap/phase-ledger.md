@@ -39,3 +39,5 @@ See [P2 phase report](p2-report.md). Advance to P3 identity and service boundary
 R03/R18/R28: preserve identity-only enrollment, stable ID and rotating grants, enforce protected browser sessions, independently verify Edge and DB policy, and test distinct outage/denial behavior. Keep live provider and actual remote registration proof separate.
 
 See [P3 phase report and exact resume action](p3-report.md). Local build, browser, regression and isolated SQL evidence are green. Await authorized live test setup before advancing to P4.
+
+The owner authorized the signed-in Civitai account and Development Supabase. The configured Development project is inactive and its Edge hostname does not resolve. Resume or identify the active Development endpoint, verify the challenge, then run the live browser workflow. Production is not a fallback.
