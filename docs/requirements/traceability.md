@@ -15,7 +15,7 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R09 | Strong official design system with custom module UI allowed. | 5 | — | — | NOT_STARTED |
 | R10 | Independent core/module updates; manual default, configurable auto-update. | 6,9 | — | — | NOT_STARTED |
 | R11 | Stack priorities: maintainability, performance, installation, contributor ease, ecosystem maturity, in that order. | 0 | ADR-0001 | P0 stack comparison | P0 EVIDENCE |
-| R12 | AI-first repo, enforced boundaries and regression protection; privacy and documentation gates. | 1 onward | — | — | NOT_STARTED |
+| R12 | AI-first repo, enforced boundaries and regression protection; privacy and documentation gates. | 1 onward | guards / checks workflow | P1 negative controls | P1 EVIDENCE |
 | R13 | Clean implementation; dedicated migration of local DB and settings. | 8 | — | — | NOT_STARTED |
 | R14 | Parallel development; eventually replace/delete old repo after migration and transition. | 10 | — | — | NOT_STARTED |
 | R15 | Self-contained native installation and module packages; no user-installed language runtimes or build tools. | 6,9 | — | — | NOT_STARTED |
@@ -24,7 +24,7 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R18 | Strict online Civitai requirement; Supabase outage exception for verified users with retries. | 3 | — | — | NOT_STARTED |
 | R19 | Collect all authorized metadata; global presentation filters. | 4–5 | — | — | NOT_STARTED |
 | R20 | Store submissions via Civitai DMs; owner review; hybrid revocation provisional. | 6 | — | — | NOT_STARTED |
-| R21 | Monorepo for core and official apps; independent packages; community template. | 1,5–6 | — | — | NOT_STARTED |
+| R21 | Monorepo for core and official apps; independent packages; community template. | 1,5–6 | monorepo boundary scaffold | P5/P6 independent package pending | IN_PROGRESS |
 | R22 | Replaceable GUI shell; traditional tabs first. | 2,5 | — | — | NOT_STARTED |
 | R23 | Hybrid settings UI; isolated validated namespaces. | 2,5 | — | — | NOT_STARTED |
 | R24 | Hybrid safe recovery; Safe Mode; protect data first. | 2,6,9 | — | — | NOT_STARTED |
@@ -33,4 +33,4 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R27 | Research then production development; targeted validation of high-risk components only. | 0 | ADR-0001 / threat model | P0 report and Windows packaged SQLite probe | P0 EVIDENCE |
 | R28 | Supabase free-tier resource limits formal design objective; no new central infrastructure without approval. | 0,3,6 | Supabase budget | P0 quota model, P3/P6 staging later | DESIGN ONLY |
 | R29 | Core-mediated communication; no hard optional-module dependencies. | 5 | — | — | NOT_STARTED |
-| R30 | Name Civitai Discovery; unofficial companion; separate clean repo. | 1,10 | — | — | NOT_STARTED |
+| R30 | Name Civitai Discovery; unofficial companion; separate clean repo. | 1,10 | README and web shell | P1 brand, browser and privacy evidence | P1 EVIDENCE |
