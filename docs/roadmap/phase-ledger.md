@@ -1,0 +1,23 @@
+# Phase ledger
+
+Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
+
+| Phase | Status | Requirements | Started | Ended / checkpoint |
+|---|---|---|---|---|
+| P0 — Reference and stack | PASSED | R11 R16 R27 R28 | 2026-11-26 | 2026-11-26 / phase completion commit |
+| P1 — Foundation | NOT_STARTED | R12 R21 R30 | — | — |
+| P2 — Core shell | NOT_STARTED | R02 R06 R17 R22 R23 R24 | — | — |
+| P3 — Identity | NOT_STARTED | R03 R18 R28 | — | — |
+| P4 — Data | NOT_STARTED | R05 R07 R08 R19 R25 | — | — |
+| P5 — SDK | NOT_STARTED | R01 R04 R05 R06 R07 R09 R19 R21 R22 R23 R29 | — | — |
+| P6 — App Manager | NOT_STARTED | R01 R04 R05 R06 R10 R15 R20 R26 R28 | — | — |
+| P7 — Official apps | NOT_STARTED | R06 R09 R21 | — | — |
+| P8 — Migration | NOT_STARTED | R13 R25 | — | — |
+| P9 — Distribution | NOT_STARTED | R02 R10 R15 R16 R17 R24 | — | — |
+| P10 — Transition | NOT_STARTED | R14 R30 | — | — |
+
+## P0 working plan
+
+Pin main and stable, review provenance, inventory from exported sources, characterize parity and validate baseline workflows. Compare stack and quota constraints. Use the pinned legacy synthetic harness with a disposable profile, desktop and tablet browser evidence, and record limitations. No production or published artifacts.
+
+P0 evidence and reproduction are in [the phase report](p0-report.md). Advance to P1 governance and the real health shell smoke.
