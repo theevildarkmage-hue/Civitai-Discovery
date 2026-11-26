@@ -36,6 +36,7 @@ Approved product decisions outrank proposed implementation details. Latest expli
 6. Review each phase before closing from distinct architecture, security, QA and end-user perspectives. Look deliberately for architectural violations, leakage, regression, missing workflows and UX defects.
 7. Maintain auditable project status tied to reproducible tests, screenshots and clearly labeled external verification. Never claim feature completion without supporting evidence.
 8. Fix independently resolvable defects before advancing and escalate only genuine external prerequisites, actions needing authority or material requirement choices. Do not require the owner to discover basic functional defects.
+9. Use the [v3 feature parity register](docs/V3_FEATURE_PARITY.md) as a mandatory input for any overlapping behavior. Maintain behavioral acceptance, source and regression references, actual browser evidence, and approved reasons for differences. Do not close P7 while any applicable parity row remains unverified.
 
 ## 2. Reference implementation and preservation plan
 

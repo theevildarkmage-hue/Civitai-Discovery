@@ -34,3 +34,7 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R28 | Supabase free-tier resource limits formal design objective; no new central infrastructure without approval. | 0,3,6 | Free-tier budget, identity cache, conditional catalog cache | P3 and P6 local fixtures; hosted checks deferred | LOCAL EVIDENCE |
 | R29 | Core-mediated communication; no hard optional-module dependencies. | 5 | Capability broker and module namespace isolation | P5 package and independent module checks | LOCAL EVIDENCE |
 | R30 | Name Civitai Discovery; unofficial companion; separate clean repo. | 1,10 | README and web shell | P1 brand, browser and privacy evidence | P1 EVIDENCE |
+
+## Behavioral parity evidence
+
+For overlapping v3 functionality, use the [feature and control register](../V3_FEATURE_PARITY.md). A passed v4 module test is not evidence for a legacy behavior it did not exercise.

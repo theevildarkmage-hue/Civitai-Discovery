@@ -72,6 +72,8 @@ See the [P6 report](p6-report.md) for the signed catalog, installer, browser val
 
 ## P7 working plan and evidence
 
+The [v3 behavioral parity register](../V3_FEATURE_PARITY.md) now owns the granular parity gate. Local browser evidence does not close P7. Refer to its verification section for current results and the next work.
+
 See the [P7 interim parity matrix](p7-report.md) and the [Community handoff](p7-community-handoff.md). Daily Gallery, Time Machine and My Profile have local feature evidence. Community implementation and hosted acceptance remain open.
 
 The artist-first design checkpoint keeps P7 open. It adds the v4 workspace tabs and v3-style Daily Gallery while preserving app permissions and media boundaries. See [ADR-0014](../decisions/ADR-0014-artist-first-workspace.md) for the isolated read-only archive preview.

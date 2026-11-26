@@ -1,5 +1,7 @@
 # Legacy parity register
 
+The canonical behavior, control, and acceptance inventory is [V3_FEATURE_PARITY.md](../V3_FEATURE_PARITY.md). This document preserves P0 architecture findings, not current feature completion status.
+
 Reference: v3.0.2 tag object d6e016b20f8b66e3a32f9256502737db2bf51011 peels to 6a4f87afa32cd92d824c54a5af802fdf2d01350b, also remote main and local reference HEAD. No release/main tree differences at lookup. All paths below refer to that revision. Use Git export rather than importing history, reading local profiles or applying changes. The legacy MIT terms permit reuse with the original notice for substantial portions. Any later port must record provenance and retain that notice. PyInstaller, Pillow, pystray, cryptography, cffi, pycparser and packaged license notices are not inherited automatically. No legacy code has been embedded in runtime.
 
 Inventory run counted 45 discovery files, 239 test-tree files, 47 static files, 37 Supabase files, 53 scripts and one CI workflow. Generated inventory names 73 API path literals and 37 SQLite table declarations from services. These are source-text inventory counts rather than runtime route or unique schema counts. See artifacts/p0/reference/run-04/inventory.json. The API spans auth, settings, archive status/calendar/day/artist/image/capture, Time Machine, profile, collection/social writes, Community and updater operations. Studio and test-only routes are not parity requirements.
