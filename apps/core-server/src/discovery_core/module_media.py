@@ -9,6 +9,7 @@ import httpx
 
 from .archive import approved_preview
 
+MAX_COVER = 256 * 1024
 MAX_RANGE = 2 * 1024 * 1024
 MAX_ASSET = 32 * 1024 * 1024
 MAX_FULL = 8 * 1024 * 1024
@@ -66,11 +67,19 @@ class MediaRelay:
         self.transport = transport
         self.admission = threading.Lock()
         self.active: set[str] = set()
+        self.cover_active = False
+        self.cover_starts: list[float] = []
         self.starts: dict[str, list[float]] = {}
 
-    def read(self, app: str, source: str, kind: str, header: str | None) -> MediaResult:
+    def read(
+        self, app: str, source: str, kind: str, header: str | None, cover: bool = False
+    ) -> MediaResult:
         if approved_preview(source) != source or kind not in ("image", "video"):
             raise MediaError(404)
+        if cover:
+            if kind != "image" or header is not None:
+                raise MediaError(416)
+            return self._cover(source)
         requested = clip_range(header, kind)
         with self.admission:
             now = time.monotonic()
@@ -80,7 +89,7 @@ class MediaRelay:
                 if stamps and now - stamps[-1] < 10
             }
             stamps = self.starts.setdefault(app, [])
-            if app in self.active or len(self.active) >= 2 or len(stamps) >= 12:
+            if app in self.active or len(self.active) + self.cover_active >= 2 or len(stamps) >= 12:
                 raise MediaError(429)
             stamps.append(now)
             self.active.add(app)
@@ -90,7 +99,23 @@ class MediaRelay:
             with self.admission:
                 self.active.remove(app)
 
-    def _fetch(self, source: str, kind: str, requested: tuple[int, int] | None) -> MediaResult:
+    def _cover(self, source: str) -> MediaResult:
+        with self.admission:
+            now = time.monotonic()
+            self.cover_starts = [stamp for stamp in self.cover_starts if now - stamp < 10]
+            if self.cover_active or len(self.active) >= 2 or len(self.cover_starts) >= 12:
+                raise MediaError(429)
+            self.cover_starts.append(now)
+            self.cover_active = True
+        try:
+            return self._fetch(source, "image", None, cover=True)
+        finally:
+            with self.admission:
+                self.cover_active = False
+
+    def _fetch(
+        self, source: str, kind: str, requested: tuple[int, int] | None, *, cover: bool = False
+    ) -> MediaResult:
         allowed = VIDEOS if kind == "video" else IMAGES
         headers = {"Accept": ", ".join(sorted(allowed)), "Accept-Encoding": "identity"}
         if requested is not None:
@@ -123,6 +148,8 @@ class MediaRelay:
                     None,
                     None,
                 )
+                if cover:
+                    cap = MAX_COVER
                 if response.status_code == 206:
                     returned = response.headers.get("Content-Range")
                     part = CONTENT_RANGE.fullmatch(returned or "")

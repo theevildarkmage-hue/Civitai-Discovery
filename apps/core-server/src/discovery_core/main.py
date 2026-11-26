@@ -270,18 +270,21 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         artwork: int,
         day: date | None = None,
         segment: Segment = "all",
+        cover: bool = False,
     ) -> Response:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or not 0 < artwork < 2**63 or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="App media is unavailable.")
         window = GalleryWindow(day, segment) if day is not None else None
+        if cover and window is None:
+            raise HTTPException(status_code=404, detail="App media is unavailable.")
         try:
             source = await run_in_threadpool(registry.media_source, app_id, artwork, window)
             ranges = request.headers.getlist("range")
             if len(ranges) > 1:
                 raise MediaError(416)
             asset = await run_in_threadpool(
-                relay.read, app_id, *source, ranges[0] if ranges else None
+                relay.read, app_id, *source, ranges[0] if ranges else None, cover
             )
             if (
                 not (await session(request)).authenticated

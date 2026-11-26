@@ -7,7 +7,7 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.main import LocalServices
-from discovery_core.module_media import MAX_FULL, MAX_RANGE, MediaError, MediaRelay
+from discovery_core.module_media import MAX_COVER, MAX_FULL, MAX_RANGE, MediaError, MediaRelay
 from discovery_core.modules import ModuleRegistry
 
 URL = "https://image.civitai.com/synthetic/sample.webm"
@@ -67,6 +67,43 @@ def test_media_rejects_nonconforming_responses(response: httpx.Response, status:
     with pytest.raises(MediaError) as error:
         relay.read("field-notes", URL, "video", "bytes=0-")
     assert error.value.status == status
+
+
+def test_gallery_cover_relay_keeps_a_separate_bounded_reservation() -> None:
+    large = "https://image.civitai.com/synthetic/large.png"
+    small = "https://image.civitai.com/synthetic/small.png"
+    signature = bytes.fromhex("89504e470d0a1a0a")
+    arrival, release = Event(), Event()
+
+    def api(request: httpx.Request) -> httpx.Response:
+        assert "authorization" not in request.headers and "cookie" not in request.headers
+        if str(request.url) == large:
+            arrival.set()
+            assert release.wait(timeout=4)
+            content = signature + b"x" * MAX_COVER
+        else:
+            assert str(request.url) == small
+            content = signature
+        return httpx.Response(200, content=content, headers={"Content-Type": "image/png"})
+
+    relay = MediaRelay(httpx.MockTransport(api))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(relay.read, "daily-gallery", large, "image", None, True)
+        try:
+            assert arrival.wait(timeout=4)
+            assert relay.read("daily-gallery", small, "image", None).body == signature
+            with pytest.raises(MediaError) as busy:
+                relay.read("other-gallery", small, "image", None, cover=True)
+            assert busy.value.status == 429
+        finally:
+            release.set()
+        with pytest.raises(MediaError) as oversized:
+            pending.result(timeout=4)
+        assert oversized.value.status == 413
+    assert relay.read("daily-gallery", small, "image", None, cover=True).body == signature
+    with pytest.raises(MediaError) as video:
+        relay.read("daily-gallery", small, "video", None, cover=True)
+    assert video.value.status == 416
 
 
 def test_media_rechecks_filters_and_activation_after_network(tmp_path: Path) -> None:

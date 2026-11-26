@@ -1,5 +1,7 @@
+import base64
 import hashlib
 import io
+import re
 import struct
 import zipfile
 import zlib
@@ -14,7 +16,7 @@ from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
-from gallery_fixture import CDN, DAY, gallery_fixture
+from gallery_fixture import CDN, DAY, VIDEO, gallery_fixture
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -46,10 +48,13 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         content.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
     package = payload.getvalue()
     pixels = sample_image()
+    video_bytes = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_text())
 
     def upstream(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == CDN
         assert "authorization" not in request.headers and "cookie" not in request.headers
+        if str(request.url) == VIDEO:
+            return httpx.Response(200, content=video_bytes, headers={"Content-Type": "video/webm"})
+        assert str(request.url) == CDN
         return httpx.Response(200, content=pixels, headers={"Content-Type": "image/png"})
 
     def registry(services: LocalServices) -> ModuleRegistry:
@@ -78,7 +83,14 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         )
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
-        page.on("requestfailed", lambda req: errors.append(req.url))
+        page.on(
+            "requestfailed",
+            lambda req: (
+                errors.append(req.url)
+                if not (req.failure == "net::ERR_ABORTED" and "cover=true" in req.url)
+                else None
+            ),
+        )
         page.goto(app.url)
         manager = page.get_by_role("navigation").get_by_role("button", name="App Manager")
         manager.click()
@@ -102,6 +114,9 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         )
         expect(page.get_by_text("120 reactions · 2 works")).to_be_visible()
         expect(page.get_by_label("Archive date")).to_have_value(DAY.isoformat())
+        cover = page.locator(".gallery-card").first.locator("img")
+        expect(cover).to_have_attribute("src", re.compile(r"cover=true$"))
+        cover.evaluate("(img) => img.decode()")
 
         artifact = Path("artifacts/p7/daily-gallery")
         artifact.mkdir(parents=True, exist_ok=True)
@@ -135,7 +150,16 @@ def test_daily_gallery_popular_on_owned_browser(tmp_path: Path, width: int, heig
         expect(card).to_be_visible()
         page.get_by_label("Chicago time").select_option("evening")
         page.get_by_role("button", name="Show artists").click()
-        expect(page.get_by_role("button", name="Open artwork by EveningCreator")).to_be_visible()
+        video_card = page.get_by_role("button", name="Open artwork by EveningCreator")
+        expect(video_card).to_be_visible()
+        expect(video_card.get_by_text("Video", exact=True)).to_be_visible()
+        video_card.click()
+        player = dialog.locator("video")
+        player.evaluate("(v) => v.play()")
+        page.wait_for_function("document.querySelector('#app-detail-media video')?.currentTime > 0")
+        page.screenshot(path=artifact / f"video-{width}.png")
+        page.keyboard.press("Escape")
+        expect(player).to_have_count(0)
         expect(card).to_have_count(0)
         page.get_by_label("Archive date").fill("2024-11-04")
         page.get_by_role("button", name="Show artists").click()

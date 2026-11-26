@@ -11,3 +11,4 @@
 - P5: verified the scoped module SDK, durable summary jobs and bounded media relay.
 - P6: added prebuilt app installs, signed catalog review, staged updates, rollback and optional removal of retained preferences. Hosted catalog validation remains deferred.
 - P7 checkpoint: added Daily Gallery Popular as an independent app, with day filters, creator paging and mediated artwork navigation. Other official app features remain in progress.
+- P7 checkpoint: added viewport-loaded image covers and verified video playback in Daily Gallery.

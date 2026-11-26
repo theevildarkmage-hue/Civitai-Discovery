@@ -5,6 +5,7 @@ from discovery_core.archive import UPSERT, Archive, Artwork, Window
 
 DAY = date(2024, 11, 3)
 CDN = "https://image.civitai.com/fixture/sample.png"
+VIDEO = "https://image.civitai.com/fixture/sample.webm"
 
 
 def gallery_fixture(root: Path) -> Archive:
@@ -57,9 +58,9 @@ def gallery_fixture(root: Path) -> Archive:
             5,
             evening.start_ms,
             "EveningCreator",
-            media_type="image",
+            media_type="video",
             rating=1,
-            thumbnail=CDN,
+            thumbnail=VIDEO,
             availability="available",
             reactions=5,
         ),
