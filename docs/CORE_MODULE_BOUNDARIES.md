@@ -10,6 +10,10 @@ The platform has three ownership layers. The browser shell is the trusted delive
 
 Allowed dependency direction in source is module → public SDK/contracts, SDK → contracts, and core → contracts. The host imports SDK to mount blocks and calls core only through its browser API. Core permission checks, rather than SDK checks or an import regex, provide the actual runtime security boundary. The public declaration entry remains `packages/sdk/v1.d.ts`; reusable host-rendered components live under `packages/sdk/src`. Shared device-local services remain available without optional modules installed.
 
+Core owns the private account activity scan, transactional cursor and immutable completed generation. Profile, Daily Gallery and recommendation preparation share scoped projections from that generation. Neither the SDK nor installed packages can access staged pages, the journal, credentials or other account data. See [ADR-0047](decisions/ADR-0047-publish-profile-activity-by-generation.md).
+
+The owned loopback launcher handles process shutdown. Settings uses the shared confirmation UI through the trusted shell. The optional Windows notification area controls only the server instance that created it. No installed module capability can stop the server or register a tray command. See [ADR-0048](decisions/ADR-0048-keep-windows-tray-on-the-owned-runtime.md).
+
 ## Shared artwork contract
 
 - `renderArtworkCard` receives typed artwork, optional stats/recommendation/creator information, and callbacks for media, navigation and detail opening. The creator presentation accepts a scoped carousel callback. The single-work presentation does not get one and does not invent an artwork count or reaction total.
