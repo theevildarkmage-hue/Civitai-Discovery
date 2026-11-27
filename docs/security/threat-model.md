@@ -1,6 +1,6 @@
 # Threat model
 
-Status: P0 design baseline. Tests are required in the listed phases and not yet claimed.
+Status: P0 boundary model with local Foundation evidence in the [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md). This model does not certify hosted Supabase, physical devices, or a public deployment.
 
 | Boundary | Assets / failure | Controls to verify | Gate |
 |---|---|---|---|

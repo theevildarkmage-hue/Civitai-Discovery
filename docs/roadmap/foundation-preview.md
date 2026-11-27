@@ -1,6 +1,6 @@
 # Foundation Preview readiness
 
-Status: D11 live-verified. Final assembled Foundation Preview and repository audit verification is in progress.
+Status: Foundation Preview passed its local sign-off and is ready for independent review. Hosted Supabase remains deferred and publication is not authorized.
 
 ## Persistent goal
 
@@ -18,7 +18,7 @@ The review candidate must run as the actual built application. Keep test transpo
 | Shell | Icon launcher, dynamic active tabs, account avatar and menu, no redundant routes in the primary tab row, full-width gallery. Desktop and tablet at both themes. | Implemented. Provider avatar protocol and delivery are exercised by the OAuth test with isolated transport. Not live-account verified here. |
 | Behavioral parity | Every applicable row in the parity register has disposition and reproducible evidence. Independent local behavior is implemented and verified even if a hosted test is deferred. | 81 passed. D11's consented provider read passed. M07 remains the approved deferral. |
 | Security | No production auth bypass, module boundary and scope negatives, media revalidation, exactly scoped storage/history, account revocation behavior. | Audit and corrections are in the [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md). Independent review is distinct. |
-| Functional review | Reproducible install, start, empty/failure/normal flows, desktop/tablet browser, expected telemetry and network, reviewable screenshots. | The final committed candidate must pass the nine-stage and unchanged visual checks again. |
+| Functional review | Reproducible install, start, empty/failure/normal flows, desktop/tablet browser, expected telemetry and network, reviewable screenshots. | Candidate `7f6bf50`: all nine stages, 502 tests, and all eight unchanged visual references passed. |
 
 ## Checkpoints and review artifacts
 
@@ -161,7 +161,7 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 ## Continuation point
 
-The owner authorized D11 and the live read passed. The normalized live contract, retained verified mirror and fixture-backed persistence and policy evidence are documented in the [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md). The final candidate includes the new privacy checks and D11 persistence regression. Read the complete bounded and unchanged reference receipts before sign-off. Do not contact hosted Supabase or configure publication without separate authorization.
+The owner authorized D11 and the live read passed. The normalized live contract, retained verified mirror, fixture-backed persistence and privacy audit are documented in the [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md). Candidate `7f6bf50` passed all 502 automated tests in `run-3ptmeusx` and all eight unchanged visual references in `run-_0cvqqab`. The next step is independent review of that candidate. Do not contact hosted Supabase or configure publication without separate authorization.
 
 ### Historical acceptance plan
 

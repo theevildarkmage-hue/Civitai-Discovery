@@ -1,15 +1,15 @@
 # Foundation Preview independent-review handoff
 
-This handoff documents the locally verified baseline and the reproducible review procedure. D11 is now live-verified. The [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) is authoritative for final sign-off receipts, and the [parity register](../V3_FEATURE_PARITY.md) documents requirement-level evidence.
+This handoff documents the locally signed-off candidate and the reproducible review procedure. D11 is live-verified. The [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) is authoritative for the evidence and publication restrictions. The [parity register](../V3_FEATURE_PARITY.md) documents each requirement.
 
 ## Candidate and evidence
 
-The prior local baseline `b8af41a7b05b636828073b446c9a2c67228aa7dc` passed all local gates before D11 live acceptance. The current register records **81 passed, zero partial, zero failed, one blocked, and zero unimplemented**. M07, hosted Supabase, is the only approved deferral. The final assembled suite result is recorded separately in the audit. Production remained untouched and no remote was created or used.
+Candidate `7f6bf50f9c6fbf1491780e865833e91e070985e9` records **81 passed, zero partial, zero failed, one blocked, and zero unimplemented**. M07, hosted Supabase, is the only approved deferral. Production remained untouched and no remote was created or used.
 
 | Gate | Evidence at this checkpoint |
 | --- | --- |
-| Full regression, architecture and security | `artifacts/verification/run-0_tg5kuo` passed all nine stages on `b8af41a`, with **486 tests passed** in 14 minutes 12 seconds of pytest time. The other stages covered the privacy and architecture guard, parity tracker, Python formatting, lint and types, browser formatting and types, and the production browser bundle. The watchdog and pointer-interruption regression cases passed in that same run. |
-| Exact visual regression | Bounded comparison `run-cuuzk3fy` passed all **8 original references** immediately after the full suite, without a recapture or tolerance adjustment. The canonical evidence is under `artifacts/foundation/visual-b8af41a`. It is byte-identical to the separately inspected dark/light desktop/tablet set. Prior rendering-drift receipts and their amplified images are retained. |
+| Full regression, architecture and security | `artifacts/verification/run-3ptmeusx` passed all nine stages on `7f6bf50`, with **502 tests passed** in 14 minutes 25 seconds of pytest time. The other stages covered the privacy and architecture guard, parity tracker, Python formatting, lint and types, browser formatting and types, and the production browser bundle. |
+| Exact visual regression | Bounded comparison `run-_0cvqqab` passed all **8 original references** for the same build after isolated recapture. The inspected exact evidence is under `artifacts/pre-github-audit/visual-exact`. The first rendering-drift receipt is retained, and no references or tolerances changed. |
 | Responsive browser behavior | The integrated Storage and Daily Gallery migration drove the real signed-in shell and package on desktop dark and tablet light. Review captures are under `artifacts/foundation/legacy-personal/worktree/artifacts/foundation/legacy-viewing-browser`. The main Gallery cases use production build assets at both resolutions in both themes. |
 | Live boundaries | The actual application completed Civitai browser OAuth and displayed enrollment pending without contacting Supabase. D11 separately passed a consented minimal-grant provider read. The [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) records the redacted results and fixture persistence evidence. Neither verifies hosted enrollment or Community authority. |
 
