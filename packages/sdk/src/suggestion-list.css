@@ -1,0 +1,29 @@
+[data-sdk-component="suggestion-list"] {
+  position: absolute;
+  z-index: 4;
+  inline-size: min(100%, 24rem);
+  max-block-size: min(19rem, 35vh);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--panel);
+  box-shadow: 0 0.5rem 1rem #05040e45;
+}
+
+[data-sdk-component="suggestion-list"] > [role="option"] {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.1rem 0.6rem;
+  min-block-size: 2.75rem;
+  padding: 0.62rem 0.75rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+[data-sdk-component="suggestion-list"] > [role="option"][aria-selected="true"],
+[data-sdk-component="suggestion-list"] > [role="option"]:hover {
+  background: var(--accent);
+  color: var(--accent-text);
+}

@@ -173,6 +173,12 @@ export function createAppPanel(
   const feedback = document.getElementById("app-feedback")!;
   let generation = 0;
   const galleryPositions = new Map<string, GalleryPosition>();
+  const historySelections = new Map<string, number>();
+  const historyDisposers = new Set<() => void>();
+  function retireHistory() {
+    for (const dispose of historyDisposers) dispose();
+    historyDisposers.clear();
+  }
   let captureGallery:
     { id: string; position: () => GalleryPosition | undefined } | undefined;
   function saveGallery() {
@@ -388,6 +394,7 @@ export function createAppPanel(
 
   async function load(): Promise<void> {
     saveGallery();
+    retireHistory();
     const current = ++generation;
     active();
     list.hidden = false;
@@ -473,6 +480,7 @@ export function createAppPanel(
 
   async function open(id: string): Promise<void> {
     saveGallery();
+    retireHistory();
     const current = ++generation;
     try {
       const state = await request<Screen>(
@@ -513,7 +521,7 @@ export function createAppPanel(
           ),
         );
       }
-      for (const block of state.screen) {
+      for (const [index, block] of state.screen.entries()) {
         const section = node("section");
         section.className = "module-block";
         section.append(node("h4", block.title));
@@ -596,35 +604,51 @@ export function createAppPanel(
               : undefined,
           );
         } else if (block.kind === "history") {
-          renderHistory(
-            section,
-            id,
-            block.card_metadata === true,
-            request,
-            (card, mark, unavailable, update, exclusion) =>
-              openHistory(
-                id,
-                card,
-                mark,
-                block.social_actions,
-                unavailable,
-                block.artwork_details === true,
-                update,
-                exclusion,
-              ),
-            {
-              collections: block.collection_actions === true,
-              hideArtist:
-                block.hide_artist === true ? onContentChanged : undefined,
-            },
-            block.social_actions
-              ? (artwork, ...command) =>
-                  reactToArtwork(id, artwork, undefined, request, ...command)
-              : undefined,
-            block.social_actions
-              ? (artwork, desired) =>
-                  followArtworkCreator(id, artwork, undefined, request, desired)
-              : undefined,
+          const key = `${id}:${index}`;
+          historyDisposers.add(
+            renderHistory(
+              section,
+              id,
+              block.card_metadata === true,
+              request,
+              (card, mark, unavailable, update, exclusion) =>
+                openHistory(
+                  id,
+                  card,
+                  mark,
+                  block.social_actions,
+                  unavailable,
+                  block.artwork_details === true,
+                  update,
+                  exclusion,
+                ),
+              {
+                collections: block.collection_actions === true,
+                hideArtist:
+                  block.hide_artist === true ? onContentChanged : undefined,
+              },
+              block.social_actions
+                ? (artwork, ...command) =>
+                    reactToArtwork(id, artwork, undefined, request, ...command)
+                : undefined,
+              block.social_actions
+                ? (artwork, desired) =>
+                    followArtworkCreator(
+                      id,
+                      artwork,
+                      undefined,
+                      request,
+                      desired,
+                    )
+                : undefined,
+              {
+                creator: historySelections.get(key),
+                update: (creator) => {
+                  if (creator === undefined) historySelections.delete(key);
+                  else historySelections.set(key, creator);
+                },
+              },
+            ),
           );
         } else if (block.kind === "archive") {
           const cards = node("div");
@@ -701,6 +725,7 @@ export function createAppPanel(
     open,
     leave: () => {
       saveGallery();
+      retireHistory();
       ++generation;
       surface.replaceChildren();
       surface.hidden = true;

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import json
+import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,11 +31,12 @@ from discovery_core.social_snapshots import SocialSnapshots
 from discovery_core.time_machine import TimeMachine
 from discovery_core.time_machine_jobs import TimeMachineJobs
 from gallery_fixture import CDN, DAY, gallery_fixture, sample_image
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Route, expect, sync_playwright
 from social_fixture import OWNER, credentials, envelope
 
 VIDEO_URL = "https://image.civitai.com/fixture/oldest.webm"
 IMAGE_URL = "https://image.civitai.com/fixture/oldest.png"
+RATED_URL = "https://image.civitai.com/fixture/rating-sample.png"
 
 
 def work(ident: int, actor: int, name: str, rating: int = 1) -> dict[str, object]:
@@ -47,7 +49,7 @@ def work(ident: int, actor: int, name: str, rating: int = 1) -> dict[str, object
         "createdAt": f"2024-11-03T05:00:00.00{ident}Z"
         if ident in (1, 2)
         else f"2025-01-{ident:02}T00:00:00Z",
-        "url": VIDEO_URL if ident == 2 else IMAGE_URL,
+        "url": VIDEO_URL if ident == 2 else RATED_URL if ident == 3 else IMAGE_URL,
         "stats": {},
     }
 
@@ -64,6 +66,8 @@ def test_time_machine_primes_independently_and_reloads_progress(
     name_reads: list[str] = []
     reaction_reads: list[tuple[int, ...]] = []
     missing_reads: list[str] = []
+    relayed: list[str] = []
+    media_clock = [1.0]
     collection_writes: list[object] = []
     hide_writes: list[object] = []
     hidden_artist = False
@@ -179,6 +183,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
 
     def media(request: httpx.Request) -> httpx.Response:
         assert "authorization" not in request.headers and "cookie" not in request.headers
+        relayed.append(str(request.url))
         if str(request.url) == VIDEO_URL:
             return httpx.Response(200, content=video, headers={"Content-Type": "video/webm"})
         if confirmed_missing and str(request.url) in (
@@ -187,7 +192,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
         ):
             missing_reads.append(str(request.url))
             return httpx.Response(410)
-        assert str(request.url) in (IMAGE_URL, CDN)
+        assert str(request.url) in (IMAGE_URL, CDN, RATED_URL)
         return httpx.Response(200, content=sample_image(), headers={"Content-Type": "image/png"})
 
     relay = httpx.MockTransport(upstream)
@@ -249,7 +254,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
             fixture_collection_grants=lambda: (menus, menus),
             module_factory=registry,
             package_factory=lambda reg: PackageManager(tmp_path, reg),
-            media=MediaRelay(httpx.MockTransport(media)),
+            media=MediaRelay(httpx.MockTransport(media), lambda: time.monotonic() + media_clock[0]),
         ) as app,
         sync_playwright() as playwright,
     ):
@@ -258,6 +263,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
             viewport={"width": width, "height": height},
             extra_http_headers=app.headers,
             reduced_motion="reduce",
+            color_scheme="dark" if width == 1440 else "light",
         )
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
@@ -364,7 +370,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
                 page.emulate_media(reduced_motion="reduce")
                 expect(page.locator(".artist-preview video")).to_have_count(0)
             page.get_by_label("Find a followed creator").fill("ast")
-            page.get_by_role("button", name="Open history for Aster").click()
+            page.get_by_role("option", name="Aster", exact=False).click()
             expect(page.get_by_role("button", name="Open artwork 1 by Aster")).to_have_count(0)
             expect(page.get_by_text("0 of 1 known works seen.", exact=False)).to_be_visible()
             page.get_by_role("button", name="Open artwork 2 by Aster").click()
@@ -474,8 +480,23 @@ def test_time_machine_primes_independently_and_reloads_progress(
         assert hits == [(451, None), (452, None)]
         page.keyboard.press("Escape")
         find = page.get_by_label("Find a followed creator")
-        find.fill("ast")
-        page.get_by_role("button", name="Open history for Aster").click()
+        find.fill("R")
+        options = page.get_by_role("listbox").get_by_role("option")
+        expect(options).to_have_text(["Aster1 of 2 so far seen", "Birch0 of 1 seen"])
+        find.press("ArrowUp")
+        expect(options.nth(1)).to_have_attribute("aria-selected", "true")
+        find.press("ArrowDown")
+        expect(options.first).to_have_attribute("aria-selected", "true")
+        find.press("Escape")
+        expect(find).to_have_attribute("aria-expanded", "false")
+        expect(find).to_be_focused()
+        find.fill("AST_")
+        expect(page.get_by_text("No followed creator matches", exact=False)).to_be_visible()
+        find.fill("aSt")
+        expect(options.first).to_contain_text("1 of 2 so far seen")
+        find.press("ArrowDown")
+        page.screenshot(path=target / f"creator-suggestions-{width}.png")
+        find.press("Enter")
         expect(page.get_by_text("1 of 2 known works seen.", exact=False)).to_be_visible()
         expect(page.get_by_role("button", name="Open artwork 2 by Aster")).to_be_visible()
         expect(page.get_by_role("button", name="Open artwork 3 by Aster")).to_have_count(0)
@@ -490,6 +511,85 @@ def test_time_machine_primes_independently_and_reloads_progress(
         ).to_have_attribute("datetime", "2025-01-04")
         assert hits == [(451, None), (452, None), (451, "advance")]
         page.screenshot(path=target / f"creator-{width}.png", full_page=True)
+        if width != 390:
+
+            def settings() -> None:
+                page.get_by_role("button", name="Account menu").click()
+                page.get_by_role("button", name="Settings", exact=True).click()
+
+            history_tab = page.get_by_role("navigation").get_by_role("button", name="Time Machine")
+            settings()
+            coverage = page.get_by_role("checkbox", name="XXX", exact=True)
+            coverage.check()
+            with page.expect_response(
+                lambda response: response.request.method == "PUT"
+            ) as saved_settings:
+                page.get_by_role("button", name="Save settings").click()
+            assert (
+                saved_settings.value.ok
+                and "XXX" in saved_settings.value.json()["values"]["preview_ratings"]
+            )
+            media_clock[0] += 11
+            history_tab.click()
+            mature = page.get_by_role("button", name="Open artwork 3 by Aster")
+            expect(mature).to_be_visible()
+            mature.locator(".artist-preview img").evaluate("(img) => img.decode()")
+            assert RATED_URL in relayed
+            expect(page.get_by_role("button", name="Back to the Time Machine walk")).to_be_visible()
+            old_history = page.request.get(
+                f"{app.url}/api/app-history?app_id=time-machine&creator=451",
+            ).json()
+            assert [row["id"] for row in old_history["cards"]] == [2, 3, 4]
+            held: list[Route] = []
+            intercept = True
+
+            def slow_history(route: Route) -> None:
+                if intercept and "creator=451" in route.request.url:
+                    held.append(route)
+                else:
+                    route.continue_()
+
+            history_route = "**/api/app-history?*"
+            page.route(history_route, slow_history)
+            with page.expect_request(lambda req: "creator=451" in req.url and "offset=" in req.url):
+                history_tab.click()
+            settings()
+            coverage.uncheck()
+            assert len(held) == 1
+            with page.expect_response(
+                lambda response: response.request.method == "PUT"
+            ) as saved_settings:
+                page.get_by_role("button", name="Save settings").click()
+            assert (
+                saved_settings.value.ok
+                and "XXX" not in saved_settings.value.json()["values"]["preview_ratings"]
+            )
+            intercept = False
+            media_clock[0] += 11
+            mature_reads = relayed.count(RATED_URL)
+            history_tab.click()
+            healthy_card = page.get_by_role("button", name="Open artwork 4 by Aster")
+            expect(healthy_card).to_be_visible()
+            healthy_card.locator(".artist-preview img").evaluate("(img) => img.decode()")
+            assert len(held) == 1
+            held.pop().fulfill(json=old_history)
+            page.unroute(history_route)
+            expect(mature).to_have_count(0)
+            expect(page.get_by_role("button", name="Open artwork 2 by Aster")).to_be_visible()
+            assert (
+                page.request.get(
+                    f"{app.url}/api/app-media?app_id=time-machine&history=true&artwork=3&cover=true"
+                ).status
+                == 404
+            )
+            daily_copy = page.request.get(
+                f"{app.url}/api/app-media?app_id=daily-gallery&day={DAY.isoformat()}&artwork=3&cover=true"
+            )
+            assert daily_copy.ok and daily_copy.body() == sample_image()
+            assert relayed.count(RATED_URL) == mature_reads
+            assert hits == [(451, None), (452, None), (451, "advance")]
+            assert 3 not in shared_views.artwork(OWNER, [2, 3, 4])
+            page.screenshot(path=target / f"creator-filter-reentry-{width}.png")
         if menus:
             blocked = page.request.get(
                 f"{app.url}/api/app-artwork-collections",

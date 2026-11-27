@@ -34,6 +34,7 @@ from .profile_summary import WORTH_FOLLOWING, profile_summary
 from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
 from .social_snapshots import SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
+from .time_machine import HistoryCreatorUnavailable
 from .time_machine_jobs import TimeMachineJobs
 
 MAX_PACKAGE_BYTES = 48 * 1024
@@ -503,11 +504,11 @@ class ModuleRegistry:
             if search is not None:
                 return {
                     "suggestions": history.store.search(
-                        owner, snap.followed, ratings, audience, search
+                        owner, snap.followed, ratings, audience, search, missing
                     )
                 }
             if creator is not None and creator not in snap.followed:
-                raise ModuleUnavailable("Creator history is unavailable.")
+                raise HistoryCreatorUnavailable("Creator history is unavailable.")
             if action == "prepare":
 
                 def current() -> bool:

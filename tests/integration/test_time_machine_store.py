@@ -1,8 +1,14 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from discovery_core.archive import Artwork
-from discovery_core.time_machine import HistoryConflict, HistoryCursor, TimeMachine
+from discovery_core.time_machine import (
+    HistoryConflict,
+    HistoryCreatorUnavailable,
+    HistoryCursor,
+    TimeMachine,
+)
 from social_fixture import OWNER
 
 
@@ -54,3 +60,45 @@ def test_oldest_first_walk_refills_and_keeps_position_separate_from_filters(tmp_
     assert reopened.advance(OWNER, follows, ("PG",), None, 9)
     assert reopened.todo(OWNER, follows, ("PG",), None, 12) == ()
     assert keys(reopened) == [4]
+
+
+def test_creator_suggestions_are_local_ordered_and_count_only_eligible_work(tmp_path: Path) -> None:
+    store = TimeMachine(tmp_path / "history.sqlite")
+    follows = frozenset({11, 22, 33, 44})
+    source = "https://image.civitai.com/fixture/cover.png"
+    store.put(
+        HistoryCursor(OWNER, 11, "Straße_Art", None, False, 0),
+        (replace(item(1, 11, "Straße_Art"), thumbnail=source), item(2, 11, "Straße_Art", 16)),
+        "pending",
+    )
+    store.put(
+        HistoryCursor(OWNER, 22, "A_Strasse", None, False, 0),
+        (item(3, 22, "A_Strasse"),),
+        None,
+    )
+    store.put(
+        HistoryCursor(OWNER, 33, "StrassePrivate", None, False, 0),
+        (item(4, 33, "StrassePrivate", 16),),
+        None,
+    )
+    store.put(
+        HistoryCursor(OWNER + 1, 44, "StrasseOther", None, False, 0),
+        (item(5, 44, "StrasseOther"),),
+        None,
+    )
+    assert store.advance(OWNER, follows, ("PG",), None, 1)
+    assert store.search(OWNER, follows, ("PG",), None, " STRASSE ") == [
+        {"id": 11, "name": "Straße_Art", "knownCount": 1, "seenCount": 1, "complete": False},
+        {"id": 22, "name": "A_Strasse", "knownCount": 1, "seenCount": 0, "complete": True},
+    ]
+    assert [row["id"] for row in store.search(OWNER, follows, ("PG",), None, "strasse_")] == [11]
+    assert store.search(OWNER, frozenset({11}), ("XXX",), None, "stra") == [
+        {"id": 11, "name": "Straße_Art", "knownCount": 1, "seenCount": 0, "complete": False},
+    ]
+    assert store.search(
+        OWNER, follows, ("PG",), None, "strasse", frozenset({(1, source, "image")})
+    ) == [
+        {"id": 22, "name": "A_Strasse", "knownCount": 1, "seenCount": 0, "complete": True},
+    ]
+    with pytest.raises(HistoryCreatorUnavailable):
+        store.creator_page(OWNER, frozenset({11}), ("PG",), None, 22, None)

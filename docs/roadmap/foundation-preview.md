@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 23 |
-| Partial | 56 |
+| Passed | 26 |
+| Partial | 53 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 2 |
@@ -93,6 +93,8 @@ Responsive artwork controls now use centered shared SVG arrows and keep Close an
 
 Community now groups overlapping recommendation pages in shared creator cards. Loading more preserved the original card node and first recommendation credit. Inline and detail navigation changed credit, date and selected-work actions together. The browser reported and reacted to the second work, closed on the last selected work even after a held request completed, and skipped a CDN-confirmed missing work without writing viewing history. Review the inspected `grouped-carousel-*.png` and `grouped-detail-*.png` captures under `artifacts/p7/community`. The compact shared card was corrected after the first captures showed arrows crossing the attribution. Three pinned legacy replays passed. This is local fixture evidence, not live moderation or CDN acceptance.
 
+Time Machine creator search now reports eligible progress, highlights results with the arrow keys, opens with Enter, and dismisses with Escape. Returning from Settings reopened the same selected creator under new policy. A held former reply could not restore a withdrawn work or write viewing history. A replay of its previously delivered history thumbnail was denied without reaching the CDN while the same artwork ID's separate Daily copy was still allowed. Inspected the dark desktop and light tablet captures under `artifacts/p7/time-machine` and same-record search/history comparisons under `artifacts/foundation/v3-time-machine-reentry`. The comparison makes the remaining gap visible: v3 still shows overall and per-card progress on the walk. That remains open in T01, T04 and T05.
+
 ## Continuation point
 
-Continue T02 and T06. The pinned Time Machine `static/app.js` and `discovery/timemachine.py` confirm local keyboard search with candidate progress and same-creator restoration after another tab changes content policy. The v4 host currently remounts the history block and forgets the selected creator, and the search is a row of buttons without v3 keyboard navigation or progress. Retain only the selected creator in active shell memory, retire old reads, and reauthorize through core when returning. Replay `timemachine_filters_browser.py`, then cover mixed-case search, multiple followed identities, filtered counts, same-creator re-entry and delayed stale-response retirement through the built 4.0 browser at desktop and tablet widths. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.
+Continue T01, T04 and T05 with Time Machine walk progress and cancellable preparation. The `time_machine`, `time_machine_ui` and `timemachine_filters_http` pinned replays passed. Add an owner-scoped stop while the listing is delayed, preserve committed pages and resumes, and drive actual scroll exposure and stable card progress in the browser. Keep provider pacing and seen state in core, card presentation and exposure in the SDK, and the walk workflow in Time Machine. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.

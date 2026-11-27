@@ -67,7 +67,7 @@ from .recommendations import PlanView, Recommendations
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
 from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
-from .time_machine import HistoryConflict, TimeMachine
+from .time_machine import HistoryConflict, HistoryCreatorUnavailable, TimeMachine
 from .time_machine_jobs import TimeMachineJobs
 from .vault import VaultError
 
@@ -844,6 +844,14 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Time Machine is unavailable.") from None
+        except HistoryCreatorUnavailable:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "history-creator-unavailable",
+                    "message": "Creator history is unavailable.",
+                },
+            ) from None
         except HistoryConflict, SocialError:
             raise HTTPException(status_code=409, detail="Time Machine data changed.") from None
 

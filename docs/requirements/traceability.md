@@ -41,3 +41,5 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 ## Behavioral parity evidence
 
 For overlapping v3 functionality, use the [feature and control register](../V3_FEATURE_PARITY.md). A passed v4 module test is not evidence for a legacy behavior it did not exercise.
+
+Community presentation and reports use the shared carousel and an owner-scoped bounded core receipt. See M10/C13 and `test_community_browser.py` plus `test_community_presentation.py`. Time Machine search and tab re-entry use the shared typeahead, owner-scoped stored progress, and an independently authorized history thumbnail path. See T02/T03/T06 and the browser and store tests referenced there. Both checkpoints have desktop and tablet evidence in the [Foundation Preview gate](../roadmap/foundation-preview.md).

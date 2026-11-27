@@ -23,6 +23,10 @@ class HistoryConflict(ValueError):
     pass
 
 
+class HistoryCreatorUnavailable(HistoryConflict):
+    pass
+
+
 def artwork_day(created_ms: int) -> str | None:
     try:
         return datetime.fromtimestamp(created_ms / 1000, UTC).date().isoformat()
@@ -377,24 +381,45 @@ class TimeMachine:
         ratings: Sequence[str],
         audience: Audience | None,
         phrase: str,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> list[dict[str, object]]:
         needle = phrase.strip().casefold()
         if not needle:
             return []
         with self.connect() as db:
             self._guard(db, ratings, audience)
+            self._playable(db, missing)
             db.create_function("walk_name", 1, str.casefold, deterministic=True)
             rows = db.execute(
-                """SELECT p.creator,p.name FROM progress p
-                WHERE p.owner=? AND p.creator IN (SELECT value FROM json_each(?))
-                AND instr(walk_name(p.name),?) > 0 AND EXISTS (
-                    SELECT 1 FROM walk w WHERE w.owner=p.owner AND w.creator=p.creator
-                    AND w.availability='available' AND w.media IN ('image','video')
+                """WITH matches AS (
+                    SELECT p.owner,p.creator,p.name,p.position,p.finished FROM progress p
+                    WHERE p.owner=? AND p.creator IN (SELECT value FROM json_each(?))
+                    AND instr(walk_name(p.name),?) > 0 AND EXISTS (
+                        SELECT 1 FROM walk w WHERE w.owner=p.owner AND w.creator=p.creator
+                        AND w.availability='available' AND w.media IN ('image','video')
+                        AND walk_visible(w.id,p.creator,p.name,w.rating)
+                        AND walk_playable(w.id,w.thumbnail,w.media)
+                    ) ORDER BY instr(walk_name(p.name),?) != 1,walk_name(p.name),p.creator LIMIT 12
+                ) SELECT p.creator,p.name,p.finished,count(*) AS known,
+                    coalesce(sum(w.position<=p.position),0) AS seen
+                FROM matches p JOIN walk w ON w.owner=p.owner AND w.creator=p.creator
+                WHERE w.availability='available' AND w.media IN ('image','video')
                     AND walk_visible(w.id,p.creator,p.name,w.rating)
-                ) ORDER BY instr(walk_name(p.name),?) != 1,walk_name(p.name),p.creator LIMIT 12""",
-                (owner, json.dumps(sorted(followed)), needle, needle),
+                    AND walk_playable(w.id,w.thumbnail,w.media)
+                GROUP BY p.creator,p.name,p.finished
+                ORDER BY instr(walk_name(p.name),?) != 1,walk_name(p.name),p.creator""",
+                (owner, json.dumps(sorted(followed)), needle, needle, needle),
             ).fetchall()
-        return [{"id": row["creator"], "name": row["name"]} for row in rows]
+        return [
+            {
+                "id": row["creator"],
+                "name": row["name"],
+                "knownCount": row["known"],
+                "seenCount": row["seen"],
+                "complete": bool(row["finished"]),
+            }
+            for row in rows
+        ]
 
     def creator_page(
         self,
@@ -407,7 +432,7 @@ class TimeMachine:
         missing: frozenset[MissingArtwork] = frozenset(),
     ) -> dict[str, object]:
         if creator not in followed:
-            raise HistoryConflict("Creator history is unavailable.")
+            raise HistoryCreatorUnavailable("Creator history is unavailable.")
         with self.connect() as db:
             self._guard(db, ratings, audience)
             self._playable(db, missing)
@@ -416,7 +441,7 @@ class TimeMachine:
                 (owner, creator),
             ).fetchone()
             if p is None:
-                raise HistoryConflict("Creator history is unavailable.")
+                raise HistoryCreatorUnavailable("Creator history is unavailable.")
             targets = (owner, creator, p["name"])
             total, past = db.execute(
                 """SELECT count(*),coalesce(sum(position<=?),0) FROM walk

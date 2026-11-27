@@ -693,12 +693,26 @@ input[type="date"] {
 }
 
 .history-search {
+  position: relative;
   margin-block: 0.75rem;
 }
 .history-search input {
   display: block;
-  max-inline-size: 100%;
+  inline-size: min(100%, 24rem);
+  min-block-size: 2.75rem;
   margin-block: 0.3rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+.history-search-status:empty {
+  display: none;
+}
+.history-tools {
+  margin-block-end: 0.75rem;
 }
 
 .profile-body {

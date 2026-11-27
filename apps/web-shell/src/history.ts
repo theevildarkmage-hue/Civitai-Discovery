@@ -7,6 +7,7 @@ import {
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
+import { mountSuggestionList } from "../../../packages/sdk/src/suggestion-list";
 import {
   viewingPreference,
   watchSeen,
@@ -17,6 +18,7 @@ import {
   readCardDecorations,
 } from "./card-decorations";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
+import { RequestError } from "./request-error";
 
 export type HistoryCard = {
   id: number;
@@ -57,8 +59,16 @@ type HistoryCommand = {
 type Request = <T>(
   path: string,
   body?: unknown,
-  options?: { keepalive: boolean },
+  options?: { keepalive?: boolean; signal?: AbortSignal },
 ) => Promise<T>;
+
+type CreatorSuggestion = {
+  id: number;
+  name: string;
+  knownCount: number;
+  seenCount: number;
+  complete: boolean;
+};
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const element = document.createElement(tag);
@@ -88,7 +98,8 @@ export function renderHistory(
   actions: CardMenuCapabilities,
   react?: ArtworkReactionAction,
   follow?: CreatorFollowAction,
-): void {
+  selection?: { creator?: number; update: (creator?: number) => void },
+): () => void {
   const menu = cardMenu(
     app,
     (query) => query.set("surface", "history"),
@@ -99,7 +110,7 @@ export function renderHistory(
   status.setAttribute("role", "status");
   status.tabIndex = -1;
   const tools = node("div");
-  tools.className = "actions";
+  tools.className = "actions history-tools";
   const cards = node("div");
   const controls = node("div");
   controls.className = "actions";
@@ -112,16 +123,18 @@ export function renderHistory(
   const label = node("label", "Find a followed creator");
   label.append(search);
   const suggestions = node("div");
-  suggestions.className = "actions";
-  searchArea.append(label, suggestions);
+  suggestions.className = "history-suggestions";
+  const searchStatus = node("p");
+  searchStatus.className = "history-search-status";
+  searchArea.append(label, suggestions, searchStatus);
   section.append(status, searchArea, tools, cards, controls);
   let current = 0;
   let timer: number | undefined;
   let stopSeen: (() => void) | undefined;
   let releaseDeck: (() => void) | undefined;
-  let searchPoll: number | undefined;
-  let searchRevision = 0;
-  let activeCreator: number | undefined;
+  let read: AbortController | undefined;
+  let live = true;
+  let activeCreator = selection?.creator;
   const endpoint = `/api/app-history?app_id=${encodeURIComponent(app)}`;
 
   function selectedPath(after?: number): string {
@@ -132,44 +145,53 @@ export function renderHistory(
     );
   }
 
-  search.addEventListener("input", () => {
-    const revision = ++searchRevision;
-    window.clearTimeout(searchPoll);
-    const query = search.value.trim();
-    suggestions.replaceChildren();
-    if (!query) return;
-    searchPoll = window.setTimeout(async () => {
-      try {
-        const data = await request<{
-          suggestions: { id: number; name: string }[];
-        }>(`${endpoint}&search=${encodeURIComponent(query)}`);
-        if (revision !== searchRevision || !section.isConnected) return;
-        const matches = data.suggestions ?? [];
-        if (!matches.length)
-          suggestions.append(node("span", "No matching prepared creators."));
-        for (const item of matches) {
-          suggestions.append(
-            button(`Open history for ${item.name}`, () => {
-              activeCreator = item.id;
-              suggestions.replaceChildren();
-              search.value = "";
-              void load();
-            }),
-          );
-        }
-      } catch {
-        if (revision === searchRevision && section.isConnected)
-          suggestions.append(node("span", "Creator search is unavailable."));
-      }
-    }, 250);
-  });
+  function selectCreator(creator?: number) {
+    activeCreator = creator;
+    selection?.update(creator);
+  }
+
+  const searchChoices = mountSuggestionList(
+    search,
+    suggestions,
+    searchStatus,
+    async (query, signal) => {
+      const data = await request<{ suggestions: CreatorSuggestion[] }>(
+        `${endpoint}&search=${encodeURIComponent(query)}`,
+        undefined,
+        { signal },
+      );
+      return (data.suggestions ?? []).map((item) => ({
+        value: item.id,
+        label: item.name,
+        description: `${item.seenCount.toLocaleString()} of ${item.knownCount.toLocaleString()}${item.complete ? "" : " so far"} seen`,
+      }));
+    },
+    (creator) => {
+      stopSeen?.();
+      releaseDeck?.();
+      search.blur();
+      selectCreator(creator);
+      cards.replaceChildren();
+      void load().then(() => {
+        if (live && activeCreator === creator) status.focus();
+      });
+    },
+    {
+      empty: "No followed creator matches under the current filters.",
+      failure: "Creator search is unavailable.",
+    },
+  );
 
   async function load(
     offset = 0,
     command?: HistoryCommand,
     after?: number,
   ): Promise<void> {
+    if (!live) return;
     const generation = ++current;
+    read?.abort();
+    const controller = command ? undefined : new AbortController();
+    read = controller;
     window.clearTimeout(timer);
     status.textContent = "Reading Time Machine.";
     if (command) {
@@ -180,8 +202,9 @@ export function renderHistory(
       const page = await request<HistoryPage>(
         `${selectedPath(after)}&offset=${offset}`,
         command,
+        { signal: controller?.signal },
       );
-      if (generation !== current || !section.isConnected) return;
+      if (!live || generation !== current || !section.isConnected) return;
       stopSeen?.();
       releaseDeck?.();
       tools.replaceChildren();
@@ -211,12 +234,14 @@ export function renderHistory(
           status.textContent = page.name
             ? `${page.name} / ${page.seenCount ?? 0} of ${page.knownCount ?? 0} known works seen.`
             : "No work for this creator is available under the current filters.";
+          if (page.name && !page.cards.length && page.complete)
+            status.textContent += " You’re caught up on this creator.";
           if (page.running) status.textContent += " Loading more work.";
           if (page.failed)
             status.textContent += " Loading more work did not finish.";
           tools.append(
             button("Back to the Time Machine walk", () => {
-              activeCreator = undefined;
+              selectCreator();
               void load();
             }),
           );
@@ -373,36 +398,55 @@ export function renderHistory(
             void load(offset, undefined, after);
         }, 1200);
       }
-    } catch {
-      if (generation !== current || !section.isConnected) return;
+    } catch (error) {
+      if (!live || generation !== current || !section.isConnected) return;
+      if (
+        !command &&
+        activeCreator !== undefined &&
+        error instanceof RequestError &&
+        error.code === "history-creator-unavailable"
+      ) {
+        selectCreator();
+        await load();
+        return;
+      }
       status.textContent = "Time Machine could not be loaded.";
       tools.replaceChildren(
         button("Try again", () => void load(offset, undefined, after)),
       );
+    } finally {
+      if (read === controller) read = undefined;
     }
   }
 
   const refresh = () => {
     stopSeen?.();
     releaseDeck?.();
-    if (section.isConnected && !section.closest("[hidden]")) {
+    searchChoices.reset();
+    if (live && section.isConnected && !section.closest("[hidden]")) {
       cards.replaceChildren();
       void load();
     }
   };
   window.addEventListener("discovery-content-change", refresh);
-  const observer = new MutationObserver(() => {
-    if (section.isConnected) return;
+  function dispose() {
+    if (!live) return;
+    live = false;
+    read?.abort();
     stopSeen?.();
     releaseDeck?.();
     window.clearTimeout(timer);
-    window.clearTimeout(searchPoll);
+    searchChoices.dispose();
     window.removeEventListener("discovery-content-change", refresh);
     observer.disconnect();
+  }
+  const observer = new MutationObserver(() => {
+    if (!section.isConnected) dispose();
   });
   queueMicrotask(() => {
     if (section.parentElement)
       observer.observe(section.parentElement, { childList: true });
     void load();
   });
+  return dispose;
 }
