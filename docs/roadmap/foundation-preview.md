@@ -161,7 +161,7 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 ## Continuation point
 
-The latest application change corrects the My Profile interaction race. The next full gate must use the atomic test-readiness correction as well. For the program checkpoint `d97daf6`, the full gate `artifacts/verification/run-zx122wlv` passed all eight prior stages and 485 tests, including the three focused My Profile scenarios. The single failure was in the verifier's detached listener test fixture. See the latest continuation entries for the fix and receipts. D11 independently requires a consented read through the [local identity procedure](../operations/identity.md). Keep it partial until the actual provider returns a verified result. M07 remains the approved hosted deferral.
+The candidate with the atomic test-readiness correction is `b8af41a`. Its full gate `artifacts/verification/run-0_tg5kuo` has passed the first eight stages and entered pytest. The supervisor's shell compares the visual references after the suite. Read both terminal receipts before starting another browser or native package run. The earlier application build already matched the unchanged eight references after isolated recapture. D11 independently requires a consented read through the [local identity procedure](../operations/identity.md). Keep it partial until the actual provider returns a verified result. M07 remains the approved hosted deferral.
 
 ### Historical acceptance plan
 
