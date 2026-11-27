@@ -48,13 +48,32 @@ def _plain_file(path: Path) -> bool:
     return path.is_file() and not path.is_symlink() and not path.is_junction()
 
 
-def _identity(source: Path) -> str:
+def _header(path: Path, size: int) -> bytes:
+    with path.open("rb") as handle:
+        return handle.read(size)
+
+
+def _identity(source: Path, header: bytes | None = None) -> str:
+    database_header = _header(source, 100) if header is None else header
+    digest = hashlib.sha256(database_header)
+    # SQLite's change counter distinguishes transactions even when a coarse
+    # filesystem clock and preallocated pages leave stat() values unchanged.
     stamps = []
     for filename in (source, _sidecar(source, "-wal")):
         if _plain_file(filename):
             sample = filename.stat()
             stamps.append((sample.st_dev, sample.st_ino, sample.st_size, sample.st_mtime_ns))
-    return hashlib.sha256(repr(stamps).encode()).hexdigest()
+    digest.update(repr(stamps).encode())
+    if 2 in database_header[18:20]:
+        # WAL commits need not update the main header. The first 96 bytes of
+        # the WAL index are two copies of its 48-byte commit header, including
+        # its change count, last committed frame checksum and salts. Never
+        # sample the following read marks or lock bytes.
+        index = _header(_sidecar(source, "-shm"), 96)
+        if len(index) != 96 or index[:48] != index[48:] or index[12] != 1:
+            raise LegacySourceError("The v3 archive is changing. Prepare another import preview.")
+        digest.update(index[:48])
+    return digest.hexdigest()
 
 
 @contextmanager
@@ -62,8 +81,7 @@ def open_legacy(source: Path) -> Iterator[tuple[sqlite3.Connection, str]]:
     """Read one consistent SQLite snapshot without initializing the source database."""
     if not _plain_file(source) or _sidecar(source, "-journal").exists():
         raise LegacySourceError("Choose a regular, consistent v3 archive database.")
-    with source.open("rb") as handle:
-        header = handle.read(100)
+    header = _header(source, 100)
     if len(header) < 100 or not header.startswith(b"SQLite format 3\0"):
         raise LegacySourceError("The selected file is not a SQLite archive.")
     if 2 in header[18:20] and not all(
@@ -74,7 +92,7 @@ def open_legacy(source: Path) -> Iterator[tuple[sqlite3.Connection, str]]:
         raise LegacySourceError(
             "Use a finalized SQLite export or a live archive with its WAL sidecars."
         )
-    signature = _identity(source)
+    signature = _identity(source, header)
     connection = sqlite3.connect(
         source.resolve().as_uri() + "?mode=ro", uri=True, timeout=2, isolation_level=None
     )

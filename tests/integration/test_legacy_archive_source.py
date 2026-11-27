@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -51,6 +52,7 @@ def test_preview_adopts_populated_memberships_without_reading_images_and_detects
             return plan.membership, plan.verified_windows, signature
 
     before = path.read_bytes()
+    stamp = path.stat()
     state, complete, former = inspect()
     assert (state, complete) == ("reuse", 2)
     assert path.read_bytes() == before
@@ -58,6 +60,8 @@ def test_preview_adopts_populated_memberships_without_reading_images_and_detects
     with closing(sqlite3.connect(path)) as db:
         db.execute("DROP TABLE block_images")
         db.commit()
+    assert path.stat().st_size == stamp.st_size
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     state, complete, signature = inspect()
     assert (state, complete) == ("rebuild", 2) and former != signature
 
@@ -82,3 +86,23 @@ def test_source_transaction_remains_consistent_with_a_live_wal_writer(tmp_path: 
         with open_legacy(path):
             pytest.fail("A closed WAL archive was opened without sidecars.")
     assert set(tmp_path.iterdir()) == before
+
+
+def test_wal_reuse_detects_a_commit_without_relying_on_filesystem_clock(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.sqlite3"
+    wal = tmp_path / "legacy.sqlite3-wal"
+    with closing(sqlite3.connect(path)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        seed_legacy_source(writer)
+        writer.execute("PRAGMA wal_checkpoint(RESTART)").fetchone()
+        original = {item: item.stat() for item in (path, wal)}
+        with open_legacy(path) as (reader, previous):
+            assert reader.execute("SELECT width FROM images").fetchone()[0] == 100
+        writer.execute("UPDATE images SET width=101")
+        writer.commit()
+        for item, stamp in original.items():
+            assert item.stat().st_size == stamp.st_size
+            os.utime(item, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        with open_legacy(path) as (reader, latest):
+            assert latest != previous
+            assert reader.execute("SELECT width FROM images").fetchone()[0] == 101
