@@ -136,13 +136,14 @@ export function renderCommunity(
       messages[state.state] ?? "Community is temporarily unavailable.";
   }
 
-  function mediaSource(card: Card, intent?: string) {
+  function mediaSource(card: Card, intent?: string, poster = false) {
     const url = new URLSearchParams({
       app_id: app,
       community: "true",
       artwork: String(card.artwork),
     });
     if (intent) url.set("intent", intent);
+    if (poster) url.set("poster", "true");
     return `/api/app-media?${url}`;
   }
 
@@ -324,7 +325,10 @@ export function renderCommunity(
     );
     const cards = node("div");
     cards.className = "community-cards sdk-artwork-grid";
-    const deck = new ArtworkDeck(section);
+    const deck = new ArtworkDeck(
+      section,
+      document.getElementById("navigation") ?? undefined,
+    );
     let releasePhotos: ReturnType<typeof watchArtworkCovers> | undefined;
     disposeCards = () => {
       releasePhotos?.();
@@ -336,23 +340,30 @@ export function renderCommunity(
     browse.append(cards);
     function paint() {
       const active = ++revision;
+      deck.stop();
       releasePhotos?.();
       releasePhotos = undefined;
       cards.replaceChildren();
       const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
       for (const card of state.items ?? []) {
         if (localFilter !== "all" && localFilter !== card.media) continue;
+        const inlineVideo = media && card.media === "video";
         const rendered = renderArtworkCard(
           {
             id: card.artwork,
             creator: card.creator ?? "Community creator",
             media_type: card.media,
             createdDay: card.createdDay,
-            hasMedia: false,
+            hasMedia: inlineVideo,
             works: 1,
           },
           {
             density: "compact",
+            autoPlay: inlineVideo,
+            media: inlineVideo ? () => mediaSource(card) : undefined,
+            poster: inlineVideo
+              ? () => mediaSource(card, undefined, true)
+              : undefined,
             menu,
             subtitle: card.recommender
               ? `Recommended by ${card.recommender}`
@@ -365,8 +376,8 @@ export function renderCommunity(
         cards.append(rendered.element);
         lookup.set(card.artwork, rendered);
       }
+      releasePhotos = watchArtworkCovers(section, sources);
       if (decorations && lookup.size) {
-        releasePhotos = watchArtworkCovers(section, sources);
         void readCardDecorations(request, scope, lookup.keys())
           .then((response) => {
             if (

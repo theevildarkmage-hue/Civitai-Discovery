@@ -24,6 +24,11 @@ ORIGINAL_PHOTO = re.compile(
     r"([\w.-]{1,500}\.(?:jpg|jpeg|png|webp|avif|gif))",
     re.ASCII | re.IGNORECASE,
 )
+ORIGINAL_VIDEO = re.compile(
+    r"(https://image\.civitai\.com/[\w-]{1,160}/[\w-]{1,160})/original=true/"
+    r"([\w.-]{1,500}\.(?:mp4|webm))",
+    re.ASCII | re.IGNORECASE,
+)
 
 
 class MediaError(RuntimeError):
@@ -47,6 +52,15 @@ def generated_photo_cover(source: str) -> str | None:
         return None
     if match := ORIGINAL_PHOTO.fullmatch(source):
         return approved_preview(f"{match[1]}/width=768/{match[2]}")
+    return None
+
+
+def generated_video_poster(source: str) -> str | None:
+    """Apply the v3 still transform only to a canonical first-party original."""
+    if approved_preview(source) != source:
+        return None
+    if match := ORIGINAL_VIDEO.fullmatch(source):
+        return approved_preview(f"{match[1]}/anim=false,transcode=true,width=768/{match[2]}")
     return None
 
 

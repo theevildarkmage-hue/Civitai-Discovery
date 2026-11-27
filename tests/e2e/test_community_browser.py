@@ -1,5 +1,6 @@
 """Drive the independently installed Community app through its real local broker."""
 
+import base64
 import hashlib
 import io
 import json
@@ -34,6 +35,10 @@ OWNER = 17
 EDGE = "https://fixture-community.supabase.co/functions/v1/community-v1"
 SOURCE = "https://image.civitai.com/fixture-community.png"
 AVATAR = "https://image.civitai.com/fixture-avatar.png"
+VIDEO = "https://image.civitai.com/fixture/current/original=true/community.webm"
+POSTER = (
+    "https://image.civitai.com/fixture/current/anim=false,transcode=true,width=768/community.webm"
+)
 PROVIDER = "synthetic-provider-access"
 SESSION = "sdc_" + "a" * 43
 
@@ -45,6 +50,8 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     quota = {"limit": 3, "used": 0, "resetsAt": "2026-11-30T00:00:00Z"}
     operations: list[tuple[str, dict[str, object]]] = []
     media: list[str] = []
+    touched_videos: list[str] = []
+    video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_text())
     avatars: list[str] = []
     decorated: list[tuple[str, ...]] = []
     reaction_batches: list[tuple[int, ...]] = []
@@ -56,7 +63,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         100: (21, "Aster", 1, "image"),
         101: (22, "Hidden Artist", 16, "video"),
         102: (23, "Second Page", 1, "image"),
-        103: (24, "Juniper", 1, "image"),
+        103: (24, "Juniper", 1, "video"),
     }
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -114,8 +121,18 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                 quota["used"] = used + 1
             return httpx.Response(200, json={"apiVersion": 1, "imageId": 101, "quota": quota})
         if request.url.host == "image.civitai.com":
-            assert str(request.url) in (SOURCE, AVATAR) and "authorization" not in request.headers
+            assert "authorization" not in request.headers
             assert "cookie" not in request.headers
+            if str(request.url) in (VIDEO, POSTER):
+                touched_videos.append(str(request.url))
+                if str(request.url) == VIDEO:
+                    return httpx.Response(
+                        200, content=video, headers={"content-type": "video/webm"}
+                    )
+                return httpx.Response(
+                    200, content=sample_image(), headers={"content-type": "image/png"}
+                )
+            assert str(request.url) in (SOURCE, AVATAR)
             (avatars if str(request.url) == AVATAR else media).append(str(request.url))
             return httpx.Response(
                 200, content=sample_image(), headers={"content-type": "image/png"}
@@ -134,7 +151,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                             "username": name,
                             "type": kind,
                             "browsingLevel": rating,
-                            "url": SOURCE,
+                            "url": VIDEO if ident == 103 else SOURCE,
                         }
                     ]
                 },
@@ -287,7 +304,9 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     ):
         browser = playwright.chromium.launch()
         page = browser.new_page(
-            viewport={"width": width, "height": height}, extra_http_headers=app.headers
+            viewport={"width": width, "height": height},
+            extra_http_headers=app.headers,
+            reduced_motion="reduce",
         )
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
@@ -332,10 +351,32 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         )
         expect(other.get_by_label("Hearts: 0", exact=True)).to_be_visible()
         page.screenshot(path=artifact / f"creator-decoration-{width}.png")
+        if width != 390:
+            other.evaluate("(card) => card.scrollIntoView({block:'center'})")
+            expect(other.locator(".artist-preview img")).to_have_attribute("data-loaded", "true")
+            assert VIDEO not in touched_videos
+            page.emulate_media(reduced_motion="no-preference")
+            other.locator(".artist-preview video").evaluate(
+                """(player) => player.currentTime > 0 || new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error("No inline playback")), 4000);
+                    player.addEventListener("timeupdate", () => { clearTimeout(timer); resolve(true); }, {once:true});
+                })"""
+            )
+            assert VIDEO in touched_videos
+            page.screenshot(path=artifact / f"inline-video-{width}.png")
+            clearance = other.evaluate("""(card) => {
+                const playback = card.querySelector(".artist-play").getBoundingClientRect();
+                const person = card.querySelector(".artist-identity").getBoundingClientRect();
+                const menu = card.querySelector(".artist-menu summary").getBoundingClientRect();
+                return {vertical: person.top - playback.bottom, horizontal: menu.left - playback.right};
+            }""")
+            assert clearance["vertical"] >= 0 and clearance["horizontal"] >= 0
         more = page.get_by_label("More actions for Aster")
         more.click()
         page.get_by_role("button", name="Add image to collection").click()
         picker = page.get_by_role("dialog", name="Add image to collection")
+        expect(page.locator(".artist-preview video")).to_have_count(0)
+        page.emulate_media(reduced_motion="reduce")
         picker.get_by_role("button", name="Community favorites").click()
         expect(picker.get_by_role("status")).to_have_text("Added to Community favorites.")
         assert saves == [
@@ -362,6 +403,10 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         page.get_by_role("button", name="Next recommendations").click()
         second = page.get_by_role("button", name="Open artwork by Second Page")
         expect(second).to_be_visible()
+        retired_video = page.request.get(
+            f"{app.url}/api/app-media?app_id=community&community=true&artwork=103&poster=true"
+        )
+        assert retired_video.status == 404
         expect(second.get_by_text("0 followers", exact=True)).to_be_visible()
         expect(second.locator(".artist-initial img")).to_have_count(0)
         expect(second.locator(".artist-initial")).to_have_text("S")

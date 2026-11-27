@@ -1,3 +1,5 @@
+import { ArtworkVideoDeck as ArtworkDeck } from "./artwork-video-deck";
+export { ArtworkDeck };
 import {
   generatedCoverWasServed,
   localMedia,
@@ -53,6 +55,7 @@ export type ArtworkMenuItem = {
 type CardOptions = {
   element?: "li" | "article";
   density?: "compact" | "portrait";
+  autoPlay?: boolean;
   subtitle?: string;
   archiveDay?: string;
   avatar?: string;
@@ -68,6 +71,7 @@ type CardOptions = {
   menu?: ReadonlyArray<ArtworkMenuItem>;
   media?: (id: number, cover: boolean) => string | undefined;
   recoverCover?: (source: string) => string | undefined;
+  poster?: (artwork: number) => string | undefined;
   removed?: (artwork: ArtistArtwork) => void;
   focusFallback?: HTMLElement;
   navigate?: (
@@ -110,103 +114,6 @@ function deckButton(
   return control;
 }
 
-export class ArtworkDeck {
-  private active?: {
-    stage: HTMLElement;
-    player: HTMLVideoElement;
-    button: HTMLButtonElement;
-  };
-  private readonly listeners = new AbortController();
-  private readonly viewport = new IntersectionObserver((entries) => {
-    if (
-      entries.some(
-        (entry) => entry.target === this.active?.stage && !entry.isIntersecting,
-      )
-    )
-      this.stop();
-  });
-  private readonly lifetime = new MutationObserver(() => {
-    if (!this.section.isConnected) this.dispose();
-  });
-
-  constructor(private readonly section: HTMLElement) {
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (document.hidden) this.stop();
-      },
-      { signal: this.listeners.signal },
-    );
-    window.addEventListener("discovery-content-change", () => this.stop(), {
-      signal: this.listeners.signal,
-    });
-    const watch = () => {
-      if (section.parentElement)
-        this.lifetime.observe(section.parentElement, { childList: true });
-      else this.dispose();
-    };
-    if (section.parentElement) watch();
-    else queueMicrotask(watch);
-  }
-
-  play(
-    stage: HTMLElement,
-    preview: HTMLElement,
-    button: HTMLButtonElement,
-    source: string,
-    unavailable?: () => void,
-  ) {
-    this.stop();
-    const player = element("video");
-    player.playsInline = true;
-    player.preload = "none";
-    player.muted = true;
-    player.loop = true;
-    const requestedAt = performance.now();
-    player.src = source;
-    this.active = { stage, player, button };
-    preview.append(player);
-    this.viewport.observe(stage);
-    button.textContent = "Ⅱ";
-    button.setAttribute("aria-label", "Pause video on card");
-    const failed = () => {
-      if (this.active?.player !== player) return;
-      const missing = mediaWasConfirmedMissing(source, requestedAt);
-      this.stop(stage);
-      if (missing && unavailable) {
-        unavailable();
-        return;
-      }
-      button.title = "Inline video unavailable. Open artwork for details.";
-    };
-    player.addEventListener("error", failed, { once: true });
-    player.addEventListener("ended", () => this.stop(stage), { once: true });
-    void player.play().catch(() => {
-      if (!player.error) failed();
-    });
-  }
-
-  stop(stage?: HTMLElement): boolean {
-    if (!this.active || (stage && this.active.stage !== stage)) return false;
-    const { player, button } = this.active;
-    this.active = undefined;
-    this.viewport.disconnect();
-    player.pause();
-    player.removeAttribute("src");
-    player.load();
-    player.remove();
-    button.textContent = "▶";
-    button.setAttribute("aria-label", "Play video on card");
-    return true;
-  }
-
-  dispose(): void {
-    this.stop();
-    this.lifetime.disconnect();
-    this.listeners.abort();
-  }
-}
-
 export function watchArtworkCovers(
   section: HTMLElement,
   sources: Map<HTMLElement, string>,
@@ -227,6 +134,7 @@ export function watchArtworkCovers(
       const image = element("img");
       image.alt = "";
       image.decoding = "async";
+      const optional = frame.hasAttribute("data-optional-poster");
       const requestedAt = performance.now();
       active = image;
       function done(): void {
@@ -248,7 +156,7 @@ export function watchArtworkCovers(
         () => {
           const failed = image.isConnected;
           image.remove();
-          if (failed && !disposed) {
+          if (failed && !disposed && !optional) {
             const enqueue = (source: string) => {
               if (disposed || !frame.isConnected) return;
               sources.set(frame, source);
@@ -271,7 +179,7 @@ export function watchArtworkCovers(
         },
         { once: true },
       );
-      frame.append(image);
+      frame.prepend(image);
       image.src = url;
       break;
     }
@@ -444,12 +352,23 @@ export function renderArtworkCard(
     () => void move("newer"),
   );
   const play = deckButton("Play video on card", "▶", "artist-play", () => {
-    if (deck.stop(stage)) return;
-    const source = localMedia(options.media?.(displayed.id, false));
-    if (!source) return;
-    const id = displayed.id;
-    deck.play(stage, preview, play, source, () => reportMissing(id));
+    const video = videoSource();
+    if (video) deck.toggle(video);
   });
+  function videoSource() {
+    if (displayed.media_type !== "video" || !displayed.hasMedia)
+      return undefined;
+    const source = localMedia(options.media?.(displayed.id, false));
+    if (!source) return undefined;
+    const id = displayed.id;
+    return {
+      stage,
+      preview,
+      button: play,
+      source,
+      unavailable: () => reportMissing(id),
+    };
+  }
   const error = element("span");
   error.className = "artist-error";
   error.setAttribute("role", "status");
@@ -546,7 +465,7 @@ export function renderArtworkCard(
   preview.addEventListener("discovery-cover-missing", () =>
     reportMissing(displayed.id),
   );
-  function loadMovedPreview(src: string): void {
+  function loadMovedPreview(src: string, optional = false): void {
     const image = element("img");
     const artwork = displayed.id;
     const requestedAt = performance.now();
@@ -565,7 +484,7 @@ export function renderArtworkCard(
       () => {
         const current = image.isConnected && displayed.id === artwork;
         image.remove();
-        if (!current) return;
+        if (!current || optional) return;
         const recover = generatedCoverWasServed(src, requestedAt)
           ? localMedia(options.recoverCover?.(src))
           : undefined;
@@ -576,7 +495,7 @@ export function renderArtworkCard(
       },
       { once: true },
     );
-    preview.append(image);
+    preview.prepend(image);
     image.src = src;
   }
   let moving = false;
@@ -586,7 +505,7 @@ export function renderArtworkCard(
   let replacement: HTMLElement | undefined;
 
   function removeCard(): void {
-    deck.stop(stage);
+    deck.offer(stage);
     sources.delete(preview);
     const focus = cell.contains(document.activeElement);
     const neighboring = (
@@ -640,6 +559,10 @@ export function renderArtworkCard(
     }
     play.hidden =
       displayed.media_type !== "video" || !displayed.hasMedia || !options.media;
+    const video = videoSource();
+    deck.offer(stage, options.autoPlay ? video : undefined);
+    const poster = video && localMedia(options.poster?.(displayed.id));
+    preview.toggleAttribute("data-optional-poster", !!poster);
     const index = displayed.position ?? 1;
     const works = displayed.works;
     if (markerWorks !== works) {
@@ -685,11 +608,11 @@ export function renderArtworkCard(
     if (displayed.reactions !== undefined)
       activity.textContent = `${displayed.reactions.toLocaleString()} reactions · ${works} ${works === 1 ? "work" : "works"}`;
     paintReactions();
-    if (displayed.hasMedia && displayed.media_type === "image") {
-      const src = localMedia(options.media?.(displayed.id, true));
+    if (poster || (displayed.hasMedia && displayed.media_type === "image")) {
+      const src = poster ?? localMedia(options.media?.(displayed.id, true));
       if (!src) return;
       if (initial) sources.set(preview, src);
-      else loadMovedPreview(src);
+      else loadMovedPreview(src, !!poster);
     }
   }
   function paintReactions() {

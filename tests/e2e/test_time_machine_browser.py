@@ -247,6 +247,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
         page = browser.new_page(
             viewport={"width": width, "height": height},
             extra_http_headers=app.headers,
+            reduced_motion="reduce",
         )
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
@@ -338,6 +339,20 @@ def test_time_machine_primes_independently_and_reloads_progress(
             capture.mkdir(parents=True, exist_ok=True)
             page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
             page.screenshot(path=capture / f"history-walk-{width}.png")
+            if width == 1440:
+                # Normal motion plays the current authorized chronological video through
+                # the same lane as Daily Gallery. Release it on a motion-preference change.
+                shared_card.evaluate("(card) => card.scrollIntoView({block:'center'})")
+                page.emulate_media(reduced_motion="no-preference")
+                shared_card.locator(".artist-preview video").evaluate(
+                    """(player) => player.currentTime > 0 || new Promise((resolve, reject) => {
+                        const timer = setTimeout(() => reject(new Error("No inline playback")), 4000);
+                        player.addEventListener("timeupdate", () => { clearTimeout(timer); resolve(true); }, {once:true});
+                    })"""
+                )
+                page.screenshot(path=capture / "history-inline-video-1440.png")
+                page.emulate_media(reduced_motion="reduce")
+                expect(page.locator(".artist-preview video")).to_have_count(0)
             page.get_by_label("Find a followed creator").fill("ast")
             page.get_by_role("button", name="Open history for Aster").click()
             expect(page.get_by_role("button", name="Open artwork 1 by Aster")).to_have_count(0)

@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 13 |
-| Partial | 64 |
+| Passed | 14 |
+| Partial | 63 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 4 |
@@ -73,6 +73,8 @@ The shared card displays localized, absolute dates. Daily Gallery uses the chose
 
 The shared detail viewer now reads the selected work's dimensions, model, reaction total, tags, prompt and available generation/resource labels on demand. Core authorizes the work against the open module and denies details when current provider evidence excludes the work. The viewer then removes the current preview and its links. Browser fixtures cover all three surfaces, a copied prompt, temporary failure, a late response after navigation, and an independently scrolling long detail panel. The local desktop-dark and tablet-light captures are under `artifacts/foundation/artwork-facts`. Provider data and clipboard text are synthetic.
 
+The shared inline video lane plays eligible Daily Gallery, Time Machine and Community cards. A canonical video can show an authorized still before it decodes. Browser checks cover the 50% artwork threshold, sticky navigation resize, reduced motion, an explicit pause, releasing a player when details or another tab open, and native playback when the optional still is missing. The compact Community play control stays clear of creator credit and the artist menu. The local captures are under `artifacts/foundation/video-visibility`, `artifacts/p7/community`, and `artifacts/foundation/unavailable-artwork`. The latest v3 visibility and recovery replays are under `artifacts/foundation/v3-video-reference`. This verifies local playback, not availability of arbitrary live CDN assets.
+
 ## Continuation point
 
-Continue the shared artwork rows. For C08 compare pinned `static/app.js:showDetails` and `static/ui/artwork.js` against the current scoped detail broker. The pinned `detail_tags_on_demand.py`, `details_navigation_browser.py` and `detail_dialog_scroll.py` replays passed in isolation. Remaining cases include reuse of owner-authorized tag evidence, reprojecting the still-open gallery after verified exclusions, and remaining legacy fields and navigation. For C10 and C11 use pinned `static/ui/video.js` and its lifecycle and responsive regressions. Keep visibility, resource scheduling and playback recovery in the SDK, but keep protected video and poster transport in core. Hosted Supabase remains deferred.
+Continue C11 with the same first-party scoped routes and shared inline lane. Use pinned `static/ui/video.js`, `video_playback_lifecycle.py` and `video_recovery_browser.py`. Test native stalled loads, prolonged but useful progress, bounded retries, position/rate/mute restoration, and cancellation after navigation or close. Then return to C08. Its remaining cases include reuse of owner-authorized tag evidence, reprojecting the still-open gallery after verified exclusions, and remaining legacy fields and navigation against pinned `static/app.js:showDetails` and `static/ui/artwork.js`. Transient listing-provided video thumbnail hints remain part of D07. Hosted Supabase remains deferred.

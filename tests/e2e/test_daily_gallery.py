@@ -77,6 +77,9 @@ def test_daily_gallery_popular_on_owned_browser(
             extra_http_headers=app.headers,
             service_workers="block",
             color_scheme="dark" if dark else "light",
+            # This scenario exercises explicit play and stable still screenshots.
+            # The companion video visibility tests exercise normal-motion autoplay.
+            reduced_motion="reduce",
         )
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
@@ -84,7 +87,10 @@ def test_daily_gallery_popular_on_owned_browser(
             "requestfailed",
             lambda req: (
                 errors.append(req.url)
-                if not (req.failure == "net::ERR_ABORTED" and "cover=true" in req.url)
+                if not (
+                    req.failure == "net::ERR_ABORTED"
+                    and ("cover=true" in req.url or "poster=true" in req.url)
+                )
                 else None
             ),
         )

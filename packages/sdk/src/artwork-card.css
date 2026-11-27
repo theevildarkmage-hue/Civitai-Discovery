@@ -179,6 +179,12 @@
   left: 50%;
   transform: translate(-50%, -50%);
 }
+.artist-card[data-density="compact"][data-artwork-menu] .artist-play {
+  top: 0.55rem;
+  right: 3.45rem;
+  left: auto;
+  transform: none;
+}
 .artist-stage > button:disabled {
   opacity: 0.45;
 }
@@ -418,4 +424,8 @@
 .artist-card[data-density="compact"] .artist-stage {
   aspect-ratio: auto;
   min-height: 8.25rem;
+}
+.artist-card[data-density="compact"]
+  .artist-stage:has(> .artist-play:not([hidden])) {
+  min-height: 9.5rem;
 }

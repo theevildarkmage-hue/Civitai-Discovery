@@ -118,10 +118,12 @@ export function galleryMedia(
   id: number,
   window?: GalleryWindow,
   cover = false,
+  poster = false,
 ) {
   const params = new URLSearchParams({ app_id: app, artwork: String(id) });
   if (window) appendGalleryWindow(params, window);
   if (cover) params.set("cover", "true");
+  if (poster) params.set("poster", "true");
   return `/api/app-media?${params}`;
 }
 
@@ -602,7 +604,10 @@ export function renderGallery(
       const unseen = new Map<HTMLElement, () => number>();
       cards.className = "gallery-cards artist-deck";
       cards.start = data.offset + 1;
-      const deck = new ArtworkDeck(section);
+      const deck = new ArtworkDeck(
+        section,
+        document.getElementById("navigation") ?? undefined,
+      );
       const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
       const parameters = new URLSearchParams({ app_id: app });
       appendGalleryWindow(parameters, selected);
@@ -625,6 +630,7 @@ export function renderGallery(
           card,
           {
             element: "li",
+            autoPlay: true,
             archiveDay: data.day,
             readDecoration: decorations
               ? async (id) => (await readDecorations([id]))[String(id)]
@@ -635,6 +641,7 @@ export function renderGallery(
                     openAccountActions(area, artwork, selected, update)
                 : undefined,
             media: (id, cover) => galleryMedia(app, id, selected, cover),
+            poster: (id) => galleryMedia(app, id, selected, false, true),
             recoverCover: originalCover,
             focusFallback: submit,
             menu,

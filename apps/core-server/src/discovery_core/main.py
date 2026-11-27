@@ -45,7 +45,13 @@ from .identity_http import (
 )
 from .media_availability import MediaScope
 from .module_contracts import ModuleCommand, PersonalView
-from .module_media import MediaError, MediaRelay, MediaResult, generated_photo_cover
+from .module_media import (
+    MediaError,
+    MediaRelay,
+    MediaResult,
+    generated_photo_cover,
+    generated_video_poster,
+)
 from .modules import (
     CardDecorationView,
     CardMenuView,
@@ -943,6 +949,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         media_filter: GalleryMediaType = "all",
         cover: bool = False,
         original_cover: bool = False,
+        poster: bool = False,
         history: bool = False,
         community: bool = False,
         intent: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{32}$"),
@@ -959,12 +966,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             (
                 not (history or community)
                 and window is None
-                and (cover or model is not None or media_filter != "all")
+                and (cover or poster or model is not None or media_filter != "all")
             )
             or ((history or community) and (window or model or media_filter != "all"))
             or (community and history)
             or (original_cover and not cover)
-            or (intent is not None and (not community or cover))
+            or (poster and cover)
+            or (intent is not None and (not community or cover or poster))
         ):
             raise HTTPException(status_code=404, detail="App media is unavailable.")
         try:
@@ -1004,6 +1012,23 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                     or await locate(fresh) != source
                 ):
                     raise ModuleUnavailable("App media is unavailable.")
+
+            if poster:
+                if ranges:
+                    raise MediaError(416)
+                headers = {"Cross-Origin-Resource-Policy": "same-origin"}
+                still = generated_video_poster(source[0]) if source[1] == "video" else None
+                if not still or target in relay.availability.known(scope):
+                    await require_current()
+                    return Response(status_code=204, headers=headers)
+                try:
+                    frame = await run_in_threadpool(relay.read, app_id, still, "image", None, True)
+                except MediaError:
+                    # A failed optional still is not evidence that the video is unavailable.
+                    await require_current()
+                    return Response(status_code=204, headers=headers)
+                await require_current()
+                return Response(frame.body, status_code=200, media_type=frame.mime, headers=headers)
 
             async def load_media(address: str, bounded_cover: bool = cover) -> MediaResult:
                 return await run_in_threadpool(

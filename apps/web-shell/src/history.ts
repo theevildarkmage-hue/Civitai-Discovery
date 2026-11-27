@@ -230,7 +230,10 @@ export function renderHistory(
         tools.append(viewingPreference(section, { app, initial: "dim" }));
         const list = node("div");
         list.className = "sdk-artwork-grid";
-        const deck = new ArtworkDeck(section);
+        const deck = new ArtworkDeck(
+          section,
+          document.getElementById("navigation") ?? undefined,
+        );
         const sources = new Map<HTMLElement, string>();
         const pending = new Map<HTMLElement, number>();
         const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
@@ -242,8 +245,11 @@ export function renderHistory(
                 activeCreator === undefined
                   ? `Open oldest unseen work by ${card.creator}`
                   : `Open artwork ${card.id} by ${card.creator}`,
+              autoPlay: true,
               media: (id, cover) =>
                 `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
+              poster: (id) =>
+                `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", poster: "true" })}`,
               menu,
               removed: () => {
                 pending.delete(rendered.trigger);
