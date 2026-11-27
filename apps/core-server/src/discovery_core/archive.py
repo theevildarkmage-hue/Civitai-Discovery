@@ -61,14 +61,34 @@ DDL = (
     ) STRICT""",
 )
 
-UPSERT = """INSERT INTO metadata VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+SAME_ARTWORK = """
+    metadata.thumbnail IS excluded.thumbnail AND metadata.media_type=excluded.media_type
+    AND metadata.rating IS excluded.rating AND metadata.creator_id IS excluded.creator_id
+    AND metadata.creator IS excluded.creator
+"""
+PRESERVE_COUNTS = f"""
+    ({SAME_ARTWORK})
+    AND CASE WHEN json_valid(metadata.stats) THEN
+        json_type(metadata.stats,'$._publicCountsAt')='integer' ELSE 0 END
+    AND NOT COALESCE(
+        json_type(excluded.stats,'$.likeCount')='integer'
+        AND json_type(excluded.stats,'$.heartCount')='integer'
+        AND json_type(excluded.stats,'$.laughCount')='integer'
+        AND json_type(excluded.stats,'$.cryCount')='integer', 0)
+"""
+UPSERT = f"""INSERT INTO metadata VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET created_ms=excluded.created_ms, creator=excluded.creator,
     creator_id=excluded.creator_id, post_id=excluded.post_id, media_type=excluded.media_type,
     rating=excluded.rating, thumbnail=excluded.thumbnail, availability=excluded.availability,
-    visual_hash=excluded.visual_hash, width=excluded.width, height=excluded.height,
-    reactions=excluded.reactions, base_model=excluded.base_model, model_versions=excluded.model_versions,
-    stats=excluded.stats, provenance=excluded.provenance, observed_at=excluded.observed_at
-    WHERE excluded.observed_at >= metadata.observed_at"""
+    visual_hash=COALESCE(excluded.visual_hash,CASE WHEN {SAME_ARTWORK} THEN metadata.visual_hash END),
+    width=COALESCE(excluded.width,CASE WHEN {SAME_ARTWORK} THEN metadata.width END),
+    height=COALESCE(excluded.height,CASE WHEN {SAME_ARTWORK} THEN metadata.height END),
+    reactions=CASE WHEN {PRESERVE_COUNTS} THEN metadata.reactions ELSE excluded.reactions END,
+    base_model=COALESCE(excluded.base_model,CASE WHEN {SAME_ARTWORK} THEN metadata.base_model END),
+    model_versions=excluded.model_versions,
+    stats=CASE WHEN {PRESERVE_COUNTS} THEN metadata.stats ELSE excluded.stats END,
+    provenance=excluded.provenance, observed_at=excluded.observed_at
+    WHERE excluded.observed_at >= metadata.observed_at"""  # noqa: S608 - fixed predicates only
 
 
 class ArchiveError(RuntimeError):

@@ -118,6 +118,14 @@ def test_gallery_build_controls_use_shared_confirmation_and_no_transport_authori
     assert broker.count("/api/app-gallery-build") == 1 and examine(path, shared, []) == []
 
 
+def test_duplicate_signal_is_a_brokered_sdk_report() -> None:
+    path = "packages/sdk/src/archive-duplicates.ts"
+    report = (ROOT / path).read_text(encoding="utf-8")
+    shell = (ROOT / "apps/web-shell/src/data.ts").read_text(encoding="utf-8")
+    assert "archiveDuplicates(" in shell and shell.count("/api/data/duplicates") == 1
+    assert "/api/" not in report and examine(path, report, []) == []
+
+
 def test_every_requirement_has_exactly_one_primary_layer() -> None:
     boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
     approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)

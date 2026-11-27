@@ -6,7 +6,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -21,7 +21,8 @@ from .account_avatar import AccountAvatar
 from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
-from .archive import LEVELS, ArchiveError
+from .archive import CHICAGO, LEVELS, ArchiveError
+from .archive_duplicates import DuplicateReport
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired, CollectionSelection
@@ -108,6 +109,7 @@ PRIVATE_ROUTES = (
     "/api/diagnostics",
     "/api/recovery",
     "/api/data",
+    "/api/data/duplicates",
     "/api/capture",
 )
 MAX_SETTINGS_BYTES = 4096
@@ -571,6 +573,35 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 ) from None
 
         return await run_in_threadpool(apply)
+
+    @app.get("/api/data/duplicates")
+    def archive_duplicate_report(
+        request: Request,
+        day: date | None = None,
+        segment: Segment = "all",
+    ) -> DuplicateReport:
+        data, registry = services.data, services.modules
+        if data is None or registry is None:
+            raise HTTPException(status_code=404, detail="Archive hash statistics are unavailable.")
+        if (day is None and segment != "all") or (
+            day is not None and not date(2000, 1, 1) <= day < datetime.now(CHICAGO).date()
+        ):
+            raise HTTPException(status_code=422, detail="Choose a finished Chicago calendar day.")
+        try:
+            return registry.duplicate_hashes(
+                data.archive,
+                GalleryWindow(day, segment) if day is not None else None,
+                request.state.discovery_viewer,
+                lambda: validated_session(request),
+            )
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Archive hash statistics are unavailable."
+            ) from None
+        except ArchiveError, sqlite3.Error, OSError:
+            raise HTTPException(
+                status_code=503, detail="Archive hash statistics could not be read."
+            ) from None
 
     @app.get("/api/app-gallery-personal")
     def personal_gallery_status(request: Request, app_id: str) -> dict[str, object]:

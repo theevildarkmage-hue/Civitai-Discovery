@@ -296,7 +296,7 @@ export function renderGallery(
     filterToggle.setAttribute("aria-expanded", String(modelPanelOpen));
   });
   filterToggle.setAttribute("aria-expanded", "false");
-  controls.append(datePair, segmentLabel, filterToggle, submit, filterPanel);
+  controls.append(datePair, segmentLabel, filterToggle, submit);
 
   function currentModels(): string[] {
     return [...modelChoice.selectedOptions]
@@ -361,7 +361,7 @@ export function renderGallery(
     controls.append(
       viewingPreference(section, { app, initial: "dim", allowHide: false }),
     );
-  controls.append(artworkAppearanceMenu());
+  controls.append(artworkAppearanceMenu(), filterPanel);
   let generation = 0;
   let clearCovers: ReturnType<typeof watchArtworkCovers> | undefined;
   let stopSeen: (() => void) | undefined;

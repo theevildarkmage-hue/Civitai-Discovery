@@ -118,12 +118,14 @@ class CardMetadata:
         reactions: bool,
         media: bool,
         allowed: Callable[[], bool],
+        *,
+        observe: Callable[[tuple[int, ...], list[object]], None] | None = None,
     ) -> dict[int, dict[str, object]]:
         if not targets or len(targets) > MAX_ARTWORKS:
             return {}
         can_refresh = self.lane.acquire(blocking=False)
         try:
-            return self._read(owner, targets, reactions, media, allowed, can_refresh)
+            return self._read(owner, targets, reactions, media, allowed, can_refresh, observe)
         except sqlite3.Error, OSError, ValueError:
             return {}
         finally:
@@ -138,6 +140,7 @@ class CardMetadata:
         media: bool,
         allowed: Callable[[], bool],
         can_refresh: bool,
+        observe: Callable[[tuple[int, ...], list[object]], None] | None,
     ) -> dict[int, dict[str, object]]:
         now = self.clock()
         waiting: set[Event] = set()
@@ -203,6 +206,8 @@ class CardMetadata:
                 values = self.gateway.trait_batch("image.get", ids, owner, stop, deadline, allowed)
             except SocialError:
                 values = []
+            if observe is not None and values and allowed():
+                observe(ids, values)
             for ident, value in zip(ids, values, strict=False):
                 if data := artwork_metadata(value, ident, owner):
                     result.setdefault(ident, {}).update(data)

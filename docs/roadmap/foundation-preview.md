@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 38 |
-| Partial | 42 |
+| Passed | 39 |
+| Partial | 41 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -121,4 +121,4 @@ Daily Gallery's optional build panel now exercises range and rating choices with
 
 ## Continuation point
 
-D04's gate and strict shell visual check passed after regenerating the public manifest schema. Continue D07. The duplicate and observation helpers have standalone fixtures and are not wired yet. Connect the selected date and whole-archive report through Storage, compare current rating policy, and integrate canonical labels and archive backfill from already authorized grouped reads. Verify malformed ratings and keep prompts on demand. Then implement D16 read-only migration and replay D01 on the imported archive. Hosted Supabase remains deferred.
+D07 passed the full gate. The built Storage report matches the pinned five-work hash corpus, including 3 of 4 for the selected morning and 4 of 5 across the archive. The built Daily Gallery retained the verified 210 reaction score and both canonical model labels through a provider outage without a second read during first paint. The final screenshots show the corrected report layout and single-row gallery toolbar with filters open. Continue D16's local source registration, preview, confirm, cancel and report in Storage, then replay D01 on the imported archive. The read-only source and staged merge already have standalone tests for rollback, source immutability, scan-free repeat and missing membership repair. Hosted Supabase remains deferred.

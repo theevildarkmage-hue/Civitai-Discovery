@@ -10,6 +10,7 @@ from .archive import LEVELS, CoverageError, unix_milliseconds
 from .card_metadata import CardTarget
 from .civitai_gateway import bounded_int, bounded_text
 from .content_policy import ArtworkTags, ContentShape, normalize_artwork_tags
+from .listing_evidence import complete_reaction_count, observed_counts, observed_model
 from .social_gateway import SocialError, SocialGateway
 
 
@@ -132,8 +133,10 @@ def normalize_facts(raw: object, target: CardTarget, tags: ArtworkTags | None) -
         _dimension(raw.get("width")),
         _dimension(raw.get("height")),
         created,
-        bounded_text(raw.get("baseModel"), 200) or bounded_text(meta.get("Model"), 200),
-        reactions,
+        observed_model(raw.get("baseModel")) or observed_model(meta.get("Model")),
+        reactions
+        if reactions is not None
+        else complete_reaction_count(observed_counts(stats, accrued=True)),
         _prompt(meta.get("prompt")),
         _prompt(meta.get("negativePrompt")),
         _linked_resources(meta),

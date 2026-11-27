@@ -14,8 +14,10 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from .archive import LEVELS
+from .archive import LEVELS, Archive, ArchiveError
+from .archive_duplicates import DuplicateReport, duplicate_report
 from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
+from .archive_observations import inspect_observation, store_observations, targets_for
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired
 from .artwork_facts import ArtworkDetailService, ArtworkFacts, FactsFiltered, FactsUnavailable
@@ -912,6 +914,30 @@ class ModuleRegistry:
                 raise ModuleUnavailable("Saved-day coverage is unavailable.")
         return result
 
+    def duplicate_hashes(
+        self,
+        archive: Archive,
+        window: GalleryWindow | None,
+        viewer: SessionState,
+        fresh: Callable[[], SessionState],
+    ) -> DuplicateReport:
+        with self.lock:
+            if not viewer.authenticated or viewer.owner_id is None:
+                raise ModuleUnavailable("Archive hash statistics are unavailable.")
+            audience, policy = self._audience(viewer)
+            ratings = self.settings.read().core.preview_ratings
+        hashes = duplicate_report(archive, ratings, audience, window)
+        with self.lock:
+            live = fresh()
+            if (
+                not live.authenticated
+                or live.owner_id != viewer.owner_id
+                or self.settings.read().core.preview_ratings != ratings
+                or self._audience(live)[1] != policy
+            ):
+                raise ModuleUnavailable("Archive hash statistics are unavailable.")
+        return hashes
+
     def _may_build(self, app: str) -> str:
         self._gallery_for(app)
         package = self.packages[app]
@@ -1494,7 +1520,45 @@ class ModuleRegistry:
         def current_allowed() -> bool:
             return allowed(fresh())
 
-        rows = service.read(owner, targets, reactions, media, current_allowed)
+        archive = (
+            self.archive_gallery.archive
+            if self.archive_gallery is not None and isinstance(window, GalleryWindow) and reactions
+            else None
+        )
+        try:
+            stored = (
+                targets_for(archive, tuple(ident for ident, _, _ in targets))
+                if archive is not None
+                else {}
+            )
+        except sqlite3.Error, OSError:
+            stored = {}
+        observed_at = int(time.time())
+
+        def observe(ids: tuple[int, ...], values: list[object]) -> None:
+            if archive is None or not isinstance(window, GalleryWindow):
+                return
+            verified = [
+                item
+                for ident, raw in zip(ids, values, strict=False)
+                if (target := stored.get(ident)) is not None
+                and (item := inspect_observation(raw, target)) is not None
+            ]
+            try:
+                store_observations(
+                    archive,
+                    verified,
+                    observed_at,
+                    current_allowed,
+                    allow_model_change=not window.selected_models,
+                )
+            except ArchiveError, sqlite3.Error, OSError:
+                # An optional local update must not turn healthy provider decoration into an error.
+                pass
+
+        rows = service.read(
+            owner, targets, reactions, media, current_allowed, observe=observe if stored else None
+        )
         if follow_enabled and self.actions is not None:
             followed = self.actions.follow_projection(
                 owner,

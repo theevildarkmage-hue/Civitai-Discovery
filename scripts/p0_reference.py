@@ -110,6 +110,7 @@ def capture(
     include_fingerprint: bool = False,
     include_reacted_history: bool = False,
     include_calendar: bool = False,
+    include_hashes: bool = False,
 ) -> None:
     if source.resolve() != (Path.cwd() / "artifacts/p0/reference/source").resolve():
         raise ValueError("Run from repository root using the isolated reference export")
@@ -163,6 +164,42 @@ def capture(
             server.env.pop(key)
     results = []
     try:
+        if include_hashes:
+            sys.path.insert(0, str(source))
+            try:
+                history = importlib.import_module("discovery.history")
+                report_archive = history.HistoryArchive(server.root / "history", "Soft")
+                entries = (
+                    (1, "2026-08-23", "CreatorA", "UcPPx|WB_N%Mn-oftRWB%Mxbt7WVxuRjWBt7"),
+                    (2, "2026-08-23", "CreatorB", "UcPPx|WB_N%Mn-oftRWB%Mxbt7WVxuRjWBt7"),
+                    (3, "2026-08-23", "CreatorC", "different-hash"),
+                    (4, "2026-08-23", "NoHash", None),
+                    (5, "2026-08-24", "CreatorA", "UcPPx|WB_N%Mn-oftRWB%Mxbt7WVxuRjWBt7"),
+                )
+                for ident, day, name, fingerprint in entries:
+                    report_archive._upsert_normalized(
+                        [
+                            {
+                                "id": ident,
+                                "createdAt": f"{day}T12:00:00Z",
+                                "username": name,
+                                "url": f"https://image.civitai.com/fixture/{ident}.png",
+                                "visualHash": fingerprint,
+                                "width": 1024,
+                                "height": 1209,
+                                "type": "image",
+                                "browsingLevel": 2,
+                            }
+                        ],
+                        forced_date=day,
+                    )
+                with report_archive.connect() as db:
+                    db.executemany(
+                        "INSERT OR IGNORE INTO block_images VALUES(?,?)",
+                        [(day + "#morning", ident) for ident, day, _, _ in entries],
+                    )
+            finally:
+                sys.path.remove(str(source))
         try:
             server.start()
         except RuntimeError:
@@ -194,6 +231,46 @@ def capture(
                         failures.append(str(response.status)) if response.status >= 400 else None
                     ),
                 )
+                if include_hashes:
+                    page.set_viewport_size({"width": min(width, 650), "height": height})
+                    for suffix, query, totals in (
+                        ("archive", "", (5, 4, 80.0, 1, 2, 1, 1)),
+                        ("morning", "?date=2026-08-23&segment=morning", (4, 3, 75.0, 1, 1, 1, 0)),
+                    ):
+                        response = page.goto(server.base + "/api/history/duplicates" + query)
+                        assert response is not None and response.ok
+                        report = response.json()
+                        assert (
+                            tuple(
+                                report[key]
+                                for key in (
+                                    "imageCount",
+                                    "hashedImages",
+                                    "hashCoveragePercent",
+                                    "duplicateGroups",
+                                    "duplicateUploads",
+                                    "crossCreatorGroups",
+                                    "crossDayGroups",
+                                )
+                            )
+                            == totals
+                        )
+                        page.screenshot(
+                            path=output / f"hashes-{suffix}-{width}.png",
+                            clip={"x": 0, "y": 0, "width": min(width, 650), "height": 180},
+                        )
+                    assert not errors and not failures
+                    results.append(
+                        {
+                            "width": width,
+                            "height": height,
+                            "scenes": ["archive", "morning"],
+                            "errors": errors,
+                            "failures": failures,
+                        }
+                    )
+                    page.close()
+                    continue
                 page.goto(server.base, wait_until="domcontentloaded")
                 expect(page.locator("#welcomeConnect")).to_be_visible()
                 page.screenshot(path=output / f"welcome-{width}.png")
@@ -308,6 +385,7 @@ if __name__ == "__main__":
     profile_modes.add_argument("--profile-fingerprint", action="store_true")
     profile_modes.add_argument("--profile-reacted-tags", action="store_true")
     profile_modes.add_argument("--gallery-calendar", action="store_true")
+    profile_modes.add_argument("--archive-hashes", action="store_true")
     args = parser.parse_args()
     inventory(args.source.resolve(), args.output.resolve())
     capture(
@@ -316,4 +394,5 @@ if __name__ == "__main__":
         include_fingerprint=args.profile_fingerprint,
         include_reacted_history=args.profile_reacted_tags,
         include_calendar=args.gallery_calendar,
+        include_hashes=args.archive_hashes,
     )

@@ -13,7 +13,8 @@ from typing import Literal
 
 import httpx
 
-from .archive import LEVELS, MAX_PAGE, Artwork, CoverageError, unix_milliseconds
+from .archive import LEVELS, MAX_PAGE, Artwork, CoverageError, approved_preview, unix_milliseconds
+from .listing_evidence import REACTION_KEYS, observed_counts, observed_hash, observed_model
 from .listing_posters import RATING_MASK, ListingPosterHints
 
 ENDPOINT = "https://civitai.red/api/v1/images"
@@ -65,53 +66,56 @@ def bounded_text(value: object, limit: int) -> str | None:
 def normalize(raw: object) -> Artwork:
     if not isinstance(raw, dict) or (art_id := bounded_int(raw.get("id"))) is None:
         raise CoverageError("image-identifier")
-    stats = raw.get("stats")
-    stats = stats if isinstance(stats, dict) else {}
     rating = bounded_int(raw.get("browsingLevel"))
-    if rating not in LEVELS.values():
+    supplied_level = raw.get("nsfwLevel")
+    if rating not in LEVELS.values() or (type(supplied_level) is int and supplied_level != rating):
         rating = None
     raw_type = raw.get("type")
     media: Literal["image", "video", "unknown"] = (
         "image" if raw_type == "image" else "video" if raw_type == "video" else "unknown"
     )
-    unavailable = raw.get("unavailable") is True
-    source = bounded_text(raw.get("url"), 2048)
-    stat_names = (
-        "likeCount",
-        "heartCount",
-        "laughCount",
-        "cryCount",
-        "commentCount",
-        "collectedCount",
+    unavailable = (
+        raw.get("unavailable") is True
+        or ("availability" in raw and raw["availability"] != "Public")
+        or ("ingestion" in raw and raw["ingestion"] != "Scanned")
+        or raw.get("needsReview") is not None
+        or bool(raw.get("blockedFor"))
     )
-    measures = tuple(
-        (key, value)
-        for key in stat_names
-        if (value := bounded_int(stats.get(key), zero=True)) is not None
-    )
+    source = approved_preview(bounded_text(raw.get("url"), 2048))
+    name = bounded_text(raw.get("username"), 200)
+    creator = bounded_int(raw.get("userId"))
+    if isinstance(embedded := raw.get("user"), dict):
+        account = bounded_text(embedded.get("username"), 200)
+        account_id = bounded_int(embedded.get("id"))
+        if (
+            (name and account and name.casefold() != account.casefold())
+            or (creator and account_id and creator != account_id)
+            or embedded.get("deletedAt")
+        ):
+            name, creator = None, None
+        else:
+            name, creator = account or name, account_id or creator
+    measures = observed_counts(raw.get("stats"), accrued=False)
     versions = raw.get("modelVersionIds")
     if not isinstance(versions, list):
         versions = [raw.get("modelVersionId")]
     return Artwork(
         art_id,
         unix_milliseconds(raw.get("createdAt")),
-        bounded_text(raw.get("username"), 200),
-        bounded_int(raw.get("userId")),
+        name,
+        creator,
         bounded_int(raw.get("postId")),
         media,
         rating,
         source,
         "unavailable" if unavailable else "available" if source else "unknown",
-        bounded_text(raw.get("hash"), 512),
+        observed_hash(raw.get("hash")),
         bounded_int(raw.get("width")),
         bounded_int(raw.get("height")),
-        sum(
-            bounded_int(stats.get(k), zero=True) or 0
-            for k in ("likeCount", "heartCount", "laughCount", "cryCount")
-        ),
-        bounded_text(raw.get("baseModel"), 200),
+        sum(measures.get(key, 0) for key in REACTION_KEYS),
+        observed_model(raw.get("baseModel")),
         tuple(dict.fromkeys(v for value in versions[:32] if (v := bounded_int(value)) is not None)),
-        measures,
+        tuple(measures.items()),
     )
 
 

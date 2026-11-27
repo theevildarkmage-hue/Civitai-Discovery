@@ -170,6 +170,7 @@ port.addEventListener("input", clearPortError);
 async function loadSettings(): Promise<void> {
   clearPortError();
   save.disabled = true;
+  for (const input of levelInputs) input.disabled = true;
   reload.disabled = true;
   try {
     settings = await request<Settings>("/api/settings");
@@ -182,8 +183,10 @@ async function loadSettings(): Promise<void> {
       minute: settings.values.collection_minute,
     });
     playbackSound.checked = settings.values.detail_video_sound;
-    for (const input of levelInputs)
+    for (const input of levelInputs) {
       input.checked = settings.values.preview_ratings.includes(input.value);
+      input.disabled = false;
+    }
     accountFilter.checked = settings.values.apply_account_filters;
     artworkFilter.checked = settings.values.apply_artwork_filters;
     tagFilter.checked = settings.values.apply_tag_filters;

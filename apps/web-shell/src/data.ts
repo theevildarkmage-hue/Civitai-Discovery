@@ -1,3 +1,8 @@
+import {
+  archiveDuplicates,
+  type DuplicateReport,
+} from "../../../packages/sdk/src/archive-duplicates";
+
 type DataDay = {
   day: string;
   feeds: number;
@@ -14,7 +19,11 @@ type ArchiveState = {
   collectionActive: boolean;
 };
 
-type RequestJson = <T>(path: string, body?: unknown) => Promise<T>;
+type RequestJson = <T>(
+  path: string,
+  body?: unknown,
+  options?: { signal?: AbortSignal },
+) => Promise<T>;
 
 function control<T extends HTMLElement = HTMLElement>(id: string): T {
   const item = document.getElementById(id);
@@ -24,6 +33,17 @@ function control<T extends HTMLElement = HTMLElement>(id: string): T {
 
 export function createDataPanel(request: RequestJson): () => void {
   const panel = control("data");
+  const hashes = archiveDuplicates((day, segment, signal) => {
+    const params = new URLSearchParams({ segment });
+    if (day) params.set("day", day);
+    return request<DuplicateReport>(
+      `/api/data/duplicates?${params}`,
+      undefined,
+      { signal },
+    );
+  });
+  panel.append(hashes.panel);
+  window.addEventListener("discovery-content-change", hashes.invalidate);
   const status = control("archive-status");
   const feedback = control("archive-feedback");
   const coverage = control("archive-coverage");
