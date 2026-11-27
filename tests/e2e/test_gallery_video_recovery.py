@@ -39,6 +39,7 @@ def test_shared_video_recovers_from_a_held_stream_without_replaying_a_departed_c
     requests = []
     attempts_by_mode: list[tuple[str, str | None]] = []
     mode = "stall"
+    video_request = re.compile(r"/api/app-media\?(?!.*poster=true).*\bartwork=4(?:&|$)")
 
     def upstream(request: httpx.Request) -> httpx.Response:
         assert "authorization" not in request.headers and "cookie" not in request.headers
@@ -70,7 +71,9 @@ def test_shared_video_recovers_from_a_held_stream_without_replaying_a_departed_c
         )
 
     def wire(route: Route) -> None:
-        raw_range = route.request.all_headers().get("range")
+        # Range is already in Playwright's captured request headers. Avoid a second
+        # async protocol call before recording that the native request reached the route.
+        raw_range = route.request.headers.get("range")
         attempts_by_mode.append((mode, raw_range))
         starts_range = raw_range is not None and raw_range.startswith("bytes=0-")
         if mode == "stall" or (mode == "prefix" and not starts_range):
@@ -112,8 +115,9 @@ def test_shared_video_recovers_from_a_held_stream_without_replaying_a_departed_c
         play = card.get_by_role("button", name="Play video on card")
         expect(play).to_be_visible()
         page.clock.install()
-        page.route(re.compile(r"/api/app-media\?(?!.*poster=true).*\bartwork=4(?:&|$)"), wire)
-        play.click()
+        page.route(video_request, wire)
+        with page.expect_request(video_request):
+            play.click()
         loading = card.get_by_text("Loading video…", exact=True)
         page.clock.run_for(2300)
         expect(loading).to_be_visible()
@@ -160,7 +164,8 @@ def test_shared_video_recovers_from_a_held_stream_without_replaying_a_departed_c
         card.get_by_role("button", name="Pause video on card").click()
         mode = "stall"
         attempts = len(held)
-        play.click()
+        with page.expect_request(video_request):
+            play.click()
         page.clock.run_for(2300)
         expect(loading).to_be_visible()
         assert len(held) == attempts + 1

@@ -6,7 +6,14 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from .archive import APP_ID, BACKUP_NAME, SCHEMA_VERSION, Archive, ArchiveError
+from .archive import (
+    APP_ID,
+    BACKUP_NAME,
+    LEGACY_RECEIPT_SCHEMA,
+    SCHEMA_VERSION,
+    Archive,
+    ArchiveError,
+)
 
 
 class Snapshots:
@@ -85,6 +92,10 @@ class Snapshots:
                 """SELECT type,name,sql FROM sqlite_schema
                 WHERE sql IS NOT NULL ORDER BY type,name"""
             )
+            # Accept a manual snapshot from either side of the first import.
+            # Only the exact known optional table is compatible, not arbitrary SQL.
+            if (row[0], row[1], row[2])
+            != ("table", "legacy_archive_receipts", LEGACY_RECEIPT_SCHEMA)
         ]
 
     @classmethod

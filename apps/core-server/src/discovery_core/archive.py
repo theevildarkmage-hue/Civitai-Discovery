@@ -21,6 +21,11 @@ ALL_RATINGS = tuple(LEVELS.values())
 CHICAGO = ZoneInfo("America/Chicago")
 MAX_PAGE = 100
 BACKUP_NAME = re.compile(r"snapshot-[a-f0-9]{32}\.sqlite")
+LEGACY_RECEIPT_SCHEMA = """CREATE TABLE legacy_archive_receipts(
+    source TEXT PRIMARY KEY, visited INTEGER NOT NULL, added INTEGER NOT NULL,
+    existing INTEGER NOT NULL, skipped INTEGER NOT NULL, quarantined INTEGER NOT NULL,
+    feeds INTEGER NOT NULL, memberships INTEGER NOT NULL
+) STRICT"""
 
 DDL = (
     """CREATE TABLE metadata (

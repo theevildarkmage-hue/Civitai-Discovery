@@ -9,6 +9,7 @@ import socket
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -111,6 +112,7 @@ def capture(
     include_reacted_history: bool = False,
     include_calendar: bool = False,
     include_hashes: bool = False,
+    include_migrated_gallery: bool = False,
 ) -> None:
     if source.resolve() != (Path.cwd() / "artifacts/p0/reference/source").resolve():
         raise ValueError("Run from repository root using the isolated reference export")
@@ -164,6 +166,35 @@ def capture(
             server.env.pop(key)
     results = []
     try:
+        if include_migrated_gallery:
+            sys.path.insert(0, str(source))
+            try:
+                history = importlib.import_module("discovery.history")
+                migrated = history.HistoryArchive(server.root / "history", "Soft")
+                migrated._upsert_normalized(
+                    [
+                        {
+                            "id": 1,
+                            "createdAt": "2024-11-03T12:00:00Z",
+                            "username": "FixtureArtist",
+                            "url": "https://image.civitai.com/fixture/a.png",
+                            "visualHash": "fixture-hash",
+                            "width": 100,
+                            "height": 200,
+                            "type": "image",
+                            "browsingLevel": 1,
+                            "baseModel": "Pony",
+                            "stats": {},
+                        }
+                    ],
+                    forced_date="2024-11-03",
+                )
+                with migrated.connect() as db:
+                    db.execute("""INSERT INTO days(day,complete,start_utc,end_utc,content_rating)
+                        VALUES('2024-11-03',1,'2024-11-03T05:00:00Z','2024-11-04T06:00:00Z','Soft')""")
+                migrated.build_artist_index("2024-11-03")
+            finally:
+                sys.path.remove(str(source))
         if include_hashes:
             sys.path.insert(0, str(source))
             try:
@@ -231,6 +262,63 @@ def capture(
                         failures.append(str(response.status)) if response.status >= 400 else None
                     ),
                 )
+                if include_migrated_gallery:
+                    fixtures.install_fixture(page, server.base)
+
+                    # Use the pinned backend for the same saved artwork. Keep account and
+                    # provider/CDN responses synthetic, and never run collection on v3.
+                    def saved_replay(route):
+                        url = urlsplit(route.request.url)
+                        path = url.path
+                        if f"{url.scheme}://{url.netloc}" == server.base and path in {
+                            "/api/history/config",
+                            "/api/history/status",
+                            "/api/history/blocks",
+                            "/api/history/day",
+                            "/api/history/artists",
+                            "/api/history/calendar",
+                            "/api/history/models",
+                            "/api/update/status",
+                        }:
+                            route.continue_()
+                        elif url.hostname == "image.civitai.com" and path == "/fixture/a.png":
+                            route.fulfill(
+                                content_type="image/png", path=output / "fixture-cover.png"
+                            )
+                        else:
+                            route.fallback()
+
+                    page.route("**/*", saved_replay)
+                    page.add_init_script("""if (!sessionStorage.getItem('civitai-feed-state')) {
+                        sessionStorage.setItem('civitai-feed-state', JSON.stringify({
+                            date:'2024-11-03', segment:'all', view:'discovery', models:[],
+                            media:'all', loaded:1, scrollY:0}));
+                    }""")
+                    page.goto(server.base, wait_until="domcontentloaded")
+                    expect(page.locator(".creator-card")).to_have_count(1)
+                    expect(page.locator(".creator-card")).to_contain_text("FixtureArtist")
+                    expect(page.locator("#daySegment")).to_have_value("all")
+                    expect(page.locator("#dayView")).to_have_value("discovery")
+                    expect(page.locator(".creator-card .image-button img[src]")).to_be_visible()
+                    notice = page.get_by_role("button", name="Dismiss this notice", exact=True)
+                    if notice.is_visible():
+                        notice.click()
+                    page.screenshot(path=output / f"saved-gallery-{width}.png")
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.locator(".creator-card")).to_contain_text("FixtureArtist")
+                    expect(page.locator("#daySegment")).to_have_value("all")
+                    assert not errors and not failures, (errors, failures)
+                    results.append(
+                        {
+                            "width": width,
+                            "height": height,
+                            "scenes": ["gallery", "reload"],
+                            "errors": errors,
+                            "failures": failures,
+                        }
+                    )
+                    page.close()
+                    continue
                 if include_hashes:
                     page.set_viewport_size({"width": min(width, 650), "height": height})
                     for suffix, query, totals in (
@@ -386,6 +474,7 @@ if __name__ == "__main__":
     profile_modes.add_argument("--profile-reacted-tags", action="store_true")
     profile_modes.add_argument("--gallery-calendar", action="store_true")
     profile_modes.add_argument("--archive-hashes", action="store_true")
+    profile_modes.add_argument("--migrated-gallery", action="store_true")
     args = parser.parse_args()
     inventory(args.source.resolve(), args.output.resolve())
     capture(
@@ -395,4 +484,5 @@ if __name__ == "__main__":
         include_reacted_history=args.profile_reacted_tags,
         include_calendar=args.gallery_calendar,
         include_hashes=args.archive_hashes,
+        include_migrated_gallery=args.migrated_gallery,
     )

@@ -126,6 +126,16 @@ def test_duplicate_signal_is_a_brokered_sdk_report() -> None:
     assert "/api/" not in report and examine(path, report, []) == []
 
 
+def test_legacy_archive_import_is_a_trusted_storage_operation() -> None:
+    path = "packages/sdk/src/legacy-archive.ts"
+    shared = (ROOT / path).read_text(encoding="utf-8")
+    shell = (ROOT / "apps/web-shell/src/data.ts").read_text(encoding="utf-8")
+    assert "legacyArchivePanel(" in shell and shell.count("/api/legacy-archive") == 2
+    assert "confirmAction(" in shared and "/api/" not in shared and examine(path, shared, []) == []
+    for manifest in (ROOT / "modules").glob("*/app.json"):
+        assert "legacy-archive" not in manifest.read_text(encoding="utf-8")
+
+
 def test_every_requirement_has_exactly_one_primary_layer() -> None:
     boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
     approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)

@@ -27,11 +27,11 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 39 |
-| Partial | 41 |
+| Passed | 41 |
+| Partial | 40 |
 | Failed | 0 |
 | Blocked | 1 |
-| Not implemented | 1 |
+| Not implemented | 0 |
 | **Total** | **82** |
 <!-- parity-progress:end -->
 
@@ -115,10 +115,12 @@ My Profile's reacted tag summary now matches the pinned v3 205-work corpus. Five
 
 My Profile and Settings share archive capture fields. The built browser changed the Chicago time and independent coverage, disabled automatic capture, ran an explicit collection, observed a provider retry and opened its local Diagnostics report. The retry succeeded while the unrelated queued period stayed untouched. The configured spread, defaults and DST boundaries are verified separately. Desktop and tablet captures are in `artifacts/foundation/profile-capture`.
 
-Daily Gallery now renders the SDK calendar in the existing date field and reads only core receipts on open, month change and focus. The built desktop, tablet and phone repeat the pinned v3 coverage matrix. They demonstrate the latest finished Chicago day, latest saved period, exact half selection, an out-of-order month response, authorization failures, preserved outage markers and covered tab restoration without provider reads. The comparison captures under `artifacts/foundation/gallery-calendar` use identical dates and coverage but different synthetic background artwork. D01 remains partial until the startup/reload comparison has also been exercised on migrated D16 data.
+Daily Gallery now renders the SDK calendar in the existing date field and reads only core receipts on open, month change and focus. The built desktop, tablet and phone repeat the pinned v3 coverage matrix. They demonstrate the latest finished Chicago day, latest saved period, exact half selection, an out-of-order month response, authorization failures, preserved outage markers and covered tab restoration without provider reads. The comparison captures under `artifacts/foundation/gallery-calendar` use identical dates and coverage but different synthetic background artwork. The migrated startup and reload case is verified separately below.
 
 Daily Gallery's optional build panel now exercises range and rating choices without contacting the provider until Start. The browser stops a held Evening page, leaves the partially available gallery intact, reloads and continues at the saved Evening cursor without rereading Morning. The explicit rebuild confirmation names the date, half and rating scope. The browser can still open the original gallery while the new scan is held and after an unreachable range. A successful scan merges both old and new data. The approval compatibility and core rollback checks cover fresh versus legacy package authorization and stale commits. Setup, paused, confirm, rebuild and failure cases are reproduced in dark desktop and light tablet captures under `artifacts/foundation/gallery-build`.
 
+The built Storage importer now previews a preselected v3 SQLite source without reading artwork, offers Cancel and Stop before publication, and publishes metadata, exact Chicago coverage, and membership together. On the same synthetic DST transition day, the pinned v3.0.2 source in isolated development mode and the built v4 shell opened the same creator and cover. v4 then restored the selected Morning and model on reload without provider access. Screenshots of both builds and v4's preview, confirmation, progress, cancellation and result are in `artifacts/foundation/legacy-archive`. The integration cases check source bytes, consistent WAL snapshots, repeat adoption without artwork reads, missing-table recovery, incomplete feed claims, rollback and compatibility of backups made before or after the first import. P8 account and preferences migration remains open.
+
 ## Continuation point
 
-D07 passed the full gate. The built Storage report matches the pinned five-work hash corpus, including 3 of 4 for the selected morning and 4 of 5 across the archive. The built Daily Gallery retained the verified 210 reaction score and both canonical model labels through a provider outage without a second read during first paint. The final screenshots show the corrected report layout and single-row gallery toolbar with filters open. Continue D16's local source registration, preview, confirm, cancel and report in Storage, then replay D01 on the imported archive. The read-only source and staged merge already have standalone tests for rollback, source immutability, scan-free repeat and missing membership repair. Hosted Supabase remains deferred.
+Continue with D06 and D05. Start with abnormal archive publication and repair from interrupted feeds, then test older-range collection, bounded fallback and uncertain boundaries. Preserve an already served archive during remediation. D08's continuous pagination and exact eligible and hidden counts and D15's cross-tab/reload restoration remain subsequent Daily Gallery work. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.

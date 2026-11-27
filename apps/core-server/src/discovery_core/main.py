@@ -50,6 +50,8 @@ from .identity_http import (
     make_identity,
     make_offline_enrollment_preview,
 )
+from .legacy_archive_source import LegacySourceError
+from .legacy_migration import LegacyCommand, LegacyConflict
 from .media_availability import MediaScope
 from .module_contracts import ModuleCommand, PersonalView
 from .module_media import (
@@ -110,6 +112,7 @@ PRIVATE_ROUTES = (
     "/api/recovery",
     "/api/data",
     "/api/data/duplicates",
+    "/api/legacy-archive",
     "/api/capture",
 )
 MAX_SETTINGS_BYTES = 4096
@@ -557,6 +560,16 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             choices = BuildSelection(day=day, segment=segment, coverage=coverage)
             builder, scope = build_target(request, app_id, choices)
             try:
+                data = services.data
+                if (
+                    command.action in {"start", "continue", "rebuild"}
+                    and data is not None
+                    and data.legacy_migration is not None
+                    and data.legacy_migration.running
+                ):
+                    raise BuildBusy(
+                        "Stop or finish the archive import before building the selected gallery."
+                    )
                 result = builder.command(scope, command)
                 if services.data is not None:
                     services.data.wake.set()
@@ -602,6 +615,75 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(
                 status_code=503, detail="Archive hash statistics could not be read."
             ) from None
+
+    @app.get("/api/legacy-archive")
+    def legacy_archive_status(request: Request) -> dict[str, object]:
+        data = services.data
+        if services.network.mode != "loopback" or data is None or data.legacy_migration is None:
+            return {"available": False}
+        viewer = validated_session(request)
+        if (
+            not viewer.authenticated
+            or viewer.owner_id is None
+            or viewer.owner_id != request.state.discovery_viewer.owner_id
+        ):
+            raise HTTPException(status_code=401, detail="Sign-in required.")
+        return data.legacy_migration.status(viewer.owner_id)
+
+    @app.put("/api/legacy-archive")
+    async def legacy_archive_action(request: Request) -> dict[str, object]:
+        data = services.data
+        if (
+            services.network.mode != "loopback"
+            or data is None
+            or (migration := data.legacy_migration) is None
+        ):
+            raise HTTPException(status_code=404, detail="No local legacy archive is configured.")
+        try:
+            command = LegacyCommand.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(
+                status_code=422, detail="Choose a valid archive import action."
+            ) from None
+
+        def apply() -> dict[str, object]:
+            viewer = validated_session(request)
+            owner = viewer.owner_id
+            if (
+                not viewer.authenticated
+                or owner is None
+                or owner != request.state.discovery_viewer.owner_id
+            ):
+                raise HTTPException(status_code=401, detail="Sign-in required.")
+
+            def allowed() -> bool:
+                live = validated_session(request)
+                return (
+                    live.authenticated
+                    and live.owner_id == owner
+                    and not services.recovery.load().safe_mode
+                )
+
+            try:
+                if (
+                    command.action == "migrate"
+                    and data.gallery_builder is not None
+                    and data.gallery_builder.running
+                ):
+                    raise LegacyConflict(
+                        "Finish the selected gallery build before importing an archive."
+                    )
+                return migration.command(owner, command, allowed)
+            except LegacyConflict as error:
+                raise HTTPException(status_code=409, detail=str(error)) from None
+            except LegacySourceError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from None
+            except ArchiveError, sqlite3.Error, OSError:
+                raise HTTPException(
+                    status_code=422, detail="The selected v3 archive could not be read."
+                ) from None
+
+        return await run_in_threadpool(apply)
 
     @app.get("/api/app-gallery-personal")
     def personal_gallery_status(request: Request, app_id: str) -> dict[str, object]:
@@ -1479,6 +1561,11 @@ async def bounded_json(request: Request, *, limit: int = MAX_SETTINGS_BYTES) -> 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".civitai-discovery")
+    parser.add_argument(
+        "--legacy-archive",
+        type=Path,
+        help="Select a read-only v3 SQLite source for the local Storage importer.",
+    )
     parser.add_argument("--port", type=int, help="Override the saved listener port.")
     parser.add_argument("--public-origin", help="Fixed HTTPS origin for LAN or reverse proxy.")
     parser.add_argument("--tls-cert", type=Path)
@@ -1501,6 +1588,8 @@ def main() -> None:
         help="Use real Civitai OAuth in an isolated loopback preview without a Supabase connection.",
     )
     args = parser.parse_args()
+    if args.legacy_archive is not None and args.public_origin:
+        parser.error("A legacy archive can only be selected on the local loopback listener.")
     if (args.app_catalog and args.app_catalog_url) or (
         bool(args.app_catalog or args.app_catalog_url) != bool(args.app_catalog_key)
     ):
@@ -1575,6 +1664,7 @@ def main() -> None:
             args.data_dir,
             services.settings,
             browser.identity.collection_credential if browser else lambda: None,
+            legacy_archive=args.legacy_archive,
         )
         data.diagnostics = services.diagnostics
         social_wire = SocialGateway(data.credential)

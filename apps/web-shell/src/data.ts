@@ -2,6 +2,10 @@ import {
   archiveDuplicates,
   type DuplicateReport,
 } from "../../../packages/sdk/src/archive-duplicates";
+import {
+  legacyArchivePanel,
+  type ImportState,
+} from "../../../packages/sdk/src/legacy-archive";
 
 type DataDay = {
   day: string;
@@ -59,6 +63,16 @@ export function createDataPanel(request: RequestJson): () => void {
   let loading = false;
   let busy = false;
   let timer: number | undefined;
+  const migration = legacyArchivePanel({
+    read: () => request<ImportState>("/api/legacy-archive"),
+    command: (action) => request<ImportState>("/api/legacy-archive", action),
+    changed: () => {
+      hashes.invalidate();
+      window.dispatchEvent(new Event("discovery-content-change"));
+      void load();
+    },
+  });
+  panel.append(migration.root);
 
   async function choose(
     action: string,
@@ -177,5 +191,8 @@ export function createDataPanel(request: RequestJson): () => void {
     }
   }
 
-  return () => void load();
+  return () => {
+    void load();
+    void migration.refresh();
+  };
 }

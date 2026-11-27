@@ -18,6 +18,7 @@ from .civitai_gateway import ListingGateway, Page
 from .collection import Collection
 from .diagnostics import Diagnostics, Event
 from .gallery_build import BuildScope, Fetch, GalleryBuilder
+from .legacy_migration import LegacyMigration
 from .snapshots import Snapshots
 from .social_gateway import SocialError
 from .state import CapturePreferences, CaptureUpdate, SettingsConflict, SettingsStore
@@ -42,6 +43,7 @@ class DataServices:
         fetch: Callable[[int, str | None, threading.Event], Page] | None = None,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        legacy_archive: Path | None = None,
     ):
         self.archive = Archive(root / "archive.sqlite")
         self.snapshots = Snapshots(self.archive, root / "backups")
@@ -69,6 +71,11 @@ class DataServices:
         self.manual_lock = threading.Lock()
         self.manual_windows: tuple[Window, ...] = ()
         self.gallery_builder: GalleryBuilder | None = None
+        self.legacy_migration = (
+            LegacyMigration(legacy_archive, self.archive, self.collection.active)
+            if legacy_archive is not None
+            else None
+        )
 
     def configure_gallery_builder(self, approved: Callable[[BuildScope], bool]) -> None:
         def permitted(scope: BuildScope) -> bool:
@@ -154,6 +161,12 @@ class DataServices:
     def perform(self, action: DataAction, *, manual_worker: bool) -> dict[str, object]:
         from datetime import date
 
+        if (
+            action.action in ("refresh", "restore")
+            and self.legacy_migration is not None
+            and self.legacy_migration.running
+        ):
+            raise ValueError("Finish the local archive import before collecting or restoring data.")
         if action.action == "refresh":
             if self.gallery_builder is not None and self.gallery_builder.running:
                 raise ValueError(
@@ -223,6 +236,8 @@ class DataServices:
             thread.join(timeout=30)
             if thread.is_alive():
                 raise RuntimeError("The local collection worker did not stop cleanly.")
+            if self.legacy_migration is not None:
+                self.legacy_migration.finish()
 
     def _loop(self) -> None:
         while not self.shutdown.is_set():
@@ -245,6 +260,8 @@ class DataServices:
             self.wake.clear()
 
     def capture_step(self, now: int) -> int:
+        if self.legacy_migration is not None and self.legacy_migration.running:
+            return 0
         if self.gallery_builder is not None and self.gallery_builder.running:
             return self.gallery_builder.tick()
         if self.collection.cancel.is_set():

@@ -16,7 +16,7 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 | R10 | Independent core/module updates; manual default, configurable auto-update. | 6,9 | Manual module update, rollback and reviewed staging | P6 package tests; core updater pending P9 | P6 LOCAL EVIDENCE |
 | R11 | Stack priorities: maintainability, performance, installation, contributor ease, ecosystem maturity, in that order. | 0 | ADR-0001 | P0 stack comparison | P0 EVIDENCE |
 | R12 | AI-first repo, enforced boundaries and regression protection; privacy and documentation gates. | 1 onward | guards / checks workflow | P1 negative controls | P1 EVIDENCE |
-| R13 | Clean implementation; dedicated migration of local DB and settings. | 8 | — | — | NOT_STARTED |
+| R13 | Clean implementation; dedicated migration of local DB and settings. | 8 | [Archive-only transfer](../decisions/ADR-0026-legacy-archive-import.md) | Source preservation, repeat adoption, failure and built Gallery replay. Broader data and settings mapping open. | PARTIAL LOCAL EVIDENCE |
 | R14 | Parallel development; eventually replace/delete old repo after migration and transition. | 10 | — | — | NOT_STARTED |
 | R15 | Self-contained native installation and module packages; no user-installed language runtimes or build tools. | 6,9 | Prebuilt data-only app archives | P6 build and install test; native distribution pending P9 | P6 LOCAL EVIDENCE |
 | R16 | Lightweight and cross-platform; ARM64 where it does not add complexity. | 0,9 | ADR-0001 | P9 performance and platform gates pending | DESIGN ONLY |
