@@ -149,10 +149,11 @@ def test_profile_reacted_tags_walk_the_full_history_and_only_fetch_new_metadata(
         def record(response: Response) -> None:
             if "/api/app-profile?" in response.url:
                 method = response.request.method
-                action = (
-                    response.request.post_data_json.get("action", "") if method == "PUT" else ""
+                payload = response.request.post_data_json if method == "PUT" else None
+                action = payload.get("action") if isinstance(payload, dict) else None
+                profile_responses.append(
+                    (method, action if isinstance(action, str) else "", response.status)
                 )
-                profile_responses.append((method, action, response.status))
 
         page.on("pageerror", lambda error: errors.append(error.message))
         page.on("response", record)
@@ -222,10 +223,10 @@ def test_profile_reacted_tags_walk_the_full_history_and_only_fetch_new_metadata(
         try:
             expect(page.locator(".profile-metrics dd").first).to_have_text("206")
         except AssertionError as error:
-            snapshot, state = snapshots.read(OWNER)
+            saved, state = snapshots.read(OWNER)
             raise AssertionError(
                 f"{error}\nProfile responses: {profile_responses[-12:]}. "
-                f"Saved works: {snapshot.works if snapshot else None}; import state: {state}."
+                f"Saved works: {saved.works if saved else None}; import state: {state}."
             ) from error
         assert [status for _, action, status in profile_responses if action == "import"] == [200]
         activity[0] = "incremental"
