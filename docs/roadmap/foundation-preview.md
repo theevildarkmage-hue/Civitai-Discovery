@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 58 |
-| Partial | 23 |
+| Passed | 59 |
+| Partial | 22 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -137,6 +137,8 @@ At workspace startup, saved appearance is applied before routing. A ready, appro
 
 Daily Gallery now commits known recommendation tags and typed unavailable outcomes separately. The built desktop and tablet replays prepared a partial batch, reported exactly one unavailable preview, kept successful work during an outage, retried only unfinished targets, and reopened without redundant tag reads. The Settings sharing panel copied the configured HTTPS origin and an independent browser opened signed out. Inspected captures are under `artifacts/foundation/tag-preparation` and `artifacts/foundation/network-sharing`. The full bounded gate passed nine stages and 329 tests in 10 minutes 39 seconds of pytest time. A separate six-case run includes the additional interrupt cleanup check. The six-case gallery recapture matched all eight unchanged shell references after inspection of small pixel differences in the earlier light captures. The numerical oracle matched v3 scores and lane arrays on its seeded corpus only. See [ADR-0034](../decisions/ADR-0034-scoped-tag-preparation-and-sharing.md).
 
+The optional public client is now covered in the built sign-in browser. It sends the approved client ID, exact callback and S256 challenge, without disclosing the verifier or persisting a first-time vault on an unavailable enrollment lane. Invalid IDs and callback routes, queries or origins are rejected. The live default Civitai proof remains the separate evidence in the [P3 report](p3-report.md). Fifteen focused v4 identity and browser cases and three pinned v3 OAuth cases passed. The inspected synthetic login capture is under `artifacts/foundation/operator-oauth`. This does not claim live approval for a custom client or hosted enrollment.
+
 ## Continuation point
 
-Continue the preliminary and pinned reading orders in `artifacts/foundation/rank-draft` (three scoped browser scenarios and four recommendation integration cases pass against the isolated build). Review active reads against refreshed eligibility, add browser replay for independently scoped tabs, and compare the exact ranked representative and reason across both applications before changing R04–R06 or R09. The separate A01 operator-client replay is validated in scratch and can be promoted with its existing live-default evidence. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+Continue the preliminary and pinned reading orders in `artifacts/foundation/rank-draft` (three scoped browser scenarios and four recommendation integration cases pass against the isolated build). Review active reads against refreshed eligibility, add browser replay for independently scoped tabs, and compare the exact ranked representative and reason across both applications before changing R04–R06 or R09. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
