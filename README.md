@@ -8,7 +8,7 @@ See the [functional audit](docs/roadmap/functional-audit.md), [phase ledger](doc
 
 See the [Foundation Preview readiness tracker](docs/roadmap/foundation-preview.md) for current acceptance, the [independent-review handoff](docs/roadmap/foundation-preview-handoff.md) for evidence and reproducible review steps, and the [pre-GitHub audit](docs/audits/PRE_GITHUB_AUDIT.md) for security and publication boundaries.
 
-The v3 MIT notice is retained for inherited material. No outbound license has been selected for new v4 work. See [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and dependency licensing.
+New v4 code is licensed under [MIT](LICENSE). The v3 MIT notice is retained for inherited material. See [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and separate terms. This source preview is not a native or stable release. Hosted Supabase acceptance, public native distribution, and stable release approval remain open.
 
 See [local core releases and updates](docs/operations/core-updates.md) to build and verify two Windows packages, exercise rollback, and launch a verified local installation without publishing it.
 

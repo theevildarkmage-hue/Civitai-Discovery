@@ -3,6 +3,8 @@ name = "civitai-discovery"
 version = "4.0.0a0"
 description = "Unofficial, local Civitai companion"
 requires-python = ">=3.14,<3.15"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 dependencies = [
     "cryptography==50.0.2",
     "fastapi==0.165.0",
@@ -30,7 +32,7 @@ artifacts = ["apps/core-server/src/discovery_core/web"]
 "docs/third-party/civitai-artist-discovery-MIT.txt" = "discovery_core/licenses/civitai-artist-discovery-MIT.txt"
 
 [tool.hatch.build.targets.sdist]
-include = ["/apps/core-server/src", "/pyproject.toml", "/README.md", "/docs/third-party", "/THIRD_PARTY_NOTICES.md"]
+include = ["/apps/core-server/src", "/pyproject.toml", "/README.md", "/LICENSE", "/docs/third-party", "/THIRD_PARTY_NOTICES.md"]
 artifacts = ["apps/core-server/src/discovery_core/web"]
 
 [dependency-groups]
