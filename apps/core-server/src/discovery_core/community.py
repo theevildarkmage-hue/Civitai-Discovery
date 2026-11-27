@@ -21,11 +21,14 @@ PAGE = 8
 PRESENTATION_PAGES = 6
 PRESENTATION_CAP = PAGE * PRESENTATION_PAGES
 PRESENTATION_TTL = 180
+NOTICE_PAGES = 4
+NOTICE_TIMEOUT = 12
 INTENT_TTL = 120
 CURSOR = re.compile(r"[1-9][0-9]{0,15}")
 Intent = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{32}$")]
 ArtworkId = Annotated[int, Field(gt=0, le=2**53 - 1)]
 Reason = Literal["inappropriate", "abuse", "ownership", "unavailable"]
+NoticeMedia = Literal["all", "image", "video"]
 
 
 class CommunityCommand(BaseModel):
@@ -86,6 +89,15 @@ class Presentation:
     cards: dict[int, CommunityArt]
     next_cursor: str | None
     requested_pages: int = 1
+    dates: dict[int, datetime] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class FeedRow:
+    ident: int
+    creator: int
+    recommender: str
+    stamp: datetime
 
 
 @dataclass(frozen=True)
@@ -138,6 +150,7 @@ class Community:
         self.backend = backend
         self.artwork = artwork
         self.operations = threading.Lock()
+        self.notices = threading.Lock()
         self.lock = threading.Lock()
         self.pages: dict[str, Presentation] = {}
         self.intents: dict[str, Pending] = {}
@@ -186,6 +199,65 @@ class Community:
         )
         return art if art is not None and art.id == ident else None
 
+    def _feed(
+        self, owner: int, cursor: str | None, *, notice: bool = False
+    ) -> tuple[list[FeedRow], str | None]:
+        raw = self.backend.request(owner, "gallery", {"cursor": cursor, "limit": PAGE})
+        items, next_cursor = raw.get("items"), raw.get("nextCursor")
+        cache = raw.get("cache")
+        if (
+            raw.get("feedVersion") != 3
+            or not isinstance(items, list)
+            or len(items) > PAGE
+            or "nextCursor" not in raw
+            or notice
+            and isinstance(cache, dict)
+            and cache.get("state") == "stale"
+            or next_cursor is not None
+            and (
+                not isinstance(next_cursor, str)
+                or CURSOR.fullmatch(next_cursor) is None
+                or cursor is not None
+                and int(next_cursor) >= int(cursor)
+            )
+        ):
+            raise CommunityError("unavailable")
+        seen: set[int] = set()
+        rows: list[FeedRow] = []
+        for row in items:
+            if (
+                not isinstance(row, dict)
+                or (ident := bounded_int(row.get("imageId"))) is None
+                or ident in seen
+                or (creator := bounded_int(row.get("creatorId"))) is None
+                or (recommender := bounded_text(row.get("recommender"), 200)) is None
+                or (stamp := _timestamp(row.get("submittedAt"))) is None
+            ):
+                raise CommunityError("unavailable")
+            seen.add(ident)
+            rows.append(FeedRow(ident, creator, recommender, stamp))
+        return rows, next_cursor
+
+    def _eligible(
+        self,
+        scope: CommunityScope,
+        row: FeedRow,
+        allowed: Callable[[], bool],
+        deadline: float,
+    ) -> CommunityArt | None:
+        if scope.audience and not scope.audience.allows(
+            row.ident, row.creator, None, skip_tags=True
+        ):
+            return None
+        artwork = self._lookup(scope, row.ident, allowed, deadline)
+        if (
+            artwork is not None
+            and artwork.creator == row.creator
+            and _permitted(scope, artwork, display=True)
+        ):
+            return artwork
+        return None
+
     def page(
         self,
         scope: CommunityScope,
@@ -213,22 +285,7 @@ class Community:
             if not allowed():
                 raise CommunityError("expired")
             quota, submit, report = self._status(scope.owner)
-            raw = self.backend.request(scope.owner, "gallery", {"cursor": cursor, "limit": PAGE})
-            items, next_cursor = raw.get("items"), raw.get("nextCursor")
-            if (
-                raw.get("feedVersion") != 3
-                or not isinstance(items, list)
-                or len(items) > PAGE
-                or "nextCursor" not in raw
-                or next_cursor is not None
-                and (
-                    not isinstance(next_cursor, str)
-                    or CURSOR.fullmatch(next_cursor) is None
-                    or cursor is not None
-                    and int(next_cursor) >= int(cursor)
-                )
-            ):
-                raise CommunityError("unavailable")
+            items, next_cursor = self._feed(scope.owner, cursor)
             deadline = time.monotonic() + 15
             retained = previous if append else None
             cards = (
@@ -240,45 +297,34 @@ class Community:
                 if retained is not None
                 else {}
             )
+            dates = {
+                ident: stamp
+                for ident, stamp in (retained.dates.items() if retained else ())
+                if ident in cards
+            }
             requested = 1 if retained is None else retained.requested_pages + 1
-            seen: set[int] = set()
             visible = []
             for row in items:
-                if (
-                    not isinstance(row, dict)
-                    or (ident := bounded_int(row.get("imageId"))) is None
-                    or ident in seen
-                    or (creator := bounded_int(row.get("creatorId"))) is None
-                    or (recommender := bounded_text(row.get("recommender"), 200)) is None
-                    or (stamp := _timestamp(row.get("submittedAt"))) is None
-                ):
-                    raise CommunityError("unavailable")
-                seen.add(ident)
+                ident = row.ident
                 if ident in cards:
                     # A repeated recommendations row cannot replace prior attribution or scope.
                     continue
-                audience = scope.audience
-                if audience and not audience.allows(ident, creator, None, skip_tags=True):
-                    continue
-                art = self._lookup(scope, ident, allowed, deadline)
-                if (
-                    art is not None
-                    and art.creator == creator
-                    and _permitted(scope, art, display=True)
-                ):
+                art = self._eligible(scope, row, allowed, deadline)
+                if art is not None:
                     cards[ident] = art
+                    dates[ident] = row.stamp
                     visible.append(
                         {
                             **self._card(art),
-                            "recommender": recommender,
-                            "submittedAt": stamp.isoformat(),
+                            "recommender": row.recommender,
+                            "submittedAt": row.stamp.isoformat(),
                         }
                     )
             if not allowed():
                 raise CommunityError("expired")
             with self.lock:
                 self.pages[scope.app] = Presentation(
-                    scope, time.monotonic() + PRESENTATION_TTL, cards, next_cursor, requested
+                    scope, time.monotonic() + PRESENTATION_TTL, cards, next_cursor, requested, dates
                 )
             return {
                 "state": "ready",
@@ -291,6 +337,64 @@ class Community:
             }
         finally:
             self.operations.release()
+
+    def notice(
+        self, scope: CommunityScope, media: NoticeMedia, allowed: Callable[[], bool]
+    ) -> dict[str, object]:
+        """Compare the current authorized feed against what the owner already read."""
+        if not self.notices.acquire(blocking=False):
+            raise CommunityError("busy")
+        try:
+            with self.lock:
+                baseline = self.pages.get(scope.app)
+            if baseline is None or baseline.scope != scope or not allowed():
+                raise CommunityError("expired")
+            deadline = time.monotonic() + NOTICE_TIMEOUT
+            self._status(scope.owner)
+            newest = max(baseline.dates.values(), default=None)
+            oldest = min(baseline.dates.values(), default=None) if baseline.next_cursor else None
+            found: set[int] = set()
+            known: set[int] = set(baseline.cards)
+            restored = False
+            cursor: str | None = None
+            capped = False
+            for _ in range(NOTICE_PAGES):
+                if not allowed():
+                    raise CommunityError("expired")
+                if time.monotonic() >= deadline:
+                    raise CommunityError("unavailable")
+                rows, cursor = self._feed(scope.owner, cursor, notice=True)
+                if cursor is not None and not rows:
+                    raise CommunityError("unavailable")
+                ended = False
+                for row in rows:
+                    if oldest is not None and row.stamp < oldest:
+                        ended = True
+                        break
+                    if row.ident in known:
+                        continue
+                    if time.monotonic() >= deadline:
+                        raise CommunityError("unavailable")
+                    known.add(row.ident)
+                    artwork = self._eligible(scope, row, allowed, deadline)
+                    if artwork is not None and (media == "all" or artwork.media == media):
+                        found.add(row.ident)
+                        restored |= newest is not None and row.stamp <= newest
+                capped = bool(cursor) and not ended
+                if not capped:
+                    break
+            if not allowed():
+                raise CommunityError("expired")
+            if time.monotonic() >= deadline:
+                raise CommunityError("unavailable")
+            with self.lock:
+                # The probe does not publish a presentation, extend media/write
+                # admission, or consume the foreground paging cursor.
+                if self.pages.get(scope.app) is not baseline:
+                    raise CommunityError("expired")
+            return {"state": "ready", "count": len(found), "capped": capped, "restored": restored}
+        finally:
+            self.notices.release()
 
     def command(
         self,

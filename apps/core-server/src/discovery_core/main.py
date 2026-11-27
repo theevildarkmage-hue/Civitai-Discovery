@@ -36,7 +36,7 @@ from .artwork_collections import ArtworkCollections, CollectionGrantRequired, Co
 from .artwork_facts import ArtworkDetailService, FactsFiltered, FactsUnavailable
 from .card_metadata import MAX_ARTWORKS, CardMetadata
 from .catalog_wire import CatalogWire
-from .community import PRESENTATION_CAP, Community, CommunityCommand
+from .community import PRESENTATION_CAP, Community, CommunityCommand, NoticeMedia
 from .community_wire import CommunityArtwork, CommunityError, CommunityWire
 from .comparison_baseline import ComparisonBaseline
 from .content_mirror import ContentMirror
@@ -1419,12 +1419,15 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         app_id: str,
         cursor: str | None = Query(default=None, pattern=r"^[1-9][0-9]{0,15}$"),
         append: bool = False,
+        notice: NoticeMedia | None = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Community is unavailable.")
         command = None
-        if append and cursor is None:
+        if (append and cursor is None) or (
+            notice is not None and (request.method != "GET" or cursor is not None or append)
+        ):
             raise HTTPException(status_code=422, detail="Invalid Community operation.")
         if request.method == "PUT":
             if cursor is not None:
@@ -1443,6 +1446,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 cursor,
                 command,
                 append=append,
+                notice=notice,
                 fresh=lambda: validated_session(request),
             )
         except ModuleUnavailable:

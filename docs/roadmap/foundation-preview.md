@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 64 |
-| Partial | 17 |
+| Passed | 65 |
+| Partial | 16 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -161,4 +161,6 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 R03 reconciliation is implemented and verified in the targeted gate `artifacts/verification/run-2b_33kix`. The actual My Profile browser at both resolutions opted into the scheduler, matched the pinned SQLite overlapping reactions, observed the complete snapshot through a failed page, and applied the new state after exact cursor retry. Twenty-one focused cases passed, including existing stop, cancel and tag-history coverage. This does not close the greater-than-50,000-work question. See ADR-0040 and `artifacts/foundation/activity-reconciliation/NEXT.md`.
 
-Continue M02 from the isolated built browser and broker under `artifacts/foundation/community-notices/NEXT.md`. It is not accepted in the tracked runtime yet. For A08, see `artifacts/foundation/session-write-recovery/NEXT.md`. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+M02 passed the local gate. The nine-stage production-bundle run `artifacts/verification/run-ym8u7gmy` passed all 372 tests, including the current R03 checkpoint and both responsive Community notice cases. The isolated and tracked browsers exercised denied and stale probes, an interrupted request, the capped count and older reappearance. Both responsive notice captures were inspected. The original strict check found 141 pixels within two RGB levels around dark desktop carousel controls. Independently rebuilding the previous committed tree in `run-2qj25ql0` reproduced the exact same pair. Forcing Chromium software drawing as well as software compositing stabilized the captures. All six original Gallery browser cases passed under `run-vmbz62nb`, and strict `run-sowe0llt` passed all eight comparisons. Neither the approved references nor the comparator changed. See `artifacts/foundation/raster-control`, `artifacts/foundation/community-notices` and ADR-0041.
+
+For A08, continue the isolated candidate under `artifacts/foundation/session-write-recovery/NEXT.md`; it is not part of the M02 gate. Six new focused browser checks in `artifacts/verification/run-gu_j33t6` cover shared detail, inline follow and inline reaction recovery on desktop and tablet without a replayed PUT. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.

@@ -27,6 +27,7 @@ import {
 import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
 import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
 import { readArtworkFacts } from "./artwork-facts-request";
+import { RequestError } from "./request-error";
 import {
   communityCredit,
   communityGroups,
@@ -44,6 +45,12 @@ type State = {
   item?: Card;
   intent?: string;
   previewHidden?: boolean;
+};
+type Notice = {
+  state: string;
+  count?: number;
+  capped?: boolean;
+  restored?: boolean;
 };
 type Request = <T>(
   path: string,
@@ -119,17 +126,115 @@ export function renderCommunity(
   const browse = node("div");
   const controls = node("div");
   const contribution = node("div");
-  section.append(status, controls, browse, contribution);
+  const updates = node("div");
+  updates.className = "community-notice";
+  updates.setAttribute("role", "status");
+  updates.hidden = true;
+  section.append(status, controls, browse, contribution, updates);
   const endpoint = `/api/app-community?app_id=${encodeURIComponent(app)}`;
   let generation = 0;
   let localFilter: MediaSelection = "all";
   let disposeCards: (() => void) | undefined;
+  let noticeTimer = 0;
+  let noticeRead: AbortController | undefined;
+  let readyToProbe = false;
   const menu = cardMenu(
     app,
     (query) => query.set("surface", "community"),
     request,
     actions,
   );
+
+  function viewIsVisible(): boolean {
+    return (
+      section.isConnected && !section.closest("[hidden]") && !document.hidden
+    );
+  }
+
+  function cancelNotice(clear = false) {
+    window.clearTimeout(noticeTimer);
+    noticeRead?.abort();
+    noticeRead = undefined;
+    if (clear) updates.hidden = true;
+  }
+
+  function scheduleNotice() {
+    window.clearTimeout(noticeTimer);
+    if (validNoticeSurface())
+      noticeTimer = window.setTimeout(() => void checkNotice(), 60_000);
+  }
+
+  function validNoticeSurface() {
+    return readyToProbe && viewIsVisible();
+  }
+
+  function closeUnverifiedFeed(state: Notice) {
+    readyToProbe = false;
+    disposeCards?.();
+    browse.replaceChildren();
+    contribution.replaceChildren();
+    controls.replaceChildren(button("Try again", () => void load(null)));
+    updates.hidden = true;
+    show(status, state);
+  }
+
+  async function checkNotice() {
+    if (!validNoticeSurface() || noticeRead) return;
+    const controller = new AbortController();
+    noticeRead = controller;
+    try {
+      const result = await request<Notice>(
+        `${endpoint}&notice=${localFilter}`,
+        undefined,
+        {
+          signal: controller.signal,
+        },
+      );
+      if (controller.signal.aborted || !validNoticeSurface()) return;
+      if (result.state === "denied" || result.state === "reconnect") {
+        closeUnverifiedFeed(result);
+        return;
+      }
+      if (
+        result.state !== "ready" ||
+        typeof result.count !== "number" ||
+        !Number.isSafeInteger(result.count) ||
+        result.count < 0 ||
+        result.count > 200
+      )
+        return;
+      const count = result.count;
+      updates.hidden = count === 0;
+      if (count) {
+        const units =
+          count === 1 && !result.capped ? "recommendation" : "recommendations";
+        const label = `${count}${result.capped ? "+" : ""} ${result.restored ? `${units} available` : `new ${units}`}`;
+        updates.replaceChildren(
+          node("span", label),
+          button("Refresh to show", async () => {
+            await load(null);
+            if (viewIsVisible())
+              window.scrollTo({ top: 0, behavior: "instant" });
+          }),
+        );
+      }
+    } catch (error) {
+      if (
+        !controller.signal.aborted &&
+        validNoticeSurface() &&
+        error instanceof RequestError &&
+        error.httpStatus === 401
+      ) {
+        closeUnverifiedFeed({ state: "reconnect" });
+      }
+      // A read failure never changes the cards, notice, or scrolling region.
+    } finally {
+      if (noticeRead === controller) {
+        noticeRead = undefined;
+        scheduleNotice();
+      }
+    }
+  }
 
   async function execute(path: string, body?: unknown): Promise<State> {
     try {
@@ -370,6 +475,8 @@ export function renderCommunity(
 
   async function load(cursor: string | null, notice = "") {
     const version = ++generation;
+    readyToProbe = false;
+    cancelNotice(true);
     status.textContent = "Loading Community…";
     disposeCards?.();
     controls.replaceChildren();
@@ -591,6 +698,8 @@ export function renderCommunity(
     }
     filter.select.addEventListener("change", () => {
       localFilter = filter.value();
+      cancelNotice(true);
+      scheduleNotice();
       paint();
     });
     paint();
@@ -601,6 +710,7 @@ export function renderCommunity(
       const replacePage = button("Next recommendations", () => void load(next));
       if (current.canAppend) {
         const addPage = button("Load more recommendations", async () => {
+          cancelNotice(true);
           addPage.disabled = replacePage.disabled = true;
           const result = await execute(
             `${endpoint}&append=true&cursor=${encodeURIComponent(next)}`,
@@ -610,11 +720,13 @@ export function renderCommunity(
             show(status, result);
             addPage.disabled = replacePage.disabled = false;
             addPage.focus();
+            scheduleNotice();
             return;
           }
           for (const item of result.items)
             if (!items.has(item.artwork)) items.set(item.artwork, item);
           current = result;
+          scheduleNotice();
           if (!current.submissions) contribution.replaceChildren();
           showQuota("More recommendations loaded.");
           paint(true);
@@ -629,9 +741,19 @@ export function renderCommunity(
     }
     pagination();
     if (state.submissions) contribution.append(form());
+    readyToProbe = true;
+    scheduleNotice();
   }
 
   const lifetime = new AbortController();
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.hidden) cancelNotice();
+      else scheduleNotice();
+    },
+    { signal: lifetime.signal },
+  );
   window.addEventListener(
     "discovery-content-change",
     () => {
@@ -641,6 +763,7 @@ export function renderCommunity(
   );
   const watch = new MutationObserver(() => {
     if (section.isConnected) return;
+    cancelNotice();
     lifetime.abort();
     disposeCards?.();
     watch.disconnect();

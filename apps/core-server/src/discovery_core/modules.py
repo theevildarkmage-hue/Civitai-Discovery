@@ -28,7 +28,7 @@ from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired
 from .artwork_facts import ArtworkDetailService, ArtworkFacts, FactsFiltered, FactsUnavailable
 from .card_metadata import CardMetadata, CardTarget
-from .community import Community, CommunityCommand, CommunityScope
+from .community import Community, CommunityCommand, CommunityScope, NoticeMedia
 from .community_wire import CommunityError
 from .content_mirror import ContentMirror
 from .content_policy import Audience, ContentShape, Switches
@@ -339,6 +339,7 @@ class ModuleRegistry:
         command: CommunityCommand | None,
         *,
         append: bool,
+        notice: NoticeMedia | None = None,
         fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
         scope = self._community_scope(app, viewer)
@@ -350,6 +351,8 @@ class ModuleRegistry:
             except ModuleUnavailable, CommunityError:
                 return False
 
+        if notice is not None:
+            return self.community.notice(scope, notice, allowed)
         if command is None:
             return self.community.page(scope, cursor, allowed, append=append)
         return self.community.command(scope, command, allowed)

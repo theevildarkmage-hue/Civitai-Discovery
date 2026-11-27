@@ -65,7 +65,8 @@ async function request<T>(
       path.startsWith("/api/app-profile?")
       ? 20_000
       : path.startsWith("/api/app-artwork-facts?") ||
-          path.startsWith("/api/app-gallery-decorations?")
+          path.startsWith("/api/app-gallery-decorations?") ||
+          (path.startsWith("/api/app-community?") && path.includes("&notice="))
         ? 12_000
         : 5_000,
   );
@@ -96,10 +97,13 @@ async function request<T>(
         throw new RequestError(
           message,
           typeof code === "string" ? code : undefined,
+          response.status,
         );
     }
     throw new RequestError(
       typeof reason === "string" ? reason : "Request could not be completed.",
+      undefined,
+      response.status,
     );
   }
   return payload as T;

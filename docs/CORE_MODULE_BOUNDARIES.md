@@ -109,3 +109,5 @@ These are row IDs in [the parity register](V3_FEATURE_PARITY.md), not playbook I
 Review the bound policies before altering a broker path. Do not broaden manifest permissions to make a test pass. No phase may close by linking this architecture document alone. The [parity register](V3_FEATURE_PARITY.md) identifies remaining missing capabilities and their acceptance tests.
 
 Core separately bounds cached follower projection and external provider targets. Gallery configures the reading view and displays pacing, but never decides whether a stale or missing count is eligible. Core also decides when unreadable settings require recovery and shuts off normal initialization in that process. The shell can explain this state but cannot grant private access or resume jobs.
+
+Community owns when its notice should be visible and whether the user has requested refresh. Core owns the bounded comparison of signed feed rows against the approved presentation, ratings and media policy. A notice exposes counts only and cannot extend a media or contribution grant. See [ADR-0041](decisions/ADR-0041-count-community-updates-without-reading-authority.md).
