@@ -302,10 +302,12 @@ class SocialSnapshots:
             if self.in_progress == owner and self.job_cancel is not None:
                 self.job_cancel.set()
                 self.follow_changes.clear()
-            if self.current is not None and self.current.owner == owner:
-                if self.path.is_symlink():
-                    raise SocialError("snapshot-path")
+            if self.path.is_symlink():
+                raise SocialError("snapshot-path")
+            legacy = self._read()
+            if legacy is not None and legacy.owner == owner:
                 self.path.unlink(missing_ok=True)
+            if self.current is not None and self.current.owner == owner:
                 self.current = None
             self.journal.clear(owner, forget=True)
             self.scan.clear(owner, forget=True)

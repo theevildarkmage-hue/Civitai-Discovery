@@ -227,6 +227,12 @@ def test_my_profile_deletes_only_its_owned_discovery_data(
         navigation.get_by_role("button", name="My Profile", exact=True).click()
         page.get_by_role("button", name="Import Civitai activity").click()
         expect(page.get_by_text("Like · 1 · 100%", exact=False)).to_be_visible(timeout=10000)
-        assert source.is_file() and posted == ["PUT"] and not errors
+        assert not source.exists() and posted == ["PUT"] and not errors
+        reopened = SocialSnapshots(source, wire, lambda: clock[0])
+        activity, status = reopened.read(OWNER)
+        assert activity is not None and status["state"] == "ready"
+        assert activity.works == 1 and activity.reactions == {"Like": 1}
+        assert activity.followed == frozenset({452}) and activity.creator_reactions(451) == 1
+        assert reopened.read(OWNER + 1)[0] is None
         assert Counter(provider_calls) == {"image.getInfinite": 2, "user.getFollowingUsers": 1}
         browser.close()
