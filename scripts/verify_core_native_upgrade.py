@@ -19,6 +19,7 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from discovery_core.core_release import RELEASE_CONTEXT, CoreAsset, CoreRelease
 from discovery_core.core_update_activation import CoreActivation
+from discovery_core.core_update_checks import CheckReceipt
 from discovery_core.core_update_command import native_platform
 from discovery_core.core_update_source import MANIFEST, LocalReleaseSource
 from discovery_core.core_update_stage import IDENTITY_FILE, InstallIdentity, stage_release
@@ -166,22 +167,37 @@ def main() -> None:
                 while chunk := source.read(64 * 1024):
                     out.write(chunk)
         settings = data / "settings.json"
-        original = b'{"core":{"collection_auto":false,"check_for_updates":false}}'
+        original = b'{"core":{"collection_auto":false,"check_for_updates":true}}'
         settings.write_bytes(original)
         coordinator = CoreActivation(root / "install", data, key.public_key(), native_platform())
         port = local_port()
         browser = play.chromium.launch()
         try:
+            checkpoint = root / "install/core-check.json"
             with launch(root, releases, port, old.version, initialize=True) as url:
                 page = browser.new_page(
                     viewport={"width": 1440, "height": 900}, color_scheme="dark"
                 )
                 page.goto(url)
                 expect(page.locator("#app-version")).to_have_text(old.version)
+                expect(page.locator("html")).to_have_css("background-color", "rgb(14, 13, 23)")
                 expect(page.get_by_text("Unofficial companion · Stable release")).to_be_visible()
                 assert page.request.get(url + "/api/core-update").status == 401
                 page.screenshot(path=args.screenshots / "installed-desktop-dark.png")
                 page.close()
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    if (
+                        checkpoint.is_file()
+                        and CheckReceipt.model_validate_json(checkpoint.read_bytes()).verified
+                    ):
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError(
+                        "The installed core never completed its automatic update check."
+                    )
+                first_check = checkpoint.read_bytes()
 
             local = LocalReleaseSource(releases)
             with local.asset(new.assets[0]) as blocks:
@@ -194,6 +210,8 @@ def main() -> None:
                 assert coordinator.status().outcome == "rolled-back"
                 assert coordinator.identity(coordinator.status().active)[0].version == old.version
                 assert settings.read_bytes() == original
+                time.sleep(5)
+                assert checkpoint.read_bytes() == first_check
 
             with new_path.open("rb") as source, stored.open("wb") as out:
                 while chunk := source.read(64 * 1024):
@@ -205,6 +223,7 @@ def main() -> None:
                 )
                 page.goto(url)
                 expect(page.locator("#app-version")).to_have_text(new.version)
+                expect(page.locator("html")).to_have_css("background-color", "rgb(239, 245, 247)")
                 expect(page.get_by_text("Unofficial companion · Stable release")).to_be_visible()
                 assert coordinator.status().outcome == "installed"
                 assert settings.read_bytes() == original

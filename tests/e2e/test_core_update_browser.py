@@ -165,6 +165,7 @@ def test_settings_checks_and_stages_only_signed_core_updates(
         expect(scoped.get_by_role("status")).to_contain_text("verified and ready")
         shots = Path("artifacts/foundation/core-update-browser")
         shots.mkdir(parents=True, exist_ok=True)
+        scoped.evaluate("node => node.scrollIntoView({block: 'center'})")
         page.screenshot(path=shots / f"staged-{theme}-{width}.png")
         scoped.get_by_role("button", name="Install update").click()
         dialog = page.get_by_role("dialog", name="Install the verified application update")

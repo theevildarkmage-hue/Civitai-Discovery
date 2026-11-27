@@ -16,6 +16,7 @@ from discovery_core.core_release import (
     version_key,
 )
 from discovery_core.core_update_checks import CHECK_INTERVAL, CoreUpdateChecks
+from discovery_core.state import atomic_write
 
 
 def release(version: str, platform: str = "windows-x64") -> dict[str, Any]:
@@ -240,13 +241,12 @@ def test_status_poll_cannot_hold_a_receipt_open_during_atomic_publish(
         lambda: 150,
     )
     entered, release_write, reader_entered, reader_finished = (Event() for _ in range(4))
-    actual = core_update_checks.atomic_write
 
     def write(path: Path, payload: str) -> None:
         if json.loads(payload)["verified"]:
             entered.set()
             assert release_write.wait(3)
-        actual(path, payload)
+        atomic_write(path, payload)
 
     monkeypatch.setattr(core_update_checks, "atomic_write", write)
     answers: list[object] = []
