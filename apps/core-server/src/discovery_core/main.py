@@ -16,6 +16,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from .account_avatar import AccountAvatar
@@ -97,6 +98,7 @@ from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
 PRIVATE_ROUTES = (
+    "/api/local-shutdown",
     "/api/network-sharing",
     "/api/account/avatar",
     "/api/settings",
@@ -218,6 +220,7 @@ class LocalServices:
     content: ContentMirror | None = None
     account_avatar: AccountAvatar | None = None
     settings_recovery: bool = False
+    close_server: Callable[[], None] | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -395,7 +398,30 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 "name": current.owner_name,
                 "avatar": services.account_avatar is not None,
             }
+            if (
+                services.close_server is not None
+                and services.network.mode == "loopback"
+                and not services.settings_recovery
+            ):
+                result["canCloseLocalApp"] = True
         return result
+
+    @app.put("/api/local-shutdown")
+    async def close_local_app(request: Request) -> Response:
+        viewer: SessionState = request.state.discovery_viewer
+        handler = services.close_server
+        if (
+            handler is None
+            or services.network.mode != "loopback"
+            or viewer.owner_id is None
+            or services.settings_recovery
+        ):
+            raise HTTPException(status_code=404, detail="Local app close is unavailable.")
+        try:
+            LocalShutdown.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Confirm before closing.") from None
+        return JSONResponse({"closing": True}, background=BackgroundTask(handler))
 
     @app.get("/api/account/avatar")
     async def account_avatar(request: Request) -> Response:
@@ -1857,6 +1883,39 @@ def resolve_startup_settings(settings: SettingsStore, override: int | None) -> S
     return StartupSettings(override if override is not None else saved.port)
 
 
+class LocalShutdown(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    confirmation: Literal["close-local-app"]
+
+
+def build_local_server(
+    services: LocalServices,
+    port: int,
+    *,
+    cert: str | Path | None = None,
+    key: str | Path | None = None,
+    web: Path = WEB,
+) -> uvicorn.Server:
+    def close() -> None:
+        server.should_exit = True
+
+    if services.network.mode == "loopback" and not services.settings_recovery:
+        services = replace(services, close_server=close)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(services, web),
+            host=services.network.bind_host,
+            port=port,
+            proxy_headers=False,
+            access_log=False,
+            timeout_graceful_shutdown=8,
+            ssl_certfile=cert,
+            ssl_keyfile=key,
+        )
+    )
+    return server
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".civitai-discovery")
@@ -2112,15 +2171,7 @@ def main() -> None:
             history.lifecycle(),
             profile.lifecycle(),
         ):
-            uvicorn.run(
-                create_app(services),
-                host=network.bind_host,
-                port=port,
-                proxy_headers=False,
-                access_log=False,
-                ssl_certfile=args.tls_cert,
-                ssl_keyfile=args.tls_key,
-            )
+            build_local_server(services, port, cert=args.tls_cert, key=args.tls_key).run()
         services.recovery.finish()
         services.diagnostics.append("shutdown")
 

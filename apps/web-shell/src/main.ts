@@ -10,6 +10,7 @@ import { createAppPanel, type Registry } from "./apps";
 import { RequestError } from "./request-error";
 import { clearGallerySelections } from "./gallery-session";
 import { beginReadingSession } from "./reading-session";
+import { confirmAction } from "../../../packages/sdk/src/action-confirmation";
 import {
   accountContentSummary,
   type AccountContentStatus,
@@ -114,7 +115,32 @@ let diagnostics: Diagnostics | undefined;
 const form = element<HTMLFormElement>("settings-form");
 const save = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 const reload = element<HTMLButtonElement>("reload-settings");
+const closeLocalApp = element<HTMLButtonElement>("close-local-app");
 const settingsMessage = element("settings-message");
+closeLocalApp.addEventListener("click", () =>
+  confirmAction(form, closeLocalApp, {
+    title: "Close Civitai Discovery",
+    description:
+      "Close this local installation. Unsaved settings changes will not be saved.",
+    confirm: "Close app",
+    pending: "Asking the local app to close.",
+    failure: "Could not confirm that the app is closing.",
+    apply: async () => {
+      const result = await request<{ closing: boolean }>(
+        "/api/local-shutdown",
+        {
+          confirmation: "close-local-app",
+        },
+      );
+      if (!result.closing) throw new Error("App close was not confirmed");
+      closeLocalApp.disabled = true;
+      save.disabled = true;
+      reload.disabled = true;
+      settingsMessage.textContent =
+        "Discovery is closing. You can close this browser tab.";
+    },
+  }),
+);
 const theme = element<HTMLSelectElement>("theme");
 const port = element<HTMLInputElement>("port");
 const capture = captureFields();
@@ -454,6 +480,7 @@ type Bootstrap = {
   cloud: string;
   blocked: string;
   settingsRecovery?: boolean;
+  canCloseLocalApp?: boolean;
   account?: { name: string | null; avatar: boolean } | null;
 };
 
@@ -606,6 +633,8 @@ async function boot(): Promise<void> {
   }
   try {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
+    closeLocalApp.hidden =
+      !bootstrap.authenticated || bootstrap.canCloseLocalApp !== true;
     if (bootstrap.settingsRecovery) {
       document.documentElement.dataset.theme = "system";
       element("welcome").hidden = false;
