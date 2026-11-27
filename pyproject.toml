@@ -41,7 +41,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-config --strict-markers"
+addopts = "--strict-config --strict-markers -p scripts.verify_pytest"
 
 [tool.ruff]
 target-version = "py314"

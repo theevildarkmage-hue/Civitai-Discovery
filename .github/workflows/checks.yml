@@ -10,6 +10,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      UV_HTTP_TIMEOUT: '30'
+      UV_HTTP_RETRIES: '2'
+      npm_config_fetch_timeout: '30000'
+      npm_config_fetch_retries: '1'
+      PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: '30000'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -22,12 +29,20 @@ jobs:
         with:
           version: 0.11.28
       - run: uv sync --locked
+        timeout-minutes: 5
       - run: npm ci --ignore-scripts
+        timeout-minutes: 5
       - if: runner.os == 'Linux'
         run: uv run --locked playwright install --with-deps chromium
+        timeout-minutes: 10
       - if: runner.os == 'Windows'
         run: uv run --locked playwright install chromium
+        timeout-minutes: 5
       - run: uv run --locked python scripts/verify.py
+        timeout-minutes: 35
       - run: uv build --no-sources
+        timeout-minutes: 4
       - run: npm audit --audit-level=high
-      - run: uv run --locked pip-audit --local --skip-editable
+        timeout-minutes: 3
+      - run: uv run --locked pip-audit --local --skip-editable --timeout 20 --progress-spinner off
+        timeout-minutes: 3

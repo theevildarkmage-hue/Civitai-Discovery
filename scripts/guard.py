@@ -53,7 +53,7 @@ APPROVED = {
 
 
 def git(*args: str) -> bytes:
-    return subprocess.check_output(("git", *args), cwd=ROOT)  # noqa: S603, S607
+    return subprocess.check_output(("git", *args), cwd=ROOT, timeout=20)  # noqa: S603, S607
 
 
 def zone(name: str) -> tuple[str, str] | None:

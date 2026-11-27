@@ -1,0 +1,124 @@
+"""Probe the actual verifier against hanging tests and orphaned child processes."""
+
+import os
+import socket
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+from scripts.verification_process import INTERRUPTED, TIMEOUT, run_stage
+from scripts.verify_pytest import LIMIT_ENV, TRACE_ENV
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize("phase", ["setup", "call", "teardown"])
+def test_a_hung_case_fails_with_its_name_and_stack(tmp_path: Path, phase: str) -> None:
+    case = tmp_path / "test_synthetic_watchdog.py"
+    case.write_text(
+        "import time\nimport pytest\n"
+        "@pytest.fixture\n"
+        "def resource():\n"
+        f"    if {phase == 'setup'}: time.sleep(60)\n"
+        "    yield\n"
+        f"    if {phase == 'teardown'}: time.sleep(60)\n"
+        "def test_sample(resource):\n"
+        f"    if {phase == 'call'}: time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    trace = tmp_path / "timeout-trace.log"
+    lines: list[str] = []
+    result = run_stage(
+        "synthetic pytest",
+        (
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-c",
+            str(ROOT / "pyproject.toml"),
+            "--rootdir",
+            str(tmp_path),
+            str(case),
+        ),
+        ROOT,
+        {**os.environ, LIMIT_ENV: "1", TRACE_ENV: str(trace)},
+        lines.append,
+        timeout=15,
+        test_timeout=1,
+        heartbeat=0.5,
+    )
+    assert result.status == TIMEOUT and result.reason == "test timeout"
+    assert result.seconds < 15 and result.last_test is not None
+    assert result.last_test.endswith("test_synthetic_watchdog.py::test_sample")
+    assert any("RUNNING synthetic pytest" in line for line in lines)
+    assert any("TIMEOUT" in line and "test_sample" in line for line in lines)
+    diagnostic = trace.read_text(encoding="utf-8")
+    assert "Timeout" in diagnostic and "test_synthetic_watchdog.py" in diagnostic
+
+
+@pytest.mark.parametrize("exit_mode", ["timeout", "success", "interrupt"])
+def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) -> None:
+    marker = tmp_path / "owned-port"
+    listener = textwrap.dedent("""
+        import socket, sys, time
+        from pathlib import Path
+        with socket.socket() as server:
+            server.bind(('127.0.0.1', 0))
+            server.listen()
+            Path(sys.argv[1]).write_text(str(server.getsockname()[1]), encoding='ascii')
+            time.sleep(60)
+        """)
+    launcher = textwrap.dedent("""
+        import subprocess, sys, time
+        from pathlib import Path
+        subprocess.Popen((sys.executable, '-c', sys.argv[1], sys.argv[2]))
+        deadline = time.monotonic() + 5
+        while not Path(sys.argv[2]).is_file() and time.monotonic() < deadline:
+            time.sleep(.02)
+        assert Path(sys.argv[2]).is_file()
+        print('owned listener started', flush=True)
+        if sys.argv[3] == 'hang': time.sleep(60)
+        """)
+    lines: list[str] = []
+
+    def report(line: str) -> None:
+        lines.append(line)
+        if exit_mode == "interrupt" and line == "owned listener started":
+            raise KeyboardInterrupt
+
+    result = run_stage(
+        "synthetic process tree",
+        (
+            sys.executable,
+            "-c",
+            launcher,
+            listener,
+            str(marker),
+            "exit" if exit_mode == "success" else "hang",
+        ),
+        ROOT,
+        os.environ,
+        report,
+        timeout=3,
+        heartbeat=0.5,
+    )
+    assert "owned listener started" in lines
+    assert (result.status, result.reason) == {
+        "timeout": (TIMEOUT, "stage deadline exceeded"),
+        "success": (0, "completed"),
+        "interrupt": (INTERRUPTED, "interrupted"),
+    }[exit_mode]
+    port = int(marker.read_text(encoding="ascii"))
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                pass
+        except OSError:
+            break
+        assert time.monotonic() < deadline, "The verifier left its owned listener running."
+        time.sleep(0.05)

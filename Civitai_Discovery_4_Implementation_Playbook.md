@@ -215,6 +215,8 @@ Verify installation-scoped gallery display preferences with two browser contexts
 
 Test startup with delayed settings, a ready or declined Community app, restored tabs, Safe Mode and a dismissible OAuth error while enrollment remains pending. For gallery familiarity, replay the distinct card and dashboard thresholds. Preserve scoped follow reversal in Time Machine and update the shared owner snapshot only after the appropriate confirmed action. See ADR-0033 and parity rows A04, R07 and R10.
 
+Run the [bounded verifier](docs/operations/verification.md) for each gate. Record per-stage receipts, named test progress and traces for hard deadlines. On timeout or cancellation, stop only the spawned command tree. Keep CI network limits and actual application acceptance intact. An interrupted or timed-out gate cannot close a phase.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

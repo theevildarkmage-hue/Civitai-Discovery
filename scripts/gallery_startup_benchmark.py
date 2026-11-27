@@ -120,7 +120,7 @@ def main() -> None:
         contextmanager(serve)(
             root, fixtures=True, fixture_owner=615, module_factory=registry, snapshot_web=True
         ) as app,
-        httpx.Client(base_url=app.url, headers=app.headers, trust_env=False) as api,
+        httpx.Client(base_url=app.url, headers=app.headers, timeout=5.0, trust_env=False) as api,
         sync_playwright() as playwright,
     ):
         server_ms = (time.perf_counter() - opened) * 1000
