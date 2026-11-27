@@ -1,6 +1,6 @@
 # Foundation Preview readiness
 
-Status: in progress. The current checkpoint is not a readiness declaration.
+Status: locally verified. Milestone acceptance remains open for the live D11 check.
 
 ## Persistent goal
 
@@ -16,9 +16,9 @@ The review candidate must run as the actual built application. Keep test transpo
 | --- | --- | --- |
 | Architecture | Core owns authority and persistence. Shared SDK owns artwork/interaction primitives. Installed modules declare independent capabilities. Static negative controls and real runtime isolation tests pass. | Local architecture evidence in the layer map. Review remaining provider additions against it. |
 | Shell | Icon launcher, dynamic active tabs, account avatar and menu, no redundant routes in the primary tab row, full-width gallery. Desktop and tablet at both themes. | Implemented. Provider avatar protocol and delivery are exercised by the OAuth test with isolated transport. Not live-account verified here. |
-| Behavioral parity | Every applicable row in the parity register has disposition and reproducible evidence. Independent local behavior is implemented and verified even if a hosted test is deferred. | Open. Follow the register rather than the count of implemented modules. |
-| Security | No production auth bypass, module boundary and scope negatives, media revalidation, exactly scoped storage/history, account revocation behavior. | Regression evidence exists, but independent review has not happened. |
-| Functional review | Reproducible install, start, empty/failure/normal flows, desktop/tablet browser, expected telemetry and network, reviewable screenshots. | Partial. Preview is not yet ready for independent acceptance. No remote publication. |
+| Behavioral parity | Every applicable row in the parity register has disposition and reproducible evidence. Independent local behavior is implemented and verified even if a hosted test is deferred. | 80 passed. D11 still needs an actual provider receipt. M07 is the approved deferral. |
+| Security | No production auth bypass, module boundary and scope negatives, media revalidation, exactly scoped storage/history, account revocation behavior. | Automated local gate passed. Independent review and D11 live provider evidence are distinct. |
+| Functional review | Reproducible install, start, empty/failure/normal flows, desktop/tablet browser, expected telemetry and network, reviewable screenshots. | 486 local tests and all eight unchanged visual references passed. See the handoff. Milestone acceptance remains open. |
 
 ## Checkpoints and review artifacts
 
@@ -161,7 +161,7 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 ## Continuation point
 
-The candidate with the atomic test-readiness correction is `b8af41a`. Its full gate `artifacts/verification/run-0_tg5kuo` has passed the first eight stages and entered pytest. The supervisor's shell compares the visual references after the suite. Read both terminal receipts before starting another browser or native package run. The earlier application build already matched the unchanged eight references after isolated recapture. D11 independently requires a consented read through the [local identity procedure](../operations/identity.md). Keep it partial until the actual provider returns a verified result. M07 remains the approved hosted deferral.
+Verified candidate `b8af41a` passed all nine stages and 486 tests in `artifacts/verification/run-0_tg5kuo`. The immediate terminal visual gate `run-cuuzk3fy` matched all eight unchanged references from that same run. Both receipts are final and the verification process exited normally. The precise next action is D11's consented disposable-account read through the [local identity procedure](../operations/identity.md). The previous manual window expired and no consent listener is open. Preserve the 80/1/1 dispositions until real provider evidence exists. After a successful redacted receipt, update D11 and regenerate the counts, repeat the final acceptance commands and update the [handoff](foundation-preview-handoff.md). Do not contact hosted Supabase unless separately reauthorized.
 
 ### Historical acceptance plan
 
@@ -284,3 +284,5 @@ The first attempt on the correction, `run-ohb0vlk8`, stopped at type analysis of
 Full `run-zx122wlv` passed every browser case, including both original Profile cases and the forced background repaint. The detached-process interrupt test was the only failure. The fixture signaled readiness on file existence before the child had finished writing the port, so the interrupt could leave the marker empty. It now writes a fresh staging file and atomically publishes the marker. The production verifier, deadlines and cleanup assertions are unchanged. The subsequent canonical `run-bec2e20b` showed only the dark captures drifting by at most two RGB levels. Inspection identified 141 pixels per desktop image and 23 per tablet image at curved edges. The source images are preserved under `artifacts/foundation/raster-control/d97daf6-canonical` with amplified comparison `visual-d97daf6-delta-review.png`. Keep the references intact and run canonical browser recapture at the affected sizes.
 
 The atomic fixture passed all 12 watchdog cases in `run-ad_t0wlc`. Dark tablet recapture and isolated dark desktop recapture of the same built application made all eight unchanged reference files match in `run-ngi3p7ma`. The exact set is preserved under `artifacts/foundation/visual-d97daf6-reviewed` and was visually inspected. This is exact evidence for the corrected application, not a claim that Chromium's ordinary capture is deterministic. No test flags or comparison rules changed.
+
+The final assembled local run passed all nine stages and all 486 cases in `run-0_tg5kuo`. Its capture set matched exactly in bounded `run-nd_cbd1i` and again after the final pytest result in `run-cuuzk3fy`. The canonical captures were preserved under `artifacts/foundation/visual-b8af41a` and match the inspected set byte for byte. No reference was overwritten.
