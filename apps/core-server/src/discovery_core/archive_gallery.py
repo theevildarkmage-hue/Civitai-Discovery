@@ -418,13 +418,20 @@ class ArchiveGallery:
         self,
         window: GalleryWindow,
         ratings: Sequence[str],
-        artwork: int,
+        artwork: int | None,
         media: bool,
         navigation: GalleryNavigation | None = None,
         missing: frozenset[MissingArtwork] = frozenset(),
+        *,
+        creator: str | None = None,
     ) -> dict[str, object] | None:
         day = window.day
-        if day is None or not date(2000, 1, 1) <= day <= datetime.now(CHICAGO).date():
+        if (
+            day is None
+            or not date(2000, 1, 1) <= day <= datetime.now(CHICAGO).date()
+            or (artwork is None) == (creator is None)
+            or (creator is not None and (not isinstance(navigation, int) or navigation < 1))
+        ):
             return None
         levels = tuple(dict.fromkeys(LEVELS[rating] for rating in ratings))
         if not levels:
@@ -446,6 +453,28 @@ class ArchiveGallery:
                 lambda ident, url, kind: (ident, url, kind) not in missing,
                 deterministic=True,
             )
+            if creator is not None:
+                assert isinstance(navigation, int)
+                # A policy reprojection has no old artwork anchor. Select a new eligible
+                # work inside the same creator window before returning any details.
+                scope = f"{viable} AND creator_key(creator)=?"
+                values = (*params, creator.casefold())
+                candidate = db.execute(
+                    f"""SELECT id FROM metadata WHERE {scope}
+                    ORDER BY created_ms DESC,id DESC LIMIT 1 OFFSET ?""",  # noqa: S608
+                    (*values, navigation - 1),
+                ).fetchone()
+                if candidate is None:
+                    candidate = db.execute(
+                        f"""SELECT id FROM metadata WHERE {scope}
+                        ORDER BY created_ms ASC,id ASC LIMIT 1""",  # noqa: S608
+                        values,
+                    ).fetchone()
+                if candidate is None:
+                    return {"exhausted": True}
+                artwork = candidate["id"]
+                navigation = None
+            assert artwork is not None
             row = db.execute(
                 f"""SELECT id, created_ms, creator, media_type, stats, thumbnail,
                     thumbnail IS NOT NULL AS preview

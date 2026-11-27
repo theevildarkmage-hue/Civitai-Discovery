@@ -109,11 +109,11 @@ class Audience:
     def allows(
         self, ident: int, creator_id: int | None, creator: str | None, *, skip_tags: bool = False
     ) -> bool:
+        if ident in self.exclusions:
+            return False
         rules = self.rules
         if rules is None:
             return not self.required
-        if ident in self.exclusions:
-            return False
         if self.switches.accounts and (
             creator_id in rules.creators
             or (creator is not None and creator.casefold() in rules.creator_names)

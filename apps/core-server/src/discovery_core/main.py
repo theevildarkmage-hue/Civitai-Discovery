@@ -78,6 +78,7 @@ PRIVATE_ROUTES = (
     "/api/app-screen",
     "/api/app-gallery",
     "/api/app-gallery-artwork",
+    "/api/app-gallery-creator",
     "/api/app-gallery-decorations",
     "/api/app-gallery-avatar",
     "/api/app-gallery-personal",
@@ -946,6 +947,39 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Artwork is unavailable.") from None
+
+    @app.get("/api/app-gallery-creator")
+    def app_gallery_creator(
+        request: Request,
+        app_id: str,
+        day: date,
+        creator: Annotated[str, Query(min_length=1, max_length=200)],
+        position: Annotated[int, Query(ge=1, le=1_000_000)],
+        segment: Segment = "all",
+        model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40 or not creator.isprintable():
+            raise HTTPException(status_code=404, detail="Artworks are unavailable.")
+        window = GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+        viewer = request.state.discovery_viewer
+        try:
+            return registry.gallery_artwork(
+                app_id,
+                window,
+                None,
+                viewer,
+                navigation=position,
+                missing=services.media.availability.known(
+                    gallery_media_scope(viewer, app_id, window)
+                )
+                if services.media
+                else frozenset(),
+                creator=creator,
+            )
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="Artworks are unavailable.") from None
 
     @app.get("/api/app-media")
     async def app_media(

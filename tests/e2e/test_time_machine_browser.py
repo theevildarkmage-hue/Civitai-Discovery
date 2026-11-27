@@ -67,6 +67,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
     collection_writes: list[object] = []
     hide_writes: list[object] = []
     hidden_artist = False
+    restricted_details: set[int] = set()
     menus = width != 390 and not confirmed_missing
     account_reactions = ActionProvider(creator=451, artwork=1)
     account_reactions.reactions.add("Heart")
@@ -146,7 +147,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
                             },
                             "availability": "Public",
                             "ingestion": "Scanned",
-                            "nsfwLevel": 1,
+                            "nsfwLevel": 16 if ident in restricted_details else 1,
                             "baseModel": "Historical sample",
                             "meta": {"prompt": f"Historic artwork {ident}"},
                             "reactions": sorted(account_reactions.reactions) if ident == 1 else [],
@@ -532,6 +533,37 @@ def test_time_machine_primes_independently_and_reloads_progress(
                     "hidden": True,
                 }
             ]
+            with history.store.connect() as db:
+                before = db.execute(
+                    "SELECT position,advanced FROM progress WHERE owner=? AND creator=452", (OWNER,)
+                ).fetchone()
+            assert before is not None
+            seen_before = shared_views.artwork(OWNER, [6])
+            restricted_details.add(6)
+            birch.click()
+            expect(
+                modal.get_by_text("outside your current content controls", exact=False)
+            ).to_be_visible()
+            expect(modal.get_by_role("button", name="Mark as seen")).to_have_count(0)
+            expect(modal.locator("video, img, a")).to_have_count(0)
+            expect(birch).to_have_count(0)
+            assert (
+                page.request.get(
+                    f"{app.url}/api/app-media?app_id=time-machine&history=true&artwork=6"
+                ).status
+                == 404
+            )
+            page.screenshot(path=target / f"detail-filtered-{width}.png")
+            page.keyboard.press("Escape")
+            expect(
+                page.get_by_text("An artwork no longer matches your content controls.")
+            ).to_be_focused()
+            assert shared_views.artwork(OWNER, [6]) == seen_before
+            with history.store.connect() as db:
+                after = db.execute(
+                    "SELECT position,advanced FROM progress WHERE owner=? AND creator=452", (OWNER,)
+                ).fetchone()
+            assert after == before
             page.get_by_role("navigation").get_by_role(
                 "button", name="Daily Gallery", exact=True
             ).click()

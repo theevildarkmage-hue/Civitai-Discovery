@@ -675,16 +675,31 @@ export function renderGallery(
                 `/api/app-gallery-artwork?${query}`,
               );
             },
-            removed: () => {
+            reproject: (creator, position) => {
+              const query = new URLSearchParams({
+                app_id: app,
+                creator,
+                position: String(position),
+              });
+              appendGalleryWindow(query, selected);
+              return request<ArtworkSelection>(
+                `/api/app-gallery-creator?${query}`,
+              );
+            },
+            removed: (_artwork, reason) => {
               painted = undefined;
               unseen.delete(rendered.trigger);
               lookup.delete(card.id);
               if (current === generation && section.isConnected) {
                 const remaining = cards.children.length;
                 const removed = data.cards.length - remaining;
-                status.textContent = remaining
-                  ? `Showing ${remaining} of ${data.cards.length} artists on this page. ${removed === 1 ? "One has" : `${removed} have`} no available artwork. ${coverage}`
-                  : `No artwork on this page can be previewed. ${coverage}`;
+                status.textContent =
+                  reason === "filtered"
+                    ? "An artwork no longer matches your content controls. " +
+                      coverage
+                    : remaining
+                      ? `Showing ${remaining} of ${data.cards.length} artists on this page. ${removed === 1 ? "One has" : `${removed} have`} no available artwork. ${coverage}`
+                      : `No artwork on this page can be previewed. ${coverage}`;
               }
             },
             open: (artwork, _, carousel, update) =>

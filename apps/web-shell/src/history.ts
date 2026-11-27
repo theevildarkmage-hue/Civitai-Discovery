@@ -2,6 +2,7 @@ import {
   ArtworkDeck,
   renderArtworkCard,
   watchArtworkCovers,
+  type ArtworkExclusion,
   type ArtworkReactionAction,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
@@ -82,6 +83,7 @@ export function renderHistory(
     mark: () => Promise<void>,
     unavailable?: () => void,
     update?: ReactionUpdate,
+    exclusion?: ArtworkExclusion,
   ) => void,
   actions: CardMenuCapabilities,
   react?: ArtworkReactionAction,
@@ -95,6 +97,7 @@ export function renderHistory(
   );
   const status = node("p");
   status.setAttribute("role", "status");
+  status.tabIndex = -1;
   const tools = node("div");
   tools.className = "actions";
   const cards = node("div");
@@ -259,9 +262,15 @@ export function renderHistory(
               poster: (id) =>
                 `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", poster: "true" })}`,
               menu,
-              removed: () => {
+              focusFallback: status,
+              removed: (_artwork, reason) => {
                 pending.delete(rendered.trigger);
                 lookup.delete(card.id);
+                if (reason === "filtered") {
+                  status.textContent =
+                    "An artwork no longer matches your content controls.";
+                  return;
+                }
                 queueMicrotask(() => {
                   if (
                     generation === current &&
@@ -271,7 +280,14 @@ export function renderHistory(
                     void load(offset, undefined, after);
                 });
               },
-              open: (_artwork, _trigger, _carousel, update, unavailable) =>
+              open: (
+                _artwork,
+                _trigger,
+                _carousel,
+                update,
+                unavailable,
+                exclusion,
+              ) =>
                 open(
                   card,
                   async () => {
@@ -283,6 +299,7 @@ export function renderHistory(
                   },
                   unavailable,
                   update,
+                  exclusion,
                 ),
             },
             deck,

@@ -37,6 +37,7 @@ export type ArtistArtwork = Artwork & {
 export type ArtworkDestination = "newer" | "older" | number;
 export type ArtworkSelection =
   (Partial<ArtistArtwork> & Artwork) | { exhausted: true };
+export type ArtworkExclusion = { remove: () => void; focus: () => void };
 export type ArtworkCarousel = {
   move: (
     destination: ArtworkDestination,
@@ -44,6 +45,7 @@ export type ArtworkCarousel = {
   ) => Promise<ArtistArtwork | null>;
   onMissing: (listener: () => void) => () => void;
   reportMissing: (artwork: number) => void;
+  exclusion: (artwork: number) => ArtworkExclusion;
   connected: () => boolean;
   focusReplacement: () => void;
 };
@@ -93,18 +95,20 @@ type CardOptions = {
   media?: (id: number, cover: boolean) => string | undefined;
   recoverCover?: (source: string) => string | undefined;
   poster?: (artwork: number) => string | undefined;
-  removed?: (artwork: ArtistArtwork) => void;
+  removed?: (artwork: ArtistArtwork, reason: "missing" | "filtered") => void;
   focusFallback?: HTMLElement;
   navigate?: (
     id: number,
     destination: ArtworkDestination,
   ) => Promise<ArtworkSelection>;
+  reproject?: (creator: string, position: number) => Promise<ArtworkSelection>;
   open: (
     artwork: ArtistArtwork,
     trigger: HTMLButtonElement,
     carousel?: ArtworkCarousel,
     update?: ReactionUpdate,
     unavailable?: () => void,
+    exclusion?: ArtworkExclusion,
   ) => void;
 };
 
@@ -343,6 +347,7 @@ export function renderArtworkCard(
   const carousel: ArtworkCarousel = {
     move,
     reportMissing,
+    exclusion: exclusionFor,
     connected: () => cell.isConnected,
     focusReplacement: () => replacement?.focus(),
     onMissing(listener) {
@@ -362,6 +367,7 @@ export function renderArtworkCard(
     if (id === displayed.id) paintReactions();
   };
   const openCurrent = () => {
+    if (filtering) return;
     deck.stop();
     closeAccountActions();
     const opened = displayed.id;
@@ -371,6 +377,7 @@ export function renderArtworkCard(
       options.navigate ? carousel : undefined,
       updateReactions,
       () => reportMissing(opened),
+      exclusionFor(opened),
     );
   };
   const info = deckButton(
@@ -543,8 +550,11 @@ export function renderArtworkCard(
   let missingArtwork: number | undefined;
   let missingWhileMoving = false;
   let replacement: HTMLElement | undefined;
+  let filtering = false;
+  let restoreFocusOnFilter = false;
+  let scopeRevision = 0;
 
-  function removeCard(): void {
+  function removeCard(reason: "missing" | "filtered" = "missing"): void {
     deck.offer(stage);
     sources.delete(preview);
     const focus = cell.contains(document.activeElement);
@@ -554,11 +564,65 @@ export function renderArtworkCard(
     replacement = neighboring ?? options.focusFallback;
     cell.remove();
     if (focus) replacement?.focus();
-    options.removed?.(displayed);
+    options.removed?.(displayed, reason);
+  }
+
+  function exclusionFor(artwork: number): ArtworkExclusion {
+    return {
+      remove: () => {
+        if (!filtering && cell.isConnected && displayed.id === artwork)
+          void excludeCurrent(artwork);
+      },
+      focus: () => {
+        if (filtering) restoreFocusOnFilter = true;
+        else if (action.isConnected) action.focus();
+        else replacement?.focus();
+      },
+    };
+  }
+
+  async function excludeCurrent(artwork: number): Promise<void> {
+    filtering = true;
+    ++scopeRevision;
+    cell.inert = true;
+    cell.setAttribute("aria-busy", "true");
+    closeAccountActions();
+    deck.offer(stage);
+    sources.delete(preview);
+    preview.replaceChildren();
+    reactionStatus.hidden = true;
+    external.removeAttribute("href");
+    clearCoverRetry();
+    try {
+      const updated = await options.reproject?.(
+        card.creator,
+        displayed.position ?? 1,
+      );
+      if (!cell.isConnected) return;
+      if (!updated || "exhausted" in updated || updated.id === artwork) {
+        removeCard("filtered");
+        return;
+      }
+      selectArtwork(updated);
+    } catch {
+      if (cell.isConnected) removeCard("filtered");
+    } finally {
+      filtering = false;
+      cell.inert = false;
+      cell.removeAttribute("aria-busy");
+      if (restoreFocusOnFilter && document.activeElement === document.body)
+        exclusionFor(artwork).focus();
+      restoreFocusOnFilter = false;
+    }
   }
 
   function reportMissing(id: number): void {
-    if (displayed.id !== id || !cell.isConnected || cell.closest("[hidden]"))
+    if (
+      filtering ||
+      displayed.id !== id ||
+      !cell.isConnected ||
+      cell.closest("[hidden]")
+    )
       return;
     if (missingArtwork === id) return;
     missingArtwork = id;
@@ -735,11 +799,13 @@ export function renderArtworkCard(
   ): Promise<ArtistArtwork | null> {
     if (
       moving ||
+      filtering ||
       destination === displayed.position ||
       (isCurrent && !isCurrent())
     )
       return null;
     moving = true;
+    const revision = scopeRevision;
     reactionStatus.hidden = true;
     paintReactions();
     closeAccountActions();
@@ -749,6 +815,7 @@ export function renderArtworkCard(
       if (typeof destination === "string") lastDirection = destination;
       const updated = await options.navigate(displayed.id, destination);
       if (
+        revision !== scopeRevision ||
         !stage.isConnected ||
         stage.closest("[hidden]") ||
         (isCurrent && !isCurrent())
@@ -758,34 +825,10 @@ export function renderArtworkCard(
         removeCard();
         return null;
       }
-      deck.stop(stage);
-      sources.delete(preview);
-      preview.replaceChildren();
-      displayed = { ...card, ...updated };
-      if (missingArtwork !== displayed.id) missingArtwork = undefined;
-      clearSeen(action);
-      if (displayed.seenArtwork || options.seenArtwork?.(displayed.id))
-        labelSeen(action, true);
-      else if (displayed.seen) labelSeen(action);
-      action.dispatchEvent(new Event("discovery-artwork-changed"));
-      paint();
-      const id = displayed.id;
-      if (options.readDecoration && !observed.has(id) && !direct.has(id)) {
-        void options
-          .readDecoration(id)
-          .then((input) => {
-            if (!input || !cell.isConnected || direct.has(id)) return;
-            observed.set(id, input);
-            if (displayed.id === id) {
-              paintReactions();
-              if (input.follow) primaryFollow?.bind(input.follow);
-            }
-          })
-          .catch(() => undefined);
-      }
+      selectArtwork(updated);
       return displayed;
     } catch {
-      if (!isCurrent && stage.isConnected) {
+      if (scopeRevision === revision && !isCurrent && stage.isConnected) {
         error.textContent = "Artwork is unavailable.";
         if (missingArtwork === displayed.id)
           offerRetry(() => void move(lastDirection));
@@ -798,6 +841,33 @@ export function renderArtworkCard(
         missingWhileMoving = false;
         queueMicrotask(skipMissing);
       }
+    }
+  }
+  function selectArtwork(updated: Partial<ArtistArtwork> & Artwork): void {
+    deck.stop(stage);
+    sources.delete(preview);
+    preview.replaceChildren();
+    displayed = { ...card, ...updated };
+    if (missingArtwork !== displayed.id) missingArtwork = undefined;
+    clearSeen(action);
+    if (displayed.seenArtwork || options.seenArtwork?.(displayed.id))
+      labelSeen(action, true);
+    else if (displayed.seen) labelSeen(action);
+    action.dispatchEvent(new Event("discovery-artwork-changed"));
+    paint();
+    const id = displayed.id;
+    if (options.readDecoration && !observed.has(id) && !direct.has(id)) {
+      void options
+        .readDecoration(id)
+        .then((input) => {
+          if (!input || !cell.isConnected || direct.has(id)) return;
+          observed.set(id, input);
+          if (displayed.id === id && !filtering) {
+            paintReactions();
+            if (input.follow) primaryFollow?.bind(input.follow);
+          }
+        })
+        .catch(() => undefined);
     }
   }
   action.addEventListener("click", openCurrent);

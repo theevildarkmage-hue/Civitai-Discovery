@@ -10,6 +10,7 @@ import {
   ArtworkDeck,
   renderArtworkCard,
   type ArtworkCarousel,
+  type ArtworkExclusion,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 type AppRow = {
@@ -202,6 +203,7 @@ export function createAppPanel(
 
   let stopDetailNavigation: (() => void) | undefined;
   let stopFacts: (() => void) | undefined;
+  let restoreExcludedFocus: (() => void) | undefined;
 
   function openCard(
     app: string,
@@ -224,6 +226,7 @@ export function createAppPanel(
       undefined,
       () => carousel?.reportMissing(card.id),
       includeFacts,
+      carousel?.exclusion(card.id),
     );
     details.showModal();
     if (!window) return;
@@ -254,6 +257,7 @@ export function createAppPanel(
             undefined,
             () => carousel.reportMissing(selected.id),
             includeFacts,
+            carousel.exclusion(selected.id),
           );
           if (social) addActions(selected.id);
         },
@@ -269,6 +273,7 @@ export function createAppPanel(
     unavailable?: () => void,
     includeFacts = false,
     update?: ReactionUpdate,
+    exclusion?: ArtworkExclusion,
   ): void {
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
@@ -288,6 +293,7 @@ export function createAppPanel(
         unavailable?.();
       },
       includeFacts,
+      exclusion,
     );
     const hint = node("span");
     hint.setAttribute("role", "status");
@@ -322,11 +328,13 @@ export function createAppPanel(
     customUrl?: string,
     unavailable?: () => void,
     includeFacts = false,
+    exclusion?: ArtworkExclusion,
   ): void {
     stopFacts?.();
     stopFacts = undefined;
     detailFacts.hidden = !includeFacts;
     detailName.textContent = name;
+    detailBody.hidden = false;
     detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
     renderArtworkDetailMedia(detailMedia, {
       kind: card.media_type,
@@ -364,7 +372,16 @@ export function createAppPanel(
           ? (customUrl ?? galleryMedia(app, card.id, window))
           : undefined,
         read: (signal) => readArtworkFacts(request, scoped, signal),
-        onFiltered: () => releaseArtworkMedia(detailMedia),
+        onFiltered: () => {
+          releaseArtworkMedia(detailMedia);
+          detailBody.hidden = true;
+          stopDetailNavigation?.();
+          detailNav.replaceChildren();
+          actionPanel.replaceChildren();
+          exclusion?.remove();
+          restoreExcludedFocus = exclusion?.focus;
+          document.getElementById("app-detail-close")?.focus();
+        },
       });
     }
   }
@@ -584,7 +601,7 @@ export function createAppPanel(
             id,
             block.card_metadata === true,
             request,
-            (card, mark, unavailable, update) =>
+            (card, mark, unavailable, update, exclusion) =>
               openHistory(
                 id,
                 card,
@@ -593,6 +610,7 @@ export function createAppPanel(
                 unavailable,
                 block.artwork_details === true,
                 update,
+                exclusion,
               ),
             {
               collections: block.collection_actions === true,
@@ -672,6 +690,8 @@ export function createAppPanel(
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
     releaseMedia();
+    restoreExcludedFocus?.();
+    restoreExcludedFocus = undefined;
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && details.open) details.close();

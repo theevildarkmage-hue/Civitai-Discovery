@@ -182,6 +182,7 @@ export function openArtworkDialog(
   host: HTMLElement,
   title: string,
   trigger: HTMLElement,
+  focusFallback?: () => void,
 ) {
   const dialog = document.createElement("dialog");
   const frame = document.createElement("div");
@@ -212,7 +213,10 @@ export function openArtworkDialog(
     cleanups.clear();
     releaseArtworkMedia(frame);
     dialog.remove();
-    if (returnFocus && trigger.isConnected) trigger.focus();
+    if (returnFocus) {
+      if (trigger.isConnected) trigger.focus();
+      else focusFallback?.();
+    }
   }
 
   dialog.addEventListener("close", () => dispose(true), { once: true });

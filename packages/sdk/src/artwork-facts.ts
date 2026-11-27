@@ -90,15 +90,20 @@ export function renderArtworkFacts(
           ? "Unknown"
           : details.reactions.toLocaleString(),
       ],
-      [
-        "Tags",
-        details.tags
-          ? details.tags.join(", ") || "No tags"
-          : "Tags unavailable",
-      ],
     ]) {
       properties.append(node("dt", key), node("dd", value));
     }
+    const tags = node("dd");
+    if (details.tags?.length) {
+      const list = node("ul");
+      list.className = "sdk-artwork-tags";
+      list.setAttribute("role", "list");
+      for (const tag of details.tags) list.append(node("li", tag));
+      tags.append(list);
+    } else {
+      tags.textContent = details.tags ? "No tags" : "Tags unavailable";
+    }
+    properties.append(node("dt", "Tags"), tags);
     const created = node("dd");
     created.append(createdTime(details.createdAt));
     properties.append(node("dt", "Created"), created);

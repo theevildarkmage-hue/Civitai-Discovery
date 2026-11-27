@@ -63,6 +63,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     reaction_batches: list[tuple[int, ...]] = []
     ready = False
     hidden = False
+    restricted_details: set[int] = set()
     saves: list[object] = []
     hide_writes: list[object] = []
     pictures = {
@@ -220,7 +221,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                             "user": {"id": pictures[ident][0], "username": pictures[ident][1]},
                             "availability": "Public",
                             "ingestion": "Scanned",
-                            "nsfwLevel": pictures[ident][2],
+                            "nsfwLevel": 16 if ident in restricted_details else pictures[ident][2],
                             "baseModel": "Community sample",
                             "meta": {"prompt": f"Community artwork {ident}"},
                             "reactions": ["Heart"] if ident == 100 else [],
@@ -556,5 +557,28 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                 "hidden": True,
             }
         ]
+        restricted_details.add(103)
+        other.get_by_role("button", name="Artwork details").click()
+        expect(
+            dialog.get_by_text("outside your current content controls", exact=False)
+        ).to_be_visible()
+        expect(dialog.get_by_role("button", name="Close", exact=True)).to_be_focused()
+        expect(dialog.locator("video, img, a")).to_have_count(0)
+        expect(dialog.get_by_label("Report reason")).to_have_count(0)
+        expect(other).to_have_count(0)
+        assert (
+            page.request.get(
+                f"{app.url}/api/app-media?app_id=community&community=true&artwork=103"
+            ).status
+            == 404
+        )
+        page.screenshot(path=artifact / f"detail-filtered-{width}.png")
+        page.keyboard.press("Escape")
+        filter_choice = page.get_by_label("Media on this page")
+        expect(filter_choice).to_be_focused()
+        expect(page.get_by_text("No eligible recommendations remain on this page.")).to_be_visible()
+        filter_choice.select_option("video")
+        expect(other).to_have_count(0)
+        expect(page.get_by_role("button", name="Next recommendations")).to_be_visible()
         assert not errors
         browser.close()

@@ -26,6 +26,23 @@
   margin: 0;
 }
 
+.sdk-artwork-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sdk-artwork-tags > li {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid currentColor;
+  border-radius: 0.7rem;
+}
+
 .sdk-artwork-facts a {
   color: inherit;
   text-underline-offset: 0.13em;

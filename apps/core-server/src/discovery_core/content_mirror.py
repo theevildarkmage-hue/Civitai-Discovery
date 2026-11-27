@@ -7,10 +7,11 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .archive import LEVELS
 from .content_policy import (
     ArtworkTags,
     Audience,
@@ -27,6 +28,7 @@ from .state import atomic_write
 
 MAX_FILE = 16 * 1024 * 1024
 MAX_TAGS = 12_000
+MAX_RATING_OWNERS = 4
 BatchKind = Literal["import", "tags"]
 
 
@@ -44,15 +46,29 @@ class TagCache(BaseModel):
     entries: dict[ProviderID, TagEntry] = Field(max_length=MAX_TAGS)
 
 
+class RatingCache(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    owners: dict[ProviderID, Annotated[dict[ProviderID, int], Field(max_length=MAX_TAGS)]] = Field(
+        max_length=MAX_RATING_OWNERS
+    )
+
+
 class ContentMirror:
     def __init__(self, root: Path, gateway: SocialGateway):
         self.rules_path, self.tags_path = root / "content-controls.json", root / "content-tags.json"
+        self.ratings_path = root / "content-verified-ratings.json"
         self.gateway = gateway
         self.lock = threading.Lock()
         self.importing = threading.Lock()
         self.stop = threading.Event()
         self.required = self.rules_path.exists() or self.rules_path.is_symlink()
         self.rules, self.tag_cache = self._read()
+        try:
+            self.rating_cache: RatingCache | None = RatingCache.model_validate_json(
+                self._bytes(self.ratings_path)
+            )
+        except ValidationError:
+            self.rating_cache = None
         self.serial = uuid.uuid4().hex
         self.worker: threading.Thread | None = None
         self.running_for: tuple[int, BatchKind] | None = None
@@ -94,26 +110,52 @@ class ContentMirror:
         owner: int | None,
         switches: Switches,
         ceiling: int,
+        *,
+        ratings: frozenset[int] | None = None,
     ) -> tuple[Audience, str]:
         with self.lock:
+            verified = self.rating_cache
+            entries = verified.owners.get(owner, {}) if verified is not None and owner else {}
+            observed = (
+                frozenset(ident for ident, level in entries.items() if level not in ratings)
+                if ratings is not None
+                else frozenset()
+            )
             rules = self.rules
             if rules is None or rules.owner != owner:
                 return Audience(
-                    None, switches, required=self.required or rules is not None
+                    None, switches, exclusions=observed, required=self.required or rules is not None
                 ), "unavailable"
-            return (
-                Audience.from_rules(
-                    rules,
-                    switches,
-                    ceiling,
-                    self.tag_cache,
-                    now=int(time.time()),
-                    delayed=frozenset(
-                        ident for ident, until in self.deferred.items() if until > time.monotonic()
-                    ),
+            current = Audience.from_rules(
+                rules,
+                switches,
+                ceiling,
+                self.tag_cache,
+                now=int(time.time()),
+                delayed=frozenset(
+                    ident for ident, until in self.deferred.items() if until > time.monotonic()
                 ),
+            )
+            return (
+                replace(current, exclusions=current.exclusions | observed) if observed else current,
                 f"{self.serial}:{int(switches.tags)}{int(switches.accounts)}{int(switches.images)}",
             )
+
+    def accept_rating(self, owner: int, artwork: int, rating: int) -> None:
+        """Remember an exact provider classification without expanding old archive eligibility."""
+        if rating not in LEVELS.values():
+            raise ContentShape("invalid-rating")
+        with self.lock:
+            verified = self.rating_cache
+            owners = dict(verified.owners) if verified is not None else {}
+            entries = dict(owners.pop(owner, {}))
+            if entries.get(artwork) == rating:
+                return
+            entries.pop(artwork, None)
+            entries[artwork] = rating
+            owners[owner] = dict(list(entries.items())[-MAX_TAGS:])
+            self.rating_cache = RatingCache(owners=dict(list(owners.items())[-MAX_RATING_OWNERS:]))
+            self._write(self.ratings_path, self.rating_cache)
 
     def status(self, owner: int) -> dict[str, object]:
         with self.lock:

@@ -109,3 +109,23 @@ def test_mirror_persists_empty_evidence_and_preserves_rules_on_denial(tmp_path: 
     assert (
         not ContentMirror(tmp_path, wire).audience(OWNER, Switches(), 2)[0].allows(30, 130, "Safe")
     )
+
+
+def test_verified_rating_is_exact_owner_bound_and_cannot_be_paused(tmp_path: Path) -> None:
+    wire = SocialGateway(credentials)
+    mirror = ContentMirror(tmp_path, wire)
+    mirror.accept_rating(OWNER, 74, 4)
+    mirror.accept_rating(OWNER + 1, 83, 16)
+    with pytest.raises(ContentShape):
+        mirror.accept_rating(OWNER, 74, 3)
+    reopened = ContentMirror(tmp_path, wire)
+    paused = Switches(False, False, False)
+    latest = frozenset({1, 8})
+    me, _ = reopened.audience(OWNER, paused, 8, ratings=latest)
+    other, _ = reopened.audience(OWNER + 1, paused, 8, ratings=latest)
+    assert not me.allows(74, 130, "Safe", skip_tags=True)
+    assert me.allows(83, 130, "Safe")
+    assert other.allows(74, 130, "Safe")
+    assert not other.allows(83, 130, "Safe")
+    changed, _ = reopened.audience(OWNER, paused, 8, ratings=latest | {4})
+    assert changed.allows(74, 130, "Safe")

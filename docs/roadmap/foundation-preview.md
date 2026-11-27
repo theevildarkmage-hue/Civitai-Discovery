@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 18 |
-| Partial | 60 |
+| Passed | 19 |
+| Partial | 59 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 3 |
@@ -83,6 +83,8 @@ Direct Like, Heart, Laugh and Cry controls now act on the current authorized art
 
 Daily Gallery, Time Machine and Community now display a primary follow control only after core has confirmed the current creator's follow status. Community 0.5.0 asks for distinct follow read and write grants. Its reaction control cannot use either grant implicitly. The same SDK control in My Profile validates the creator against that module's own eligible snapshot. The browser verified delayed group state, unavailable status without losing reactions, fresh confirmation, and uncertainty recovery with an explicit read that cannot replay a mutation. Review the responsive `confirmed-follow-*.png` captures in the card-metadata, Time Machine and Community directories, and `artifacts/p7/my-profile/profile-*.png`. All writes in these replays use isolated test transports.
 
+Verified rating changes now flow through the shared content policy before details, cards or media can reopen a newly excluded artwork. The open viewer retains the explanation and removes obsolete preview, links and actions. Daily selects an eligible same-creator replacement without passing the former work as a navigation anchor, keeps neighboring DOM and preserves scroll. Time Machine and Community remove the single work and keep navigation available without creating a viewing record, cursor change or report. The responsive screenshots in `artifacts/foundation/artwork-facts`, `artifacts/p7/time-machine` and `artifacts/p7/community` show the approved tag badges, in-place replacement and excluded viewer. Four pinned v3 cases and the v4 browser and content policy replays cover this checkpoint.
+
 ## Continuation point
 
-Continue C08 with reprojection behind an open viewer after a verified exclusion. Reuse the policy mirror and never treat a denied former artwork as an authorized carousel anchor. Keep the status explanation visible while eligible neighboring artwork or cards are recomputed, and verify stale media, exact scope, focus and retained scroll with Playwright. Use pinned `static/app.js:showDetails`, `static/ui/cards.js:removeHiddenImage`, and `static/ui/artwork.js` for the remaining tag-chip and navigation behaviors. In v3 the rejected work is removed in place so the rest of the loaded feed and its scroll position stay intact. Persisted detail-video sound remains D12 and listing-provided thumbnail hints remain D07. Hosted Supabase remains deferred.
+Continue D12 with the v3 persisted detail-video sound preference. Inspect pinned `static/app.js`, `static/ui/preferences.js` and `static/ui/video.js` before editing. The shared SDK should keep inline autoplay muted and apply the independent preference to real native detail playback, including startup and browser restart. The keyboard and responsive controls are C12. After that, prioritize D07 listing-provided media hints, and then M10/C13 Community carousel grouping and exact per-work attribution/actions. Do not widen Community authority beyond the items currently presented by the approved feed. Hosted Supabase remains deferred.

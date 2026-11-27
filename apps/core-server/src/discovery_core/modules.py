@@ -232,6 +232,7 @@ class ModuleRegistry:
         if self.content is None:
             return None, ""
         settings = self.settings.read().core
+        ratings = frozenset(LEVELS[rating] for rating in settings.preview_ratings)
         return self.content.audience(
             viewer.owner_id if viewer and viewer.authenticated else None,
             Switches(
@@ -239,7 +240,8 @@ class ModuleRegistry:
                 settings.apply_artwork_filters,
                 settings.apply_tag_filters,
             ),
-            max((LEVELS[rating] for rating in settings.preview_ratings), default=0),
+            max(ratings, default=0),
+            ratings=ratings,
         )
 
     def _scoped_window(self, window: GalleryWindow, viewer: SessionState | None) -> GalleryWindow:
@@ -1335,6 +1337,12 @@ class ModuleRegistry:
                 raise ModuleUnavailable("Artwork details are unavailable.")
             ratings = self.settings.read().core.preview_ratings
             if facts.rating not in {LEVELS[rating] for rating in ratings}:
+                if self.content is not None:
+                    try:
+                        self.content.accept_rating(owner, artwork, facts.rating)
+                    except ContentShape, OSError:
+                        # Still deny this artwork. A disk failure must not release its preview.
+                        pass
                 raise FactsFiltered("This artwork is outside your current content controls.")
             audience, _ = self._audience(viewer)
             if audience is not None and not audience.allows(
@@ -1378,11 +1386,12 @@ class ModuleRegistry:
         self,
         app: str,
         window: GalleryWindow,
-        artwork: int,
+        artwork: int | None,
         viewer: SessionState | None = None,
         *,
         navigation: GalleryNavigation | None = None,
         missing: frozenset[MissingArtwork] = frozenset(),
+        creator: str | None = None,
     ) -> dict[str, object]:
         with self.lock:
             gallery, media = self._gallery_for(app)
@@ -1393,6 +1402,7 @@ class ModuleRegistry:
                 media,
                 navigation,
                 missing,
+                creator=creator,
             )
             if selected is None:
                 raise ModuleUnavailable("Artwork is unavailable.")

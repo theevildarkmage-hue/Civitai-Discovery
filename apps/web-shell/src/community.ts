@@ -2,6 +2,7 @@ import {
   ArtworkDeck,
   renderArtworkCard,
   watchArtworkCovers,
+  type ArtworkExclusion,
   type ArtworkReactionAction,
 } from "../../../packages/sdk/src/artwork-card";
 import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
@@ -171,12 +172,19 @@ export function renderCommunity(
     return preview;
   }
 
-  function detail(card: Card, report: boolean, trigger: HTMLButtonElement) {
-    const { dialog, frame, onDispose } = openArtworkDialog(
+  function detail(
+    card: Card,
+    report: boolean,
+    trigger: HTMLButtonElement,
+    exclusion?: ArtworkExclusion,
+  ) {
+    const { dialog, frame, onDispose, close } = openArtworkDialog(
       section,
       `Artwork by ${card.creator}`,
       trigger,
+      exclusion?.focus,
     );
+    let moderation: HTMLElement | undefined;
     const preview = media ? previewFor(frame, card) : undefined;
     if (preview) onDispose(() => releaseArtworkMedia(preview));
     if (facts) {
@@ -193,7 +201,13 @@ export function renderCommunity(
           full: media ? mediaSource(card) : undefined,
           read: (signal) => readArtworkFacts(request, query, signal),
           onFiltered: () => {
-            if (preview) releaseArtworkMedia(preview);
+            if (preview) {
+              releaseArtworkMedia(preview);
+              preview.remove();
+            }
+            moderation?.remove();
+            exclusion?.remove();
+            close.focus();
           },
         }),
       );
@@ -225,7 +239,7 @@ export function renderCommunity(
         if (result.state === "reported") note.textContent = "Report recorded.";
         else show(note, result);
       });
-      const moderation = node("div");
+      moderation = node("div");
       moderation.className = "community-controls";
       moderation.append(label, send, note);
       frame.append(moderation);
@@ -348,6 +362,7 @@ export function renderCommunity(
     };
     const sources = new Map<HTMLElement, string>();
     let revision = 0;
+    const excluded = new Set<number>();
     const scope = new URLSearchParams({ app_id: app, community: "true" });
     browse.append(cards);
     function paint() {
@@ -358,6 +373,7 @@ export function renderCommunity(
       cards.replaceChildren();
       const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
       for (const card of state.items ?? []) {
+        if (excluded.has(card.artwork)) continue;
         if (localFilter !== "all" && localFilter !== card.media) continue;
         const inlineVideo = media && card.media === "video";
         const rendered = renderArtworkCard(
@@ -379,10 +395,29 @@ export function renderCommunity(
               ? () => mediaSource(card, undefined, true)
               : undefined,
             menu,
+            focusFallback: filter.select,
+            removed: (_artwork, reason) => {
+              if (reason === "filtered" && !cards.childElementCount)
+                cards.append(
+                  node("p", "No eligible recommendations remain on this page."),
+                );
+            },
             subtitle: card.recommender
               ? `Recommended by ${card.recommender}`
               : undefined,
-            open: (_, trigger) => detail(card, !!state.reporting, trigger),
+            open: (_, trigger, _carousel, _update, _unavailable, exclusion) =>
+              detail(
+                card,
+                !!state.reporting,
+                trigger,
+                exclusion && {
+                  remove: () => {
+                    excluded.add(card.artwork);
+                    exclusion.remove();
+                  },
+                  focus: exclusion.focus,
+                },
+              ),
           },
           deck,
           sources,
