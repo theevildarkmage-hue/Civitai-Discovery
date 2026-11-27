@@ -1,6 +1,7 @@
 """Registry and broker for typed, non-executable extension packages."""
 
 import hashlib
+import sqlite3
 import threading
 import time
 from collections import deque
@@ -30,8 +31,9 @@ from .media_availability import MissingArtwork
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
 from .profile_features import ProfileFeatures
-from .profile_summary import WORTH_FOLLOWING, profile_summary
+from .profile_summary import WORTH_FOLLOWING, profile_summary, worth_creators
 from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
+from .social_gateway import SocialError
 from .social_snapshots import SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
 from .time_machine import HistoryCreatorUnavailable
@@ -683,7 +685,19 @@ class ModuleRegistry:
             snap, personal = social.read(owner)
             audience, policy = self._audience(viewer)
             ratings = tuple(self.settings.read().core.preview_ratings)
-            scope = repr((approval, personal["generation"], ratings, policy))
+            stable_rules = (
+                (
+                    audience.required,
+                    audience.rules.generation if audience.rules else None,
+                    audience.switches,
+                    tuple(sorted(audience.exclusions)),
+                )
+                if audience
+                else None
+            )
+            scope = hashlib.sha256(
+                repr((approval, personal["generation"], ratings, stable_rules)).encode()
+            ).hexdigest()
 
             def approved() -> bool:
                 with self.lock:
@@ -742,13 +756,39 @@ class ModuleRegistry:
                 return current is None or current.allows(0, ident, name, skip_tags=True)
 
             if action not in {"follow", "follow-status"}:
-                summary = profile_summary(snap)
+                summary = profile_summary(
+                    snap,
+                    lambda ident, name: (
+                        audience is None or audience.allows(0, ident, name, skip_tags=True)
+                    ),
+                )
+                creators = []
                 for key in ("worthFollowing", "topCreators"):
                     rows = summary.get(key)
                     if isinstance(rows, list):
-                        summary[key] = [row for row in rows if is_visible(row["id"], row["name"])]
+                        creators.extend(rows)
+                counts = (
+                    self.card_metadata.counts
+                    if self.card_metadata is not None
+                    else self.recommendations.counts
+                    if self.recommendations is not None
+                    else None
+                )
+                if counts is not None and creators:
+                    now = counts.clock()
+                    try:
+                        observations = counts.lookup(
+                            owner, tuple(dict.fromkeys(row["id"] for row in creators))
+                        )
+                    except OSError, sqlite3.Error, ValueError:
+                        observations = {}
+                    for row in creators:
+                        if (known := observations.get(row["id"])) is not None:
+                            row["followers"] = known.count
+                            row["followersFresh"] = known.fresh(now)
                 return {
                     **summary,
+                    "accountName": viewer.owner_name,
                     "personal": personal,
                     "importProgress": social.profile_progress(owner, app),
                     "automaticRefresh": social.schedule_enabled(owner, approval)
@@ -806,6 +846,24 @@ class ModuleRegistry:
         )
         if not still_allowed():
             raise ModuleUnavailable("Follow action is unavailable.")
+        observed = result.get("following")
+        generation = personal["generation"]
+        if isinstance(observed, bool) and isinstance(generation, str):
+            try:
+                updated = social.apply_confirmed_follow(owner, generation, creator, observed)
+            except OSError, SocialError:
+                updated = None
+            if updated is not None:
+                result["followedCreators"] = len(updated.followed)
+                controls, _ = self._audience(fresh())
+                result["worthFollowingCount"] = len(
+                    worth_creators(
+                        updated,
+                        lambda ident, name: (
+                            controls is None or controls.allows(0, ident, name, skip_tags=True)
+                        ),
+                    )
+                )
         return result
 
     def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:

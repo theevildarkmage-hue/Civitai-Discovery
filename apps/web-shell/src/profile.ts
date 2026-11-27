@@ -1,20 +1,55 @@
 import { confirmAction } from "../../../packages/sdk/src/action-confirmation";
 import { creatorFollowControl } from "../../../packages/sdk/src/creator-follow";
+import {
+  reactionMix,
+  type ReactionMixEntry,
+} from "../../../packages/sdk/src/reaction-mix";
 
-type Reaction = { reaction: string; count: number; percent: number };
-type Creator = { id: number; name: string; images: number; following: boolean };
+type Creator = {
+  id: number;
+  name: string;
+  images: number;
+  following: boolean;
+  followers?: number;
+  followersFresh?: boolean;
+};
 type Insights = {
   partial: boolean;
   reactionSample: number;
   baselineSample: number;
   recentWorks: number;
-  topTags: { name: string; images: number }[];
-  distinctiveTags: { name: string; lift: number }[];
+  recentReactedWorks: number;
+  recentReactionMix: ReactionMixEntry[];
+  distinctTags: number;
+  topTags: { name: string; images: number; percent: number }[];
+  distinctiveTags: { name: string; lift: number; images: number }[];
   styleTags: { name: string; weight: number }[];
-  models: { version: number; percent: number }[];
+  uploadHistory?: {
+    covered: boolean;
+    oldest: number | null;
+    newest: number | null;
+    tagged: number;
+    distinctTags: number;
+    signals: {
+      name: string;
+      images: number;
+      percent: number;
+      lift: number | null;
+    }[];
+  } | null;
+  models: {
+    version: number;
+    percent: number;
+    images: number;
+    model: number | null;
+    modelName: string | null;
+    versionName: string | null;
+  }[];
 };
 type State = {
   available: boolean;
+  accountName?: string | null;
+  completed?: number;
   reactedWorks?: number;
   followedCreators?: number;
   reactedCreators?: number;
@@ -27,9 +62,10 @@ type State = {
     works: number;
     follows: number;
   };
-  reactionMix?: Reaction[];
+  reactionMix?: ReactionMixEntry[];
   topCreators?: Creator[];
   worthFollowing?: Creator[];
+  worthFollowingCount?: number;
   worthFollowingThreshold?: number;
   personal: { state: string; refreshing: boolean; failed: boolean };
   analysis: {
@@ -44,6 +80,11 @@ type State = {
   canFollow: boolean;
 };
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
+type FollowResult = {
+  following: boolean | null;
+  followedCreators?: number;
+  worthFollowingCount?: number;
+};
 type Action = "import" | "stop-import" | "analyze" | "stop-analysis";
 type Command = { action: Action } | { action: "schedule"; desired: boolean };
 
@@ -72,6 +113,10 @@ export function renderProfile(
 ): void {
   const status = node("p");
   status.setAttribute("role", "status");
+  const welcome = node("p");
+  const savedAt = node("p");
+  savedAt.className = "profile-metric-hint";
+  savedAt.hidden = true;
   const lastReset = node("p");
   lastReset.setAttribute("role", "status");
   lastReset.hidden = true;
@@ -84,12 +129,14 @@ export function renderProfile(
   autoHelp.hidden = true;
   const body = node("div");
   body.className = "profile-body";
-  section.append(status, lastReset, actions, autoHelp);
+  section.append(welcome, status, savedAt, lastReset, actions, autoHelp);
   platform?.addContentSummary(section);
   section.append(body);
   let generation = 0;
   let timer: number | undefined;
   let lastKey: string | undefined;
+  let followedMetric: HTMLElement | undefined;
+  let worthMetric: HTMLElement | undefined;
   const endpoint = `/api/app-profile?app_id=${encodeURIComponent(app)}`;
   let followScope = {};
 
@@ -122,22 +169,44 @@ export function renderProfile(
     );
     if (!state.worthFollowing?.length)
       panel.append(node("p", "No new creators meet that threshold yet."));
+    else if (!state.canFollow)
+      panel.append(
+        node("p", "Following from Discovery requires Civitai follow access."),
+      );
     for (const creator of state.worthFollowing ?? []) {
       const row = node("div");
       row.className = "profile-creator";
-      row.append(node("span", `${creator.name} · ${creator.images} works`));
+      renderCreator(row, creator);
       if (state.canFollow) {
         const control = creatorFollowControl(
           followScope,
           creator.name,
-          (desired) =>
-            desired === undefined
-              ? request(`${endpoint}&follow_creator=${creator.id}`)
-              : request(endpoint, {
-                  action: "follow",
-                  creator: creator.id,
-                  desired,
-                }),
+          async (desired) => {
+            const result =
+              desired === undefined
+                ? await request<FollowResult>(
+                    `${endpoint}&follow_creator=${creator.id}`,
+                  )
+                : await request<FollowResult>(endpoint, {
+                    action: "follow",
+                    creator: creator.id,
+                    desired,
+                  });
+            if (row.isConnected && typeof result.following === "boolean") {
+              if (followedMetric && typeof result.followedCreators === "number")
+                followedMetric.textContent =
+                  result.followedCreators.toLocaleString();
+              if (worthMetric && typeof result.worthFollowingCount === "number")
+                worthMetric.textContent =
+                  result.worthFollowingCount.toLocaleString();
+              for (const creatorRow of body.querySelectorAll<HTMLElement>(
+                `[data-profile-creator="${creator.id}"]`,
+              )) {
+                showFollowing(creatorRow, result.following);
+              }
+            }
+            return result;
+          },
           (message) => (status.textContent = message),
         );
         control.bind({ creator: creator.id, following: creator.following });
@@ -145,6 +214,132 @@ export function renderProfile(
       }
       panel.append(row);
     }
+    return panel;
+  }
+
+  function renderCreator(row: HTMLElement, creator: Creator): void {
+    row.dataset.profileCreator = String(creator.id);
+    const link = node("a", `@${creator.name}`);
+    link.href = `https://civitai.red/user/${encodeURIComponent(creator.name)}`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const works = `${creator.images.toLocaleString()} ${creator.images === 1 ? "work" : "works"}`;
+    const followers =
+      typeof creator.followers === "number"
+        ? ` · ${creator.followers.toLocaleString()} ${creator.followers === 1 ? "follower" : "followers"}${creator.followersFresh ? "" : " (last known)"}`
+        : "";
+    row.append(link, node("span", works + followers));
+    showFollowing(row, creator.following);
+    if (creator.followersFresh && (creator.followers ?? Infinity) < 1000) {
+      row.append(node("small", "Emerging"));
+    }
+  }
+
+  function showFollowing(row: HTMLElement, followed: boolean): void {
+    const prior = row.querySelector("[data-profile-follow]");
+    if (!followed) prior?.remove();
+    else if (!prior) {
+      const label = node("small", "Following");
+      label.dataset.profileFollow = "";
+      row.append(label);
+    }
+  }
+
+  function topCreators(creators: readonly Creator[]): HTMLElement {
+    const panel = node("section");
+    panel.className = "profile-panel";
+    panel.append(node("h5", "Top creators"));
+    if (!creators.length) panel.append(node("p", "No creators recorded yet."));
+    for (const creator of creators) {
+      const row = node("div");
+      row.className = "profile-creator";
+      renderCreator(row, creator);
+      panel.append(row);
+    }
+    return panel;
+  }
+
+  function showFingerprint(evidence: Insights): HTMLElement {
+    const panel = node("section");
+    panel.className = "profile-panel";
+    panel.append(node("h5", "Your creative fingerprint"));
+    const history = evidence.uploadHistory;
+    if (history) {
+      const works = evidence.recentWorks.toLocaleString();
+      panel.append(
+        node(
+          "p",
+          history.covered
+            ? `Based on ${works} public ${evidence.recentWorks === 1 ? "upload" : "uploads"} in the selected browsing levels. New scans stop at the first page that overlaps saved history.`
+            : `Based on ${works} public ${evidence.recentWorks === 1 ? "upload" : "uploads"} saved so far. Run analysis again to continue the unfinished history scan.`,
+        ),
+      );
+      if (history.oldest !== null && history.newest !== null) {
+        const format = new Intl.DateTimeFormat(undefined, {
+          dateStyle: "medium",
+          timeZone: "UTC",
+        });
+        panel.append(
+          node(
+            "p",
+            `${format.format(history.oldest)} to ${format.format(history.newest)} (UTC) · ${history.tagged.toLocaleString()} tagged works · ${history.distinctTags.toLocaleString()} distinct tags.`,
+          ),
+        );
+      }
+      panel.append(
+        node(
+          "p",
+          "Strong tags recur in at least 10% of uploads and are at least 1.5 times as common as in the comparison sample when baseline evidence exists.",
+        ),
+        list(
+          "Strong visual signals",
+          history.signals.map(
+            (tag) =>
+              `${tag.name} · ${tag.images.toLocaleString()} of ${works} · ${tag.percent}%${tag.lift === null ? "" : ` · ${tag.lift}× baseline`}`,
+          ),
+          "No tag has enough evidence to be a strong visual signal yet.",
+        ),
+      );
+    } else {
+      panel.append(
+        list(
+          "Recent style",
+          evidence.styleTags.map((tag) => tag.name),
+        ),
+      );
+    }
+    const models = node("section");
+    models.className = "profile-panel";
+    models.append(node("h5", "Recent model versions"));
+    if (!evidence.models.length)
+      models.append(
+        node("p", "No model information is available for these works."),
+      );
+    for (const item of evidence.models) {
+      const row = node("div");
+      row.className = "profile-creator";
+      const name =
+        item.modelName &&
+        item.versionName &&
+        item.modelName !== item.versionName
+          ? `${item.modelName} · ${item.versionName}`
+          : (item.modelName ?? item.versionName ?? `Version ${item.version}`);
+      if (item.model !== null) {
+        const link = node("a", name);
+        link.href = `https://civitai.red/models/${item.model}?modelVersionId=${item.version}`;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        row.append(link);
+      } else row.append(node("span", name));
+      row.append(
+        node(
+          "span",
+          `${item.images.toLocaleString()} ${item.images === 1 ? "work" : "works"} · ${item.percent}%`,
+        ),
+      );
+      models.append(row);
+    }
+    panel.append(models);
     return panel;
   }
 
@@ -198,6 +393,28 @@ export function renderProfile(
       lastKey = key;
       actions.replaceChildren();
       body.replaceChildren();
+      followedMetric = undefined;
+      worthMetric = undefined;
+      welcome.textContent = state.accountName
+        ? `Explore what your Civitai activity says about you, @${state.accountName}. Imported activity stays on this installation.`
+        : "Explore what your Civitai activity says about you. Imported activity stays on this installation.";
+      const completed =
+        typeof state.completed === "number"
+          ? new Date(state.completed * 1000)
+          : null;
+      savedAt.hidden = !completed || !Number.isFinite(completed.getTime());
+      savedAt.replaceChildren();
+      if (completed && !savedAt.hidden) {
+        const stamp = node(
+          "time",
+          new Intl.DateTimeFormat(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }).format(completed),
+        );
+        stamp.dateTime = completed.toISOString();
+        savedAt.append("Last successful import ", stamp);
+      }
       const statusText = progress.draining
         ? "Stopping the Civitai import. Previously read pages are kept."
         : state.personal.refreshing
@@ -283,41 +500,57 @@ export function renderProfile(
       if (state.available) {
         const stats = node("dl");
         stats.className = "profile-metrics";
-        for (const [name, value] of [
-          ["Reacted works", state.reactedWorks ?? 0],
-          ["Followed creators", state.followedCreators ?? 0],
-          ["Creators reacted to", state.reactedCreators ?? 0],
+        for (const [name, value, hint] of [
+          [
+            "Reacted works",
+            state.reactedWorks ?? 0,
+            "Distinct works with a recorded reaction",
+          ],
+          [
+            "Followed creators",
+            state.followedCreators ?? 0,
+            "From the saved Civitai account activity",
+          ],
+          [
+            "Creators reacted to",
+            state.reactedCreators ?? 0,
+            "Distinct creators in the import",
+          ],
+          [
+            "Not yet followed",
+            state.worthFollowingCount ?? 0,
+            `At least ${state.worthFollowingThreshold ?? 10} positively reacted works`,
+          ],
         ] as const) {
           const item = node("div");
-          item.append(node("dt", name), node("dd", value.toLocaleString()));
+          const label = node("dt", name);
+          label.append(node("small", hint));
+          const amount = node("dd", value.toLocaleString());
+          if (name === "Followed creators") followedMetric = amount;
+          if (name === "Not yet followed") worthMetric = amount;
+          item.append(label, amount);
           stats.append(item);
         }
-        body.append(stats, suggestions(state));
+        body.append(stats);
+        if (!state.reactedWorks)
+          body.append(
+            node(
+              "p",
+              "No reacted works were found. React to artwork on Civitai, then refresh your activity here.",
+            ),
+          );
         const mix = node("section");
         mix.className = "profile-panel";
         mix.append(node("h5", "Reaction mix"));
-        if (!state.reactionMix?.length)
-          mix.append(node("p", "No reaction breakdown has been imported."));
-        for (const reaction of state.reactionMix ?? []) {
-          const meter = node("meter");
-          meter.min = 0;
-          meter.max = 100;
-          meter.value = reaction.percent;
-          const line = node(
-            "label",
-            `${reaction.reaction} · ${reaction.count} · ${reaction.percent}%`,
-          );
-          line.append(meter);
-          mix.append(line);
-        }
         body.append(
           mix,
-          list(
-            "Top creators",
-            (state.topCreators ?? []).map(
-              (creator) => `${creator.name} · ${creator.images} works`,
-            ),
-          ),
+          suggestions(state),
+          topCreators(state.topCreators ?? []),
+        );
+        mix.append(
+          state.previousImport
+            ? node("p", "No reaction breakdown has been imported.")
+            : reactionMix(state.reactionMix ?? []),
         );
         const analysis = node("section");
         analysis.className = "profile-panel";
@@ -330,7 +563,9 @@ export function renderProfile(
                 ? "Reading recent published work."
                 : state.analysis.phase === "baseline"
                   ? "Sampling the Civitai tag baseline."
-                  : "Analyzing recent work and reaction tags.",
+                  : state.analysis.phase === "models"
+                    ? "Reading public model labels."
+                    : "Analyzing recent work and reaction tags.",
             ),
             command("Stop analysis", "stop-analysis", "analysis"),
           );
@@ -377,27 +612,30 @@ export function renderProfile(
             );
           analysis.append(
             list(
-              "Reaction tags",
+              `Recent reactions · ${evidence.recentReactedWorks.toLocaleString()} sampled ${evidence.recentReactedWorks === 1 ? "work" : "works"}`,
+              evidence.recentReactionMix
+                .filter((reaction) => reaction.count > 0)
+                .map(
+                  (reaction) =>
+                    `${reaction.reaction} · ${reaction.count.toLocaleString()} · ${reaction.percent}%`,
+                ),
+              "No account reactions were returned in this sample.",
+            ),
+            list(
+              `Reaction tags · ${evidence.distinctTags.toLocaleString()} distinct`,
               evidence.topTags.map(
-                (tag) => `${tag.name} · ${tag.images} works`,
+                (tag) =>
+                  `${tag.name} · ${tag.images} ${tag.images === 1 ? "work" : "works"} · ${tag.percent}% of tagged sample`,
               ),
             ),
             list(
               "Distinctive reactions",
               evidence.distinctiveTags.map(
-                (tag) => `${tag.name} · ${tag.lift}× baseline`,
+                (tag) =>
+                  `${tag.name} · ${tag.lift}× baseline · ${tag.images.toLocaleString()} ${tag.images === 1 ? "work" : "works"}`,
               ),
             ),
-            list(
-              "Recent style",
-              evidence.styleTags.map((tag) => tag.name),
-            ),
-            list(
-              "Recent model versions",
-              evidence.models.map(
-                (item) => `Version ${item.version} · ${item.percent}%`,
-              ),
-            ),
+            showFingerprint(evidence),
           );
         }
         body.append(analysis);

@@ -45,6 +45,10 @@ class SocialSnapshot(BaseModel):
         default_factory=dict,
         max_length=50_000,
     )
+    activity_creator_counts: dict[ProviderID, Annotated[int, Field(gt=0, le=50_000)]] = Field(
+        default_factory=dict,
+        max_length=50_000,
+    )
 
 
 class SocialSnapshots:
@@ -60,6 +64,7 @@ class SocialSnapshots:
         self.in_progress: int | None = None
         self.profile_app: str | None = None
         self.scheduled = False
+        self.follow_changes: dict[int, bool] = {}
         self.failed: int | None = None
         self.retry_at = 0.0
         self.retry_owner: int | None = None
@@ -147,6 +152,7 @@ class SocialSnapshots:
         self.in_progress = owner
         self.profile_app = profile
         self.scheduled = scheduled
+        self.follow_changes.clear()
         self.failed = None
         cancel = threading.Event()
         self.job_cancel = cancel
@@ -216,6 +222,7 @@ class SocialSnapshots:
         with self.lock:
             if self.in_progress == owner and self.job_cancel is not None:
                 self.job_cancel.set()
+                self.follow_changes.clear()
             if self.current is not None and self.current.owner == owner:
                 if self.path.is_symlink():
                     raise SocialError("snapshot-path")
@@ -224,6 +231,35 @@ class SocialSnapshots:
             self.journal.clear(owner, forget=True)
             if self.failed == owner:
                 self.failed = None
+
+    def apply_confirmed_follow(
+        self, owner: int, generation: str, creator: int, following: bool
+    ) -> SocialSnapshot | None:
+        with self.lock:
+            current = self.current
+            if current is None or current.owner != owner or current.generation != generation:
+                return None
+            if (creator in current.followed) == following:
+                if self.in_progress == owner and len(self.follow_changes) < 2048:
+                    self.follow_changes[creator] = following
+                return current
+            members = current.followed | {creator} if following else current.followed - {creator}
+            if len(members) > 50_000:
+                return None
+            updated = current.model_copy(update={"followed": members})
+            self._write(updated)
+            if self.in_progress == owner and len(self.follow_changes) < 2048:
+                self.follow_changes[creator] = following
+            self.current = updated
+            return updated
+
+    def _write(self, snapshot: SocialSnapshot) -> None:
+        payload = snapshot.model_dump_json()
+        if len(payload.encode()) + 1 > MAX_SNAPSHOT:
+            raise SocialError("request-budget")
+        if self.path.is_symlink():
+            raise SocialError("snapshot-path")
+        atomic_write(self.path, payload)
 
     def _refresh(
         self,
@@ -239,10 +275,14 @@ class SocialSnapshots:
             reaction_counts: dict[int, int] = {}
             creator_names: dict[int, str] = {}
             reactions: dict[str, int] = {}
+            activity_counts: dict[int, int] = {}
 
-            def capture(names: dict[int, str], totals: dict[str, int]) -> None:
+            def capture(
+                names: dict[int, str], totals: dict[str, int], counts: dict[int, int]
+            ) -> None:
                 creator_names.update(names)
                 reactions.update(totals)
+                activity_counts.update(counts)
 
             def checkpoint(ordinal: int, page: ReactionPage, works: int, follows: int) -> None:
                 with self.lock:
@@ -278,10 +318,8 @@ class SocialSnapshots:
                 reaction_counts=reaction_counts,
                 creator_names=creator_names,
                 reactions=reactions,
+                activity_creator_counts=activity_counts,
             )
-            payload = snap.model_dump_json()
-            if len(payload.encode()) + 1 > MAX_SNAPSHOT:
-                raise SocialError("request-budget")
             if not allowed() or cancel.is_set():
                 raise SocialError("account-unavailable")
             credentials = self.gateway.credential()
@@ -290,6 +328,17 @@ class SocialSnapshots:
             with self.lock:
                 if cancel.is_set():
                     return
+                if self.follow_changes:
+                    latest = set(followed)
+                    for creator, desired in self.follow_changes.items():
+                        if desired:
+                            latest.add(creator)
+                        else:
+                            latest.discard(creator)
+                    if len(latest) > 50_000:
+                        raise SocialError("request-budget")
+                    followed = frozenset(latest)
+                    snap = snap.model_copy(update={"followed": followed})
                 old = self.current
                 if (
                     old is not None
@@ -303,9 +352,7 @@ class SocialSnapshots:
                     )
                 ):
                     raise SocialError("snapshot-shrank")
-                if self.path.is_symlink():
-                    raise SocialError("snapshot-path")
-                atomic_write(self.path, payload)
+                self._write(snap)
                 self.current = snap
                 self.journal.clear(owner)
         except (SocialError, OSError, ValidationError, sqlite3.Error) as error:
@@ -330,6 +377,7 @@ class SocialSnapshots:
                 self.in_progress = None
                 self.profile_app = None
                 self.scheduled = False
+                self.follow_changes.clear()
                 self.job_cancel = None
 
     @contextmanager

@@ -112,6 +112,7 @@ class SocialGateway:
         *,
         body_limit: int = MAX_BODY,
         post_data: dict[str, object] | None = None,
+        public_version: int | None = None,
     ) -> object:
         if stop.is_set() or time.monotonic() >= deadline:
             raise SocialError("request-budget")
@@ -121,10 +122,14 @@ class SocialGateway:
         if credential is None or credential[0] != owner:
             raise SocialError("account-unavailable")
         headers = {
-            "Authorization": "Bearer " + credential[1],
             "Accept": "application/json",
             "Accept-Encoding": "identity",
         }
+        if public_version is None:
+            headers["Authorization"] = "Bearer " + credential[1]
+            url = ROOT + path
+        else:
+            url = f"https://civitai.red/api/v1/model-versions/{public_version}"
         try:
             with (
                 httpx.Client(
@@ -135,7 +140,7 @@ class SocialGateway:
                 ) as wire,
                 wire.stream(
                     "GET" if post_data is None else "POST",
-                    ROOT + path,
+                    url,
                     params=params,
                     headers=headers,
                     json=post_data,
@@ -166,6 +171,20 @@ class SocialGateway:
                 return json.loads(body)
         except httpx.HTTPError, ValueError, RecursionError:
             raise SocialError("provider-unavailable") from None
+
+    def public_model_version(
+        self,
+        version: int,
+        owner: int,
+        stop: Event,
+        deadline: float,
+        allowed: Callable[[], bool],
+    ) -> object:
+        if bounded_int(version) is None or stop.wait(0.15):
+            raise SocialError("request-budget")
+        return self._wire(
+            "", {}, owner, stop, deadline, allowed, body_limit=192 * 1024, public_version=version
+        )
 
     @staticmethod
     def _extract(decoded: object, *, cursor: bool = False, optional: bool = False) -> object:
@@ -319,7 +338,8 @@ class SocialGateway:
         stop: Event,
         allowed: Callable[[], bool],
         record_counts: Callable[[dict[int, int]], object] | None = None,
-        record_profile: Callable[[dict[int, str], dict[str, int]], object] | None = None,
+        record_profile: Callable[[dict[int, str], dict[str, int], dict[int, int]], object]
+        | None = None,
         *,
         saved: Sequence[ReactionPage] = (),
         record_page: Callable[[int, ReactionPage, int, int], None] | None = None,
@@ -366,12 +386,13 @@ class SocialGateway:
                     reactions_per_image[image] = (
                         reactions_per_image.get(image, frozenset()) | reactions
                     )
+                    if name is not None:
+                        display_names.setdefault(creator, name)
                 if not reactions.isdisjoint(POSITIVE_REACTIONS):
                     authors.add(creator)
                     positive_images[image] = creator
                     if name is not None:
                         names.add(name.casefold())
-                        display_names.setdefault(creator, name)
             if cursor is not None:
                 stagnant = stagnant + 1 if len(images) == before else 0
                 token = str(cursor)
@@ -397,6 +418,6 @@ class SocialGateway:
                     totals = Counter(
                         reaction for entry in reactions_per_image.values() for reaction in entry
                     )
-                    record_profile(display_names, dict(totals))
+                    record_profile(display_names, dict(totals), dict(Counter(images.values())))
                 return followed, frozenset(authors), frozenset(names), len(images)
         raise SocialError("request-budget")

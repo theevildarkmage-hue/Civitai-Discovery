@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 32 |
-| Partial | 48 |
+| Passed | 33 |
+| Partial | 47 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -107,6 +107,10 @@ The next browser batch stopped a held profile activity import at its second page
 
 My Profile and Settings now use the same account content summary and refresh control. The responsive browser opened the fixed management page through an isolated interceptor, distinguished a never-read mirror from a confirmed empty result and refreshed both changed counts and a Daily Gallery that was already open. When the provider timed out, the view kept its saved exclusions and showed that the refresh failed. Another fixture owner did not see the prior owner's counts. Captures are under `artifacts/foundation/profile-content`.
 
+My Profile now shows exact saved reaction records with an accessible legend, a separate recent sample, four owner metrics, creator links and cached follower data. The UI distinguishes stale activity from a verified zero-reaction result that still has follows. Dark desktop and light tablet screenshots under `artifacts/foundation/profile-dashboard` cover those states. The chart is based on reaction records rather than artwork count. Dislike-only creators count as activity and do not become positive recommendations. Full historical tag coverage remains open.
+
+The creative fingerprint now saves normalized public upload history in core and resumes at its committed cursor. The built app replay used the pinned v3 fixture's 15 uploads and 100-work comparison sample. It matched the 6.7× tag signal and both model shares and fetched only one page when two new uploads arrived. A real browser reload over a new profile-service instance displayed the saved partial report without another provider read. The fixed public model-label request does not carry the Civitai grant. A missing label leaves the model version visible. Confirmed follow changes update both metrics immediately and survive an overlapping import. See `artifacts/foundation/profile-fingerprint` and ADR-0020.
+
 ## Continuation point
 
-Continue P01 and P03 with the pinned v3 `static/ui/profile.js` and `discovery/taste.py:summary,recent_work_summary,recent_model_weights`. Reuse core's committed activity and follower observations while restoring exact reaction records, creator summaries, empty and stale states, and creative signal explanations in the built app. A chart alone does not close P01. Preserve the approved positive-affinity decision in ADR-0013 and verify all previously shipped fields with the same isolated account corpus. Continue P04 and the still-partial D07 normalization/backfill separately. Hosted Supabase remains deferred.
+Continue P01 with historical reacted tags rather than treating the three-page tag sample as full history. The pinned v3 `taste.py:_store_page,_fetch_reacted_tags,summary,signal_tags` defines distinct-work counting, incremental known-tag reuse and the complete comparison behavior. Keep reacted-tag analysis distinct from the upload corpus and the opted-in follows/reactions summary. Preserve the approved positive-affinity decision in ADR-0013. Reuse the new profile report and prove opaque cursor resume, known-vs-missing tags, aged evidence, scope gates and full coverage through the built browser. Continue P04 and the still-partial D07 normalization/backfill separately. Hosted Supabase remains deferred.

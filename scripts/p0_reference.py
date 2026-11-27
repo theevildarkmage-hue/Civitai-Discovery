@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import sys
+import tempfile
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -19,7 +20,64 @@ TABS = {
 }
 
 
-def capture(source: Path, output: Path) -> None:
+def profile_fingerprint(source: Path) -> dict[str, object]:
+    """Ask the pinned summary/SQL code to render the shared 15-upload corpus."""
+    with tempfile.TemporaryDirectory(prefix="discovery-v3-profile-") as scratch:
+        previous = os.environ.get("CIVITAI_HISTORY_DATA_DIR")
+        os.environ["CIVITAI_HISTORY_DATA_DIR"] = scratch
+        sys.path.insert(0, str(source))
+        try:
+            legacy = importlib.import_module("discovery.taste")
+            store = legacy.TasteStore(Path(scratch) / "taste")
+            stamp = "2026-08-15T00:00:00Z"
+            with store.connect() as db:
+                db.execute(
+                    "INSERT INTO reacted_images "
+                    "(image_id,creator_id,creator_username,first_observed_at,last_observed_at) "
+                    "VALUES(200,336,'Legacy Alias',?,?)",
+                    (stamp, stamp),
+                )
+                db.execute("INSERT INTO reacted_reactions VALUES(200,'Heart')")
+                db.execute("INSERT INTO reacted_tags VALUES(200,2,'distinctive','fixture')")
+                db.executemany(
+                    "INSERT INTO tag_baseline VALUES(?,?,?)",
+                    [(1, "generic", 90), (2, "distinctive", 5)],
+                )
+                for ident in range(1, 16):
+                    db.execute(
+                        "INSERT INTO recent_posts VALUES(?,?)",
+                        (ident, f"2026-08-{ident:02d}T00:00:00Z"),
+                    )
+                    db.execute("INSERT INTO recent_post_tags VALUES(?,'generic')", (ident,))
+                    if ident <= 5:
+                        db.execute("INSERT INTO recent_post_tags VALUES(?,'distinctive')", (ident,))
+                    db.execute(
+                        "INSERT INTO recent_post_models VALUES(?,?)",
+                        (ident, 99 if ident <= 8 else 100),
+                    )
+                for version in (99, 100):
+                    db.execute(
+                        "INSERT INTO recent_model_names VALUES(?,?,?,?,?)",
+                        (version, version + 1000, f"Model {version}", f"Version {version}", stamp),
+                    )
+                for key, value in (
+                    ("baseline_images", 100),
+                    ("recent_work_complete", 1),
+                    ("recent_work_at", stamp),
+                    ("last_sync_at", stamp),
+                ):
+                    store._set_state(db, key, value)
+            result: dict[str, object] = store.summary()
+            return result
+        finally:
+            sys.path.remove(str(source))
+            if previous is None:
+                os.environ.pop("CIVITAI_HISTORY_DATA_DIR", None)
+            else:
+                os.environ["CIVITAI_HISTORY_DATA_DIR"] = previous
+
+
+def capture(source: Path, output: Path, *, include_fingerprint: bool = False) -> None:
     if source.resolve() != (Path.cwd() / "artifacts/p0/reference/source").resolve():
         raise ValueError("Run from repository root using the isolated reference export")
     output.mkdir(parents=True, exist_ok=True)
@@ -29,6 +87,7 @@ def capture(source: Path, output: Path) -> None:
     os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     harness = importlib.import_module("community_harness")
     fixtures = importlib.import_module("v2_visual_baseline")
+    profile = profile_fingerprint(source) if include_fingerprint else None
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -73,6 +132,11 @@ def capture(source: Path, output: Path) -> None:
                 expect(page.locator("#welcomeConnect")).to_be_visible()
                 page.screenshot(path=output / f"welcome-{width}.png")
                 fixtures.install_fixture(page, server.base)
+                if profile is not None:
+                    page.route(
+                        f"{server.base}/api/discovery/summary",
+                        lambda route: route.fulfill(json=profile),
+                    )
                 page.reload(wait_until="domcontentloaded")
                 expect(page.locator(".creator-card .image-button img[src]").first).to_be_visible()
                 for tab, scene in TABS.items():
@@ -85,6 +149,11 @@ def capture(source: Path, output: Path) -> None:
                         page.keyboard.press("Escape")
                         expect(page.locator("#filterPanel")).to_be_hidden()
                     page.screenshot(path=output / f"{scene}-{width}.png")
+                    if scene == "profile" and profile is not None:
+                        fingerprint = page.locator("#creativeFingerprint")
+                        expect(fingerprint).to_contain_text("Built from 15 images")
+                        expect(fingerprint).to_contain_text("Model 99")
+                        fingerprint.screenshot(path=output / f"fingerprint-{width}.png")
                     assert page.evaluate(
                         "document.documentElement.scrollWidth <= innerWidth + 1"
                     ), (scene, width)
@@ -134,6 +203,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--profile-fingerprint", action="store_true")
     args = parser.parse_args()
     inventory(args.source.resolve(), args.output.resolve())
-    capture(args.source.resolve(), args.output.resolve())
+    capture(
+        args.source.resolve(), args.output.resolve(), include_fingerprint=args.profile_fingerprint
+    )

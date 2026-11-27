@@ -156,11 +156,16 @@ def test_my_profile_imports_independently_and_analyzes_activity(
         page.get_by_role("button", name="Analyze recent work and tags").click()
         expect(page.get_by_text("Version 555", exact=False)).to_be_visible()
         expect(page.get_by_role("heading", name="Distinctive reactions")).to_be_visible()
+        expect(
+            page.get_by_role("heading", name="Recent reactions · 12 sampled works")
+        ).to_be_visible()
+        expect(page.get_by_text("luminous · 12 works · 100% of tagged sample")).to_be_visible()
         expect(page.get_by_text("6.0× baseline", exact=False)).to_have_count(0)
         expect(page.get_by_text("6× baseline", exact=False)).to_be_visible()
         page.get_by_role("button", name="Follow Aster", exact=True).click()
         expect(page.get_by_role("button", name="Unfollow Aster", exact=True)).to_be_visible()
         assert changed == [CREATOR]
+        expect(page.locator(".profile-metrics dd")).to_have_text(["12", "2", "1", "0"])
         follow_write = page.get_by_role("button", name="Unfollow Aster", exact=True)
         with page.expect_request(
             lambda r: "/api/app-profile?" in r.url and r.method == "PUT"
@@ -176,6 +181,7 @@ def test_my_profile_imports_independently_and_analyzes_activity(
             check.press("Enter")
         assert recovery.value.method == "GET"
         expect(page.get_by_role("button", name="Follow Aster", exact=True)).to_be_focused()
+        expect(page.locator(".profile-metrics dd")).to_have_text(["12", "1", "1", "1"])
         assert changed == [CREATOR, CREATOR]
         assert not errors
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")

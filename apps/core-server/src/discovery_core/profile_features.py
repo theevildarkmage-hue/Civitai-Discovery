@@ -1,16 +1,35 @@
 """Explicit, bounded analysis of the owner's recent artwork and reaction tags."""
 
+import sqlite3
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 from .archive import LEVELS
 from .civitai_gateway import bounded_int
-from .recommendations import Context, Sample, recent_weights, tag_names
-from .social_gateway import POSITIVE_REACTIONS, REACTIONS, SocialError, SocialGateway
+from .profile_evidence import SavedReport
+from .profile_summary import reaction_mix
+from .profile_uploads import (
+    ModelLabel,
+    ProfileUploads,
+    UploadSummary,
+    normalize_label,
+    normalize_upload,
+)
+from .recommendations import (
+    SAMPLE_SIZE,
+    Context,
+    Sample,
+    listing_page,
+    recent_signal_evidence,
+    recent_weights,
+    tag_names,
+)
+from .social_gateway import MAX_PAGES, POSITIVE_REACTIONS, REACTIONS, SocialError, SocialGateway
 
 
 @dataclass(frozen=True)
@@ -28,6 +47,7 @@ class AnalysisCheckpoint:
     expires: float
     reactions: Sample | None = None
     recent: Sample | None = None
+    uploads: UploadSummary | None = None
 
 
 def resumable_sample(sample: Sample, owner: int, *, recent: bool) -> Sample:
@@ -76,12 +96,14 @@ def resumable_sample(sample: Sample, owner: int, *, recent: bool) -> Sample:
 
 
 class ProfileFeatures:
-    def __init__(self, gateway: SocialGateway):
+    def __init__(self, gateway: SocialGateway, uploads: Path | None = None):
         self.gateway = gateway
+        self.uploads = ProfileUploads(uploads) if uploads is not None else None
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.job_cancel: threading.Event | None = None
         self.current: Evidence | None = None
+        self.last_load: tuple[int, str] | None = None
         self.checkpoint: AnalysisCheckpoint | None = None
         self.running: int | None = None
         self.running_scope: str | None = None
@@ -94,6 +116,19 @@ class ProfileFeatures:
     def status(self, owner: int, scope: str) -> dict[str, object]:
         with self.lock:
             existing = self.current
+            if (
+                self.uploads is not None
+                and (existing is None or (existing.owner, existing.scope) != (owner, scope))
+                and self.last_load != (owner, scope)
+            ):
+                self.last_load = (owner, scope)
+                try:
+                    saved = self.uploads.read_report(owner, scope)
+                except OSError, sqlite3.Error, SocialError, ValueError:
+                    saved = None
+                if saved:
+                    existing = Evidence(owner, scope, saved[0], saved[1].model_dump())
+                    self.current = existing
             checkpoint = self.checkpoint
             active = self.running == owner and self.running_scope == scope
             return {
@@ -140,7 +175,7 @@ class ProfileFeatures:
                 self.checkpoint = checkpoint
             self.phase = (
                 "baseline"
-                if checkpoint.recent is not None
+                if checkpoint.recent is not None or checkpoint.uploads is not None
                 else "recent"
                 if checkpoint.reactions is not None
                 else "reactions"
@@ -171,12 +206,111 @@ class ProfileFeatures:
                 self.job_cancel.set()
             if self.current is not None and self.current.owner == owner:
                 self.current = None
+            if self.last_load is not None and self.last_load[0] == owner:
+                self.last_load = None
             if self.failed == owner:
                 self.failed = None
             if self.stopped == owner:
                 self.stopped = None
             if self.checkpoint is not None and self.checkpoint.owner == owner:
                 self.checkpoint = None
+            if self.uploads is not None:
+                self.uploads.erase(owner)
+
+    def _archive_uploads(
+        self, archive: ProfileUploads, context: Context, mask: int, checkpoint: AnalysisCheckpoint
+    ) -> UploadSummary:
+        owner = context.owner
+
+        def authorize() -> None:
+            if not context.allowed() or context.stop.is_set():
+                raise SocialError("account-unavailable")
+
+        authorize()
+        with self.lock:
+            if context.stop.is_set() or self.checkpoint is not checkpoint:
+                raise SocialError("account-unavailable")
+            state = archive.begin(owner, mask)
+        finished = False
+        upload_deadline = min(context.deadline - 14, time.monotonic() + 75)
+        for _ in range(MAX_PAGES - state.pages):
+            query: dict[str, object] = {
+                "limit": SAMPLE_SIZE,
+                "period": "AllTime",
+                "sort": "Newest",
+                "include": ["tags"],
+                "userId": owner,
+                "publishedOnly": True,
+                "includeBaseModel": True,
+                "browsingLevel": mask,
+            }
+            if state.cursor is not None:
+                query["cursor"] = state.cursor
+            try:
+                rows, cursor = listing_page(
+                    self.gateway.taste_listing(
+                        query, owner, context.stop, upload_deadline, context.allowed
+                    )
+                )
+                normalized = [normalize_upload(row, owner, mask) for row in rows]
+                authorize()
+                with self.lock:
+                    if context.stop.is_set() or self.checkpoint is not checkpoint:
+                        raise SocialError("account-unavailable")
+                    state = archive.append(state, normalized, cursor)
+            except SocialError as error:
+                if str(error) in {"account-unavailable", "provider-busy"}:
+                    raise
+                authorize()
+                break
+            if state.cursor is None:
+                finished = True
+                break
+        authorize()
+        with self.lock:
+            if context.stop.is_set() or self.checkpoint is not checkpoint:
+                raise SocialError("account-unavailable")
+            result = archive.summary(owner, mask)
+            if result is None:
+                raise SocialError("snapshot-shape")
+            if not finished:
+                result = replace(result, covered=False)
+            checkpoint.uploads = result
+            self.phase = "baseline"
+            return result
+
+    def _model_labels(
+        self, archive: ProfileUploads, context: Context, versions: tuple[int, ...]
+    ) -> dict[int, ModelLabel]:
+        owner = context.owner
+        with self.lock:
+            if context.stop.is_set():
+                raise SocialError("account-unavailable")
+            self.phase = "models"
+            labels = archive.labels(owner, versions)
+        for version in versions:
+            if version in labels:
+                continue
+            try:
+                raw = self.gateway.public_model_version(
+                    version, owner, context.stop, context.deadline, context.allowed
+                )
+            except SocialError as error:
+                if context.stop.is_set() or not context.allowed():
+                    raise SocialError("account-unavailable") from error
+                if str(error) in {"provider-busy", "request-budget"}:
+                    break
+                continue
+            if (label := normalize_label(raw, version)) is None:
+                continue
+            if not context.allowed():
+                raise SocialError("account-unavailable")
+            with self.lock:
+                if context.stop.is_set():
+                    raise SocialError("account-unavailable")
+                archive.label(owner, version, label)
+                labels[version] = label
+        return labels
 
     def _analyze(
         self,
@@ -207,12 +341,15 @@ class ProfileFeatures:
             mask = sum(LEVELS[level] for level in ratings)
             reacted = checkpoint.reactions
             recent = checkpoint.recent
+            uploads = checkpoint.uploads
             if reacted is None:
                 reacted = resumable_sample(
                     context.sample(reactions=REACTIONS, browsingLevel=mask), owner, recent=False
                 )
                 advance("recent", reacted)
-            if recent is None:
+            if uploads is None and self.uploads is not None:
+                uploads = self._archive_uploads(self.uploads, context, mask, checkpoint)
+            if recent is None and uploads is None:
                 recent = resumable_sample(
                     context.sample(
                         userId=owner, publishedOnly=True, includeBaseModel=True, browsingLevel=mask
@@ -225,6 +362,7 @@ class ProfileFeatures:
             observed = 0
             baseline: Counter[str] = Counter()
             tags: Counter[str] = Counter()
+            recent_reactions: Counter[str] = Counter()
             eligible = 0
             unknown = False
             for row in general.rows:
@@ -238,16 +376,17 @@ class ProfileFeatures:
                 reactions = row.get("reactions")
                 if not isinstance(reactions, list) or len(reactions) > 32:
                     raise SocialError("reaction-shape")
-                matched = [
-                    item.get("reaction")
+                matched = {
+                    reaction
                     for item in reactions
                     if isinstance(item, dict)
                     and type(item.get("userId")) is int
                     and item["userId"] == owner
-                    and isinstance(item.get("reaction"), str)
-                ]
+                    and isinstance(reaction := item.get("reaction"), str)
+                }
                 if not matched:
                     raise SocialError("account-unavailable")
+                recent_reactions.update(matched)
                 if not all(name not in POSITIVE_REACTIONS for name in matched):
                     names = tag_names(row.get("tags"))
                     if names is None:
@@ -255,7 +394,8 @@ class ProfileFeatures:
                     else:
                         eligible += 1
                         tags.update(names - omitted_tags)
-            for row in recent.rows:
+            recent_rows = recent.rows if recent else ()
+            for row in recent_rows:
                 author = row.get("user")
                 if (
                     not isinstance(author, dict)
@@ -265,29 +405,84 @@ class ProfileFeatures:
                     raise SocialError("account-unavailable")
                 if row.get("tags") is None:
                     unknown = True
-            style, models = recent_weights(recent.rows, baseline, observed)
+            style, models = recent_weights(recent_rows, baseline, observed)
+            works = len(recent_rows)
+            history = None
+            labels: dict[int, ModelLabel] = {}
+            if uploads is not None:
+                works = uploads.count
+                strong = recent_signal_evidence(
+                    {
+                        name: count
+                        for name, count in uploads.tags.items()
+                        if name not in omitted_tags
+                    },
+                    works,
+                    baseline,
+                    observed,
+                )
+                style = {name: item.weight for name, item in strong.items()}
+                models = (
+                    {version: count / works for version, count in uploads.models.items()}
+                    if works
+                    else {}
+                )
+                unknown = unknown or bool(
+                    uploads.without_tags or not uploads.covered or uploads.clipped_tags
+                )
+                history = {
+                    "covered": uploads.covered,
+                    "oldest": uploads.oldest,
+                    "newest": uploads.newest,
+                    "tagged": works - uploads.without_tags,
+                    "distinctTags": len(uploads.tags.keys() - omitted_tags),
+                    "signals": [
+                        {
+                            "name": name,
+                            "images": item.images,
+                            "percent": item.percent,
+                            "lift": item.lift,
+                        }
+                        for name, item in sorted(
+                            strong.items(),
+                            key=lambda pair: (-pair[1].weight, -pair[1].images, pair[0]),
+                        )[:16]
+                    ],
+                }
+                if self.uploads is not None:
+                    labels = self._model_labels(self.uploads, context, tuple(uploads.models)[:8])
             lift = [
-                (name, round((count / eligible) / (baseline[name] / observed), 1))
+                (name, round((count / eligible) / (baseline[name] / observed), 1), count)
                 for name, count in tags.items()
-                if count >= 5
+                if count >= max(5, round(eligible * 0.005))
                 and baseline[name]
                 and eligible
                 and observed
                 and (count / eligible) / (baseline[name] / observed) > 1.2
             ]
-            lift.sort(key=lambda row: (-row[1], row[0]))
-            data = {
+            lift.sort(key=lambda row: (-row[1], -row[2], row[0]))
+            data: dict[str, object] = {
                 "reactionSample": eligible,
                 "baselineSample": observed,
-                "recentWorks": len(recent.rows),
-                "partial": unknown or reacted.clipped or recent.clipped or general.clipped,
+                "recentWorks": works,
+                "uploadHistory": history,
+                "recentReactedWorks": len(reacted.rows),
+                "recentReactionMix": reaction_mix(recent_reactions),
+                "distinctTags": len(tags),
+                "partial": unknown
+                or reacted.clipped
+                or bool(recent and recent.clipped)
+                or general.clipped,
                 "topTags": [
-                    {"name": name, "images": count}
+                    {"name": name, "images": count, "percent": round(100 * count / eligible, 1)}
                     for name, count in sorted(
                         tags.items(), key=lambda entry: (-entry[1], entry[0])
                     )[:16]
                 ],
-                "distinctiveTags": [{"name": name, "lift": weight} for name, weight in lift[:16]],
+                "distinctiveTags": [
+                    {"name": name, "lift": weight, "images": count}
+                    for name, weight, count in lift[:16]
+                ],
                 "styleTags": [
                     {"name": name, "weight": round(weight, 2)}
                     for name, weight in sorted(
@@ -296,7 +491,14 @@ class ProfileFeatures:
                     if name not in omitted_tags
                 ][:16],
                 "models": [
-                    {"version": number, "percent": round(100 * value, 1)}
+                    {
+                        "version": number,
+                        "percent": round(100 * value, 1),
+                        "images": uploads.models[number] if uploads else round(works * value),
+                        "model": labels[number].model if number in labels else None,
+                        "modelName": labels[number].model_name if number in labels else None,
+                        "versionName": labels[number].version_name if number in labels else None,
+                    }
                     for number, value in sorted(
                         models.items(), key=lambda entry: (-entry[1], entry[0])
                     )[:16]
@@ -307,9 +509,15 @@ class ProfileFeatures:
                 raise SocialError("account-unavailable")
             with self.lock:
                 if not cancel.is_set():
-                    self.current = Evidence(owner, scope, int(time.time()), data)
+                    completed = int(time.time())
+                    if self.uploads is not None:
+                        self.uploads.save_report(
+                            owner, scope, completed, SavedReport.model_validate(data)
+                        )
+                    self.current = Evidence(owner, scope, completed, data)
+                    self.last_load = (owner, scope)
                     self.checkpoint = None
-        except (SocialError, OSError, ValueError) as error:
+        except (SocialError, OSError, ValueError, sqlite3.Error) as error:
             delay = max(3.0, error.retry) if isinstance(error, SocialError) else 3.0
             with self.lock:
                 if not cancel.is_set():

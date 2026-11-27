@@ -1426,7 +1426,7 @@ def main() -> None:
         followers = FollowerCounts(args.data_dir / "creator-followers.sqlite")
         recommendations = Recommendations(gallery, social_wire, followers)
         content = ContentMirror(args.data_dir, social_wire)
-        profile = ProfileFeatures(social_wire)
+        profile = ProfileFeatures(social_wire, args.data_dir / "profile-uploads.sqlite")
         history = TimeMachineJobs(
             TimeMachine(args.data_dir / "creator-history.sqlite"),
             social_wire,

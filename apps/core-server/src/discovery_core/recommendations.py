@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal
@@ -220,6 +220,38 @@ class Context:
         return result
 
 
+@dataclass(frozen=True)
+class RecentSignal:
+    images: int
+    percent: float
+    lift: float | None
+    weight: float
+
+
+def recent_signal_evidence(
+    support: Mapping[str, int],
+    total: int,
+    baseline: Mapping[str, int],
+    sampled: int,
+) -> dict[str, RecentSignal]:
+    if not total:
+        return {}
+    result = {}
+    for name, count in support.items():
+        if count < max(3, math.ceil(total * 0.10)):
+            continue
+        proportion = count / total
+        baseline_count = baseline.get(name, 0)
+        lift = proportion * sampled / baseline_count if sampled and baseline_count else None
+        if lift is not None and lift < 1.5:
+            continue
+        weight = proportion * min(3, 1 + math.log2(lift)) if lift else proportion
+        result[name] = RecentSignal(
+            count, round(100 * proportion, 1), round(lift, 1) if lift else None, weight
+        )
+    return result
+
+
 def recent_weights(
     works: Sequence[dict[str, object]],
     baseline: Counter[str],
@@ -236,19 +268,11 @@ def recent_weights(
             )
     if not works:
         return {}, {}
-    result: dict[str, float] = {}
-    for name, count in support.items():
-        if count < max(3, math.ceil(len(works) * 0.10)):
-            continue
-        proportion = count / len(works)
-        if sampled and baseline.get(name):
-            lift = proportion * sampled / baseline[name]
-            if lift < 1.5:
-                continue
-            result[name] = proportion * min(3, 1 + math.log2(lift))
-        else:
-            result[name] = proportion
-    return result, {ident: count / len(works) for ident, count in model_support.items()}
+    evidence = recent_signal_evidence(support, len(works), baseline, sampled)
+    return (
+        {name: item.weight for name, item in evidence.items()},
+        {ident: count / len(works) for ident, count in model_support.items()},
+    )
 
 
 def prepare_candidates(

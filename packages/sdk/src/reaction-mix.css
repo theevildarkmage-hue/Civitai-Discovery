@@ -1,0 +1,59 @@
+.reaction-mix {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+}
+
+.reaction-mix-ring {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  width: 8rem;
+  max-width: 100%;
+}
+
+.reaction-mix-ring > * {
+  grid-area: 1 / 1;
+}
+
+.reaction-mix-ring > svg {
+  width: 100%;
+}
+
+.reaction-mix-ring > div {
+  display: grid;
+  text-align: center;
+}
+
+.reaction-mix-ring strong {
+  font-size: clamp(1rem, 3vw, 1.3rem);
+}
+
+.reaction-mix-ring span {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.reaction-mix-track {
+  opacity: 0.2;
+}
+
+.reaction-mix ul {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reaction-mix li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.reaction-mix li svg {
+  flex: 0 0 0.85rem;
+  width: 0.85rem;
+}
