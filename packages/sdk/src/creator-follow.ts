@@ -16,6 +16,7 @@ export function creatorFollowControl(
   name: string,
   invoke: (desired?: boolean) => Promise<{ following: boolean | null }>,
   announce: (message: string) => void,
+  onState?: (following: boolean | null | undefined) => void,
 ) {
   let group = groups.get(scope);
   if (!group) {
@@ -56,6 +57,7 @@ export function creatorFollowControl(
     if (typeof shown === "boolean")
       button.setAttribute("aria-pressed", String(shown));
     else button.removeAttribute("aria-pressed");
+    onState?.(shown);
     return button.isConnected;
   }
 

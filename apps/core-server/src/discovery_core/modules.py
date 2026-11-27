@@ -43,7 +43,12 @@ from .media_availability import MissingArtwork
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
 from .profile_features import ProfileFeatures
-from .profile_summary import WORTH_FOLLOWING, profile_summary, worth_creators
+from .profile_summary import (
+    WORTH_FOLLOWING,
+    gallery_reaction_badges,
+    profile_summary,
+    worth_creators,
+)
 from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
 from .social_gateway import SocialError
 from .social_snapshots import SocialSnapshots
@@ -280,26 +285,33 @@ class ModuleRegistry:
         core = self.settings.read().core
         return core.high_volume_threshold if core.hide_high_volume_creators else None
 
+    def _community_package(self, app: str) -> ModulePackage:
+        package = self.packages.get(app)
+        if (
+            package is None
+            or not self._enabled(app)
+            or "community.read" not in package.permissions
+            or not any(block.kind == "community" for block in package.screen)
+        ):
+            raise ModuleUnavailable("Community is unavailable.")
+        return package
+
+    def _community_owner(self, viewer: SessionState) -> int:
+        if not viewer.authenticated or viewer.owner_id is None:
+            raise CommunityError("reconnect")
+        if viewer.cloud != "online" or self.community is None:
+            raise CommunityError("unavailable")
+        return viewer.owner_id
+
     def _community_scope(self, app: str, viewer: SessionState) -> CommunityScope:
         with self.lock:
-            package = self.packages.get(app)
-            if (
-                package is None
-                or not self._enabled(app)
-                or "community.read" not in package.permissions
-            ):
-                raise ModuleUnavailable("Community is unavailable.")
+            package = self._community_package(app)
+            owner = self._community_owner(viewer)
             blocks = [block for block in package.screen if block.kind == "community"]
-            if not blocks:
-                raise ModuleUnavailable("Community is unavailable.")
-            if viewer.owner_id is None:
-                raise CommunityError("reconnect")
-            if viewer.cloud != "online" or self.community is None:
-                raise CommunityError("unavailable")
             audience, policy = self._audience(viewer)
             return CommunityScope(
                 app,
-                viewer.owner_id,
+                owner,
                 self._approval(package),
                 policy,
                 frozenset(LEVELS[rating] for rating in self.settings.read().core.preview_ratings),
@@ -468,6 +480,45 @@ class ModuleRegistry:
                 }
                 for row in cards
             ]
+        return result
+
+    def _decorate_gallery(
+        self,
+        app: str,
+        viewer: SessionState | None,
+        gallery: ArchiveGallery,
+        window: GalleryWindow,
+        ratings: tuple[str, ...],
+        result: dict[str, object],
+    ) -> dict[str, object]:
+        result = self._decorate_seen(app, viewer, result)
+        cards = result.get("cards")
+        if (
+            isinstance(cards, list)
+            and cards
+            and viewer is not None
+            and viewer.authenticated
+            and viewer.owner_id is not None
+            and self.social is not None
+            and "gallery.personal" in self.packages[app].permissions
+            and any(
+                block.kind == "gallery" and block.personal_views
+                for block in self.packages[app].screen
+            )
+        ):
+            snapshot, status = self.social.read(viewer.owner_id)
+            if snapshot is not None and status["state"] == "ready":
+                targets = gallery.visible_card_targets(
+                    window.resolved(result), ratings, tuple(int(row["id"]) for row in cards)
+                )
+                counts = gallery_reaction_badges(snapshot, targets)
+                if counts:
+                    result["cards"] = [
+                        {**row, "frequentReactions": counts[row["id"]]}
+                        if row["id"] in counts
+                        else row
+                        for row in cards
+                    ]
         return result
 
     def _history_for(
@@ -1196,9 +1247,12 @@ class ModuleRegistry:
                 else None
             )
             if view is None:
-                return self._decorate_seen(
+                return self._decorate_gallery(
                     app,
                     viewer,
+                    gallery,
+                    window,
+                    ratings,
                     {
                         **self._browse_gallery(
                             app,
@@ -1226,8 +1280,13 @@ class ModuleRegistry:
                     raise ModuleUnavailable("Recommendations are unavailable.")
                 result = gallery.popular(window, ratings, offset, media, metadata_only=True)
                 if snap is None:
-                    return self._decorate_seen(
-                        app, viewer, {**result, "personal": status, "content": content}
+                    return self._decorate_gallery(
+                        app,
+                        viewer,
+                        gallery,
+                        window,
+                        ratings,
+                        {**result, "personal": status, "content": content},
                     )
                 scope = Scope(
                     app,
@@ -1244,9 +1303,12 @@ class ModuleRegistry:
                 except RecommendationOutdated as error:
                     raise GalleryOutdated("Prepared recommendations changed.") from error
                 counts = recommendation.pop("counts")
-                return self._decorate_seen(
+                return self._decorate_gallery(
                     app,
                     viewer,
+                    gallery,
+                    window,
+                    ratings,
                     {
                         **result,
                         "cards": cards,
@@ -1277,8 +1339,13 @@ class ModuleRegistry:
                 preserve_order,
                 page_order,
             )
-            return self._decorate_seen(
-                app, viewer, {**result, "personal": status, "content": content}
+            return self._decorate_gallery(
+                app,
+                viewer,
+                gallery,
+                window,
+                ratings,
+                {**result, "personal": status, "content": content},
             )
 
     def gallery_action(
@@ -1372,6 +1439,15 @@ class ModuleRegistry:
         with self.lock:
             located = target(viewer)
             approval = self._approval(self.packages[app])
+            social = self.social
+            saved_generation = (
+                social.read(owner)[1]["generation"]
+                if social is not None
+                and isinstance(window, GalleryWindow)
+                and located.creator is not None
+                and (command is None or command.kind == "follow")
+                else None
+            )
 
         def allowed() -> bool:
             current = fresh()
@@ -1391,6 +1467,17 @@ class ModuleRegistry:
         )
         if not allowed():
             raise ModuleUnavailable("Account actions are unavailable.")
+        if (
+            social is not None
+            and located.creator is not None
+            and isinstance(saved_generation, str)
+            and isinstance(observed := result.get("following"), bool)
+        ):
+            try:
+                social.apply_confirmed_follow(owner, saved_generation, located.creator, observed)
+            except OSError, SocialError:
+                # A saved activity update cannot turn a confirmed provider action into a retry.
+                pass
         return result
 
     def _scoped_card_menu(
@@ -1883,11 +1970,20 @@ class ModuleRegistry:
                     return url, str(media)
             raise ModuleUnavailable("App media is unavailable.")
 
-    def status(self) -> dict[str, object]:
+    def status(self, viewer: SessionState | None = None) -> dict[str, object]:
         with self.lock:
             safe = self.recovery.load().safe_mode
+            community_ready = False
+            if viewer is not None:
+                try:
+                    self._community_package("community")
+                    self._community_owner(viewer)
+                    community_ready = True
+                except ModuleUnavailable, CommunityError:
+                    pass
             return {
                 "safeMode": safe,
+                "communityReady": community_ready,
                 "optional": [
                     {
                         "id": spec.id,

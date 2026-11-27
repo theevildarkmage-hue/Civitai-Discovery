@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 53 |
-| Partial | 28 |
+| Passed | 56 |
+| Partial | 25 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -133,6 +133,8 @@ An encountered creator now moves later only in a newly opened order. The built b
 
 Daily Gallery now retains its media preference across browser contexts and local-server restart. The searchable model chooser preserves selected labels and explicitly rejects a 21st model. A held startup preference response no longer resets the date or Chicago period the user entered. The built browser aborted an earlier first-page read on a new date or when leaving and did not write viewing history. The synthetic 30,000-work selected day took the same 15,071,000 SQLite instructions, rounded to the nearest reported thousand, in 31,000- and 1,030,000-row archives. Fresh warm p95 was 303 and 291 ms, and pinned-page warm p95 was 4.56 and 4.07 ms respectively. Inspected evidence is under `artifacts/foundation/filter-preferences` and `artifacts/foundation/gallery-startup`. The isolated browser recapture matched all eight references. The pinned seven-creator matrix also matched Followed First and New to You across four signal states. See [ADR-0032](../decisions/ADR-0032-gallery-display-and-startup.md).
 
+At workspace startup, saved appearance is applied before routing. A ready, approved Community opens first on a fresh tab, a valid saved tab wins, and Safe Mode takes precedence over an optional view. During enrollment, dismissing an OAuth error returns to the waiting state without unlocking private routes. The shared gallery card shows a five-work creator heart separately from the ten-work Worth Following dashboard. The same five named creators matched pinned v3's boundary decisions. A confirmed Daily follow updates the dashboard, while Time Machine keeps its existing reversible walk. Emerging uses the pinned fresh under-1,000 rule, not older retired tuning modes. Inspected responsive captures are under `artifacts/foundation/workspace-startup`, `artifacts/foundation/familiarity`, and `artifacts/p7/recommendations`. The final production bundle passed all 312 tests and an isolated recapture matched all eight references. See [ADR-0033](../decisions/ADR-0033-workspace-startup-and-familiarity.md).
+
 ## Continuation point
 
-Promote the A04, R07 and R10 candidate only after checking its diff against this checkpoint. The isolated combined work is under `artifacts/foundation/a04-draft`. Verify settings-before-route, Safe Mode, Community readiness and saved tabs with the actual local app. Keep the 5-work card heart distinct from the 10-work dashboard rule. Reverify the complete gate and visual references. Next, close the recommendation coverage and pinning gaps against the pinned tag-preparation and ranking fixtures. P7 and broader P8 migration remain open. Hosted Supabase remains deferred.
+Finish the isolated R08 tag preparation checkpoint under `artifacts/foundation/r08-draft`, using the independently validated strict transport, durable outcomes and browser retry/restart. Include the exact pinned v3 numerical scorer and lane fixtures without claiming full R04/R05/R06/R09 coverage from them alone. Continue the A06 candidate under `artifacts/foundation/a06-draft` and verify local HTTPS origin sharing without delegating any session. P7, broader P8 migration, physical LAN and distribution remain open. Hosted Supabase remains deferred.

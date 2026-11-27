@@ -129,6 +129,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.artist-name-line:has(.artist-familiarity:not([hidden])) {
+  display: flex;
+  align-items: baseline;
+}
+
+.artist-familiarity:not([hidden]) {
+  margin-inline-start: 0.35rem;
+  color: #f5b6ff;
+  text-shadow: 0 0 0.22rem #241136;
+}
 .artist-identity small {
   color: #e0d7ed;
   font-size: 0.72rem;

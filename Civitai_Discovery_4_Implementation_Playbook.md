@@ -213,6 +213,8 @@ For scroll restoration, reopen the same local module scope under current authori
 
 Verify installation-scoped gallery display preferences with two browser contexts and a server restart. Initialize saved preferences before projecting, preserve a user's in-progress date selection, and cancel displaced reads without writing viewing history. Measure selected-day SQL work on the same day inside differently sized synthetic archives. Keep those startup observations separate from the P9 packaging and resource gates. See ADR-0032 and parity rows D09, D10 and D14.
 
+Test startup with delayed settings, a ready or declined Community app, restored tabs, Safe Mode and a dismissible OAuth error while enrollment remains pending. For gallery familiarity, replay the distinct card and dashboard thresholds. Preserve scoped follow reversal in Time Machine and update the shared owner snapshot only after the appropriate confirmed action. See ADR-0033 and parity rows A04, R07 and R10.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

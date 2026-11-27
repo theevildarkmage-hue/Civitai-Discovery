@@ -1,6 +1,12 @@
-import { buildNavigation, isPageId, pages, type PageId } from "./navigation";
+import {
+  buildNavigation,
+  isPageId,
+  pages,
+  startupDestination,
+  type PageId,
+} from "./navigation";
 import { createDataPanel } from "./data";
-import { createAppPanel } from "./apps";
+import { createAppPanel, type Registry } from "./apps";
 import { RequestError } from "./request-error";
 import { clearGallerySelections } from "./gallery-session";
 import { beginReadingSession } from "./reading-session";
@@ -354,6 +360,8 @@ const accountToggle = element<HTMLButtonElement>("account-toggle");
 const accountDropdown = element("account-dropdown");
 const accountAvatar = element<HTMLImageElement>("account-avatar");
 const signInMessage = element("sign-in-message");
+const dismissSignInError = element<HTMLButtonElement>("dismiss-sign-in-error");
+let signInContext = "";
 const offlineCloud = element("offline-cloud");
 const retrySeconds = [36, 66, 126, 306, 906];
 
@@ -429,8 +437,29 @@ function updateWorkspaceConnection(state: Bootstrap): void {
         : "Local workspace";
 }
 
+function setSignInMessage(message: string, error = false): void {
+  signInMessage.textContent = message;
+  dismissSignInError.hidden = !error;
+}
+
+dismissSignInError.addEventListener("click", () => {
+  setSignInMessage(signInContext);
+  const here = new URL(location.href);
+  if (here.searchParams.get("signin") === "failed") {
+    here.searchParams.delete("signin");
+    history.replaceState(history.state, "", here);
+  }
+  if (!signIn.hidden) signIn.focus();
+  else if (!cancelSignIn.hidden) cancelSignIn.focus();
+});
+
 async function startSignIn() {
   signIn.disabled = true;
+  setSignInMessage(
+    signIn.textContent === "Continue enrollment"
+      ? "Opening Civitai to confirm enrollment\u2026"
+      : "Opening Civitai sign-in\u2026",
+  );
   try {
     const result = await fetch("/api/auth/start", {
       method: "POST",
@@ -449,8 +478,10 @@ async function startSignIn() {
     }
     location.assign(destination.href);
   } catch (error) {
-    signInMessage.textContent =
-      error instanceof Error ? error.message : "Sign-in could not start.";
+    setSignInMessage(
+      error instanceof Error ? error.message : "Sign-in could not start.",
+      true,
+    );
     signIn.disabled = false;
   }
 }
@@ -497,6 +528,11 @@ async function boot(): Promise<void> {
       bootstrap.authenticated,
     );
     if (bootstrap.authenticated === true) {
+      const [preferences, registry] = await Promise.all([
+        request<Settings>("/api/settings").catch(() => undefined),
+        request<Registry>("/api/apps").catch(() => undefined),
+      ]);
+      if (preferences) applyPreferences(preferences);
       history.scrollRestoration = "manual";
       account.hidden = false;
       element("account-name").textContent =
@@ -505,7 +541,7 @@ async function boot(): Promise<void> {
         Array.from(bootstrap.account?.name?.trim() ?? "")[0]?.toUpperCase() ??
         "?";
       if (bootstrap.account?.avatar) accountAvatar.src = "/api/account/avatar";
-      mountWorkspace();
+      mountWorkspace(registry);
       updateWorkspaceConnection(bootstrap);
       signOut.hidden = !bootstrap.identityConfigured;
       offlineCloud.hidden = bootstrap.cloud !== "unavailable";
@@ -520,33 +556,35 @@ async function boot(): Promise<void> {
       ].includes(bootstrap.blocked);
       const wasRejected =
         new URLSearchParams(location.search).get("signin") === "failed";
-      if (wasRejected)
-        signInMessage.textContent = "Sign-in did not complete. Try again.";
-      else if (bootstrap.blocked === "civitai-unavailable")
-        signInMessage.textContent =
+      if (bootstrap.blocked === "civitai-unavailable")
+        signInContext =
           "Civitai is unavailable. Local features require a connection.";
       else if (bootstrap.blocked === "verification-required")
-        signInMessage.textContent =
+        signInContext =
           "Your verification expired or was revoked. Sign in again.";
       else if (bootstrap.blocked === "enrollment-pending") {
         signIn.hidden = true;
         showEnrollmentStep();
-        signInMessage.textContent =
+        signInContext =
           "Signed in with Civitai. Discovery enrollment is temporarily unavailable. We’ll retry automatically. Your workspace will open after enrollment is verified.";
       } else if (bootstrap.blocked === "enrollment-ready") {
         showEnrollmentStep();
         signIn.textContent = "Continue enrollment";
-        signInMessage.textContent =
+        signInContext =
           "Civitai sign-in succeeded. Discovery is available again and needs fresh Civitai confirmation to finish enrollment.";
-        void startSignIn();
       } else if (bootstrap.blocked === "enrollment-disabled") {
         signIn.hidden = true;
         showEnrollmentStep();
-        signInMessage.textContent =
+        signInContext =
           "Signed in with Civitai. Supabase enrollment is disabled in this local preview. The workspace stays locked until enrollment is verified.";
       } else if (!bootstrap.identityConfigured)
-        signInMessage.textContent =
-          "The installer has not configured Civitai sign-in.";
+        signInContext = "The installer has not configured Civitai sign-in.";
+      if (wasRejected)
+        setSignInMessage("Sign-in did not complete. Try again.", true);
+      else {
+        setSignInMessage(signInContext);
+        if (bootstrap.blocked === "enrollment-ready") void startSignIn();
+      }
     }
     retryAvailability(bootstrap);
   } catch {
@@ -564,7 +602,7 @@ function showEnrollmentStep(): void {
     "Your settings and private apps stay locked until Discovery verifies enrollment.";
 }
 
-function mountWorkspace(): void {
+function mountWorkspace(registry?: Registry): void {
   const openData = createDataPanel(request);
   document.body.classList.add("authenticated-workspace");
   let activePage: PageId = "overview";
@@ -634,7 +672,12 @@ function mountWorkspace(): void {
         diagnostics: () => open("diagnostics", true),
       }),
   );
-  function open(active: PageId, focus: boolean, app?: string): void {
+  function open(
+    active: PageId,
+    focus: boolean,
+    app?: string,
+    startup = false,
+  ): void {
     apps.capture();
     setAccountOpen(false);
     if (active !== "apps") apps.leave();
@@ -654,7 +697,7 @@ function mountWorkspace(): void {
     else if (active === "data") openData();
     else if (active === "diagnostics") void loadDiagnostics();
     else if (active === "apps") {
-      if (app) void apps.open(app);
+      if (app) void apps.open(app, !startup);
       else apps.load();
     }
   }
@@ -669,23 +712,14 @@ function mountWorkspace(): void {
   }
   const initial = sessionStorage.getItem("discovery-page") ?? "";
   const initialApp = sessionStorage.getItem("discovery-app") ?? "";
-  open(
-    isPageId(initial) ? initial : "overview",
-    false,
-    initial === "apps" && /^[a-z][a-z0-9-]{2,39}$/.test(initialApp)
-      ? initialApp
-      : undefined,
-  );
-  void apps.refresh().catch(() => undefined);
+  const start = startupDestination(initial, initialApp, registry);
+  open(start.page, false, start.app, true);
+  if (start.page !== "apps" || start.app)
+    void apps.refresh(registry).catch(() => undefined);
   window.addEventListener(
     "discovery-registry-change",
     () => void apps.refresh().catch(() => undefined),
   );
-  if (initial !== "settings") {
-    void request<Settings>("/api/settings")
-      .then(applyPreferences)
-      .catch(() => undefined);
-  }
 }
 
 void boot();

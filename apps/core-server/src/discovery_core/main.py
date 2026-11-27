@@ -408,9 +408,12 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         }
 
     @app.get("/api/apps")
-    def apps() -> dict[str, object]:
+    def apps(request: Request) -> dict[str, object]:
         if services.modules is not None:
-            return {**services.modules.status(), "packageManagement": services.packages is not None}
+            return {
+                **services.modules.status(request.state.discovery_viewer),
+                "packageManagement": services.packages is not None,
+            }
         return {"optional": [], "safeMode": services.recovery.load().safe_mode}
 
     @app.get("/api/packages")
@@ -447,7 +450,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(
                 status_code=409, detail="App is unavailable or the operation was not granted."
             ) from None
-        return await run_in_threadpool(apps)
+        return await run_in_threadpool(apps, request)
 
     @app.get("/api/app-screen")
     def app_screen(request: Request, app_id: str) -> dict[str, object]:

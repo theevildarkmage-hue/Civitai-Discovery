@@ -6,6 +6,7 @@ from typing import TypedDict
 from .social_snapshots import SocialSnapshot
 
 WORTH_FOLLOWING = 10
+GALLERY_HEART = 5
 MAX_CREATORS = 20
 REACTION_ORDER = ("Like", "Heart", "Laugh", "Cry", "Dislike")
 
@@ -21,6 +22,28 @@ class CreatorRow(TypedDict):
     name: str
     images: int
     following: bool
+
+
+def gallery_reaction_badges(
+    snapshot: SocialSnapshot, targets: tuple[tuple[int, str, int | None], ...]
+) -> dict[int, int]:
+    # Legacy archives can lack creator IDs. Resolve only one unambiguous alias
+    # from this owner's completed activity, never over a conflicting known ID.
+    wanted = {name.casefold() for _, name, ident in targets if ident is None}
+    aliases: dict[str, int | None] = {}
+    for ident, name in snapshot.creator_names.items():
+        key = name.casefold()
+        if key in wanted:
+            aliases[key] = None if key in aliases else ident
+    result = {}
+    for artwork, name, observed_id in targets:
+        creator = observed_id if observed_id is not None else aliases.get(name.casefold())
+        if creator is None or creator == snapshot.owner or creator in snapshot.followed:
+            continue
+        count = snapshot.reaction_counts.get(creator, 0)
+        if count >= GALLERY_HEART:
+            result[artwork] = count
+    return result
 
 
 def reaction_mix(counts: Mapping[str, int]) -> list[MixRow]:

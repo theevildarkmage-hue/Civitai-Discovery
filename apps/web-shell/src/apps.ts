@@ -48,9 +48,10 @@ import { renderProfile } from "./profile";
 import { renderCommunity } from "./community";
 import { createPackagePanel } from "./packages";
 
-type Registry = {
+export type Registry = {
   optional: AppRow[];
   safeMode: boolean;
+  communityReady?: boolean;
   rejected?: number;
   packageManagement?: boolean;
 };
@@ -126,7 +127,8 @@ const permissionLabels: Record<string, string> = {
     "List your image collections and save artwork when you choose",
   "artwork.hide-creator": "Hide an artist on Civitai only when you confirm",
   "artwork.reactions.read": "Show your reaction state on eligible artwork",
-  "gallery.personal": "Use your saved follows and reactions to rank artists",
+  "gallery.personal":
+    "Use your saved follows and reactions to rank artists and explain matches",
   "archive.gallery": "Browse allowed creators in the daily archive",
   "archive.build":
     "Collect or rebuild selected archive periods when you choose",
@@ -168,9 +170,9 @@ export function createAppPanel(
   addCaptureControls: (section: HTMLElement) => void,
 ): {
   load: () => void;
-  open: (id: string) => Promise<void>;
+  open: (id: string, focus?: boolean) => Promise<void>;
   leave: () => void;
-  refresh: () => Promise<void>;
+  refresh: (snapshot?: Registry) => Promise<void>;
   capture: () => void;
 } {
   const list = document.getElementById("installed-apps")!;
@@ -205,8 +207,8 @@ export function createAppPanel(
     saveGallery(false);
     saveHistory(false);
   });
-  async function refreshRegistry(): Promise<void> {
-    const status = await request<Registry>("/api/apps");
+  async function refreshRegistry(snapshot?: Registry): Promise<void> {
+    const status = snapshot ?? (await request<Registry>("/api/apps"));
     if (document.getElementById("apps")?.hidden || !surface.hidden) {
       changed(
         status.safeMode ? [] : status.optional.filter((row) => row.enabled),
@@ -495,7 +497,7 @@ export function createAppPanel(
     }
   }
 
-  async function open(id: string): Promise<void> {
+  async function open(id: string, focus = true): Promise<void> {
     saveGallery();
     saveHistory();
     const current = ++generation;
@@ -742,7 +744,7 @@ export function createAppPanel(
         surface.append(section);
       }
       surface.tabIndex = -1;
-      surface.focus();
+      if (focus) surface.focus();
     } catch {
       if (current !== generation) return;
       feedback.textContent = "This app is no longer available.";

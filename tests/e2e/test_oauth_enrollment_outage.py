@@ -71,6 +71,14 @@ def test_first_civitai_login_stays_pending_then_resumes_enrollment(
         assert httpx.get(app.url + "/api/bootstrap", trust_env=False).json()["blocked"] == ""
         assert ACCESS not in page.content() and REFRESH not in page.content()
         page.screenshot(path=artifact / f"pending-{width}.png")
+        page.goto(app.url + "/?signin=failed")
+        expect(page.get_by_role("heading", name="Waiting for Discovery enrollment")).to_be_visible()
+        dismiss = page.get_by_role("button", name="Dismiss sign-in error")
+        expect(dismiss).to_be_visible()
+        dismiss.click()
+        expect(page.get_by_text("Signed in with Civitai.", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="Sign out")).to_be_focused()
+        assert page.context.request.get(app.url + "/api/settings").status == 401
         retry_count = fake.edge_operations.count("identityChallenge")
         fake.clock += 36
         page.clock.fast_forward(36_001)

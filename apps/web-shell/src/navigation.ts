@@ -13,6 +13,39 @@ export function isPageId(value: string): value is PageId {
   return pages.some((page) => page.id === value);
 }
 
+export function startupDestination(
+  page: string,
+  app: string,
+  registry?: {
+    safeMode: boolean;
+    communityReady?: boolean;
+    optional: readonly { id: string; enabled: boolean }[];
+  },
+): { page: PageId; app?: string } {
+  const saved = isPageId(page) ? page : undefined;
+  if (registry?.safeMode)
+    return {
+      page:
+        saved && saved !== "overview" && !(saved === "apps" && app)
+          ? saved
+          : "diagnostics",
+    };
+  const enabled = (id: string) =>
+    registry?.optional.some((row) => row.id === id && row.enabled) === true;
+  const community = enabled("community") && registry?.communityReady === true;
+  if (saved && saved !== "apps") return { page: saved };
+  if (saved === "apps" && !app) return { page: saved };
+  if (saved === "apps" && enabled(app) && (app !== "community" || community))
+    return { page: "apps", app };
+  if (community) return { page: "apps", app: "community" };
+  if (
+    enabled("daily-gallery") &&
+    (enabled("community") || (saved === "apps" && app === "community"))
+  )
+    return { page: "apps", app: "daily-gallery" };
+  return { page: saved === "apps" ? "apps" : "overview" };
+}
+
 export function buildNavigation(
   nav: HTMLElement,
   onSelect: (id: PageId) => void,

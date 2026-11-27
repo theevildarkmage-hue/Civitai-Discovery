@@ -35,6 +35,7 @@ export type ArtistArtwork = Artwork & {
   seen?: boolean;
   seenArtwork?: boolean;
   indicator?: { label: string; reasons: string[] };
+  frequentReactions?: number;
 };
 export type ArtworkDestination = "newer" | "older" | number;
 export type ArtworkSelection =
@@ -318,7 +319,15 @@ export function renderArtworkCard(
   const followers = element("small");
   followers.hidden = true;
   const subtitle = element("small");
-  byline.append(element("strong", card.creator), dateLine, subtitle, followers);
+  const creatorName = element("strong", card.creator);
+  const nameLine = element("span");
+  nameLine.className = "artist-name-line";
+  const familiarity = element("span", "\u2665");
+  familiarity.className = "artist-familiarity";
+  familiarity.setAttribute("aria-hidden", "true");
+  familiarity.hidden = true;
+  nameLine.append(creatorName, familiarity);
+  byline.append(nameLine, dateLine, subtitle, followers);
   if (options.avatar) {
     const picture = element("img");
     const source = localMedia(options.avatar);
@@ -359,6 +368,7 @@ export function renderArtworkCard(
   external.rel = "noopener noreferrer";
   footer.append(position, external);
   let displayed = card;
+  let following: boolean | null | undefined;
   const askFollow = options.follow;
   const primaryFollow = askFollow
     ? creatorFollowControl(
@@ -368,6 +378,10 @@ export function renderArtworkCard(
         (message) => {
           reactionStatus.hidden = false;
           reactionStatus.textContent = message;
+        },
+        (confirmed) => {
+          following = confirmed;
+          paintEvidence();
         },
       )
     : undefined;
@@ -682,6 +696,32 @@ export function renderArtworkCard(
     subtitle.hidden = !text;
   }
 
+  function paintEvidence(): void {
+    const evidence = displayed.id === card.id ? card.indicator : undefined;
+    const why = evidence?.reasons.join(" \u00b7 ");
+    kind.toggleAttribute("data-recommendation", !!evidence);
+    kind.textContent =
+      evidence?.label ??
+      (displayed.media_type === "video" ? "Video" : "Artwork");
+    if (why) kind.title = why;
+    else kind.removeAttribute("title");
+    const count = card.frequentReactions;
+    const hint =
+      Number.isSafeInteger(count) &&
+      count !== undefined &&
+      count >= 5 &&
+      (following === undefined || following === false)
+        ? `You have reacted to ${count.toLocaleString()} of this artist's works and do not follow them.`
+        : "";
+    familiarity.hidden = !hint;
+    familiarity.title = hint;
+    const description = [evidence && `${evidence.label}. ${why ?? ""}`, hint]
+      .filter(Boolean)
+      .join(" ");
+    if (description) action.setAttribute("aria-description", description);
+    else action.removeAttribute("aria-description");
+  }
+
   function paint(initial = false) {
     clearCoverRetry();
     const day = options.archiveDay ?? displayed.createdDay;
@@ -698,19 +738,7 @@ export function renderArtworkCard(
         ? options.subtitle(displayed)
         : options.subtitle) ?? "",
     );
-    const evidence = displayed.id === card.id ? card.indicator : undefined;
-    kind.toggleAttribute("data-recommendation", !!evidence);
-    kind.textContent =
-      evidence?.label ??
-      (displayed.media_type === "video" ? "Video" : "Artwork");
-    if (evidence) {
-      const why = evidence.reasons.join(" · ");
-      kind.title = why;
-      action.setAttribute("aria-description", `${evidence.label}. ${why}`);
-    } else {
-      kind.removeAttribute("title");
-      action.removeAttribute("aria-description");
-    }
+    paintEvidence();
     play.hidden =
       displayed.media_type !== "video" || !displayed.hasMedia || !options.media;
     const video = videoSource();
