@@ -7,6 +7,7 @@ import {
   viewingPreference,
   watchSeen,
 } from "../../../packages/sdk/src/viewing-observer";
+import { decorateCardPage, readCardDecorations } from "./card-decorations";
 
 export type HistoryCard = {
   id: number;
@@ -65,6 +66,7 @@ function button(label: string, run: () => void) {
 export function renderHistory(
   section: HTMLElement,
   app: string,
+  decorations: boolean,
   request: Request,
   open: (card: HistoryCard, mark: () => Promise<void>) => void,
 ): void {
@@ -214,6 +216,7 @@ export function renderHistory(
         const deck = new ArtworkDeck(section);
         const sources = new Map<HTMLElement, string>();
         const pending = new Map<HTMLElement, number>();
+        const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
         for (const card of page.cards) {
           const rendered = renderArtworkCard(
             { ...card, works: 1 },
@@ -238,9 +241,19 @@ export function renderHistory(
           );
           list.append(rendered.element);
           pending.set(rendered.trigger, card.id);
+          lookup.set(card.id, rendered);
         }
         if (page.cards.length) cards.append(list);
         const releaseCovers = watchArtworkCovers(section, sources);
+        if (decorations && lookup.size) {
+          const scope = new URLSearchParams({ app_id: app, history: "true" });
+          void readCardDecorations(request, scope, lookup.keys())
+            .then((values) => {
+              if (generation === current && section.isConnected)
+                releaseCovers.add(decorateCardPage(scope, lookup, values));
+            })
+            .catch(() => undefined);
+        }
         releaseDeck = () => {
           releaseCovers();
           deck.dispose();

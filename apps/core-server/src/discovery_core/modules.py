@@ -913,22 +913,51 @@ class ModuleRegistry:
         )
 
     def _gallery_decorations_scope(
-        self, app: str, window: GalleryWindow, artworks: tuple[int, ...], viewer: SessionState
+        self,
+        app: str,
+        window: GalleryWindow | None,
+        artworks: tuple[int, ...],
+        viewer: SessionState,
     ) -> tuple[tuple[CardTarget, ...], bool, bool, str]:
-        gallery, media = self._gallery_for(app)
+        ratings = self.settings.read().core.preview_ratings
+        targets: tuple[CardTarget, ...]
+        if window is None:
+            owner, history, social, media = self._history_for(app, viewer)
+            snapshot, _ = social.read(owner)
+            audience, _ = self._audience(viewer)
+            targets = (
+                tuple(
+                    (row["id"], row["name"], row["creator"])
+                    for row in history.store.artworks(
+                        owner, snapshot.followed, ratings, audience, artworks
+                    )
+                )
+                if snapshot is not None
+                else ()
+            )
+        else:
+            gallery, media = self._gallery_for(app)
+            targets = gallery.visible_card_targets(
+                self._scoped_window(window, viewer), ratings, artworks
+            )
         package = self.packages[app]
+        kind = "history" if window is None else "gallery"
         reactions = (
             viewer.social_write
             and "gallery.actions" in package.permissions
-            and any(block.kind == "gallery" and block.social_actions for block in package.screen)
-        )
-        targets = gallery.visible_card_targets(
-            self._scoped_window(window, viewer), self.settings.read().core.preview_ratings, artworks
+            and any(
+                block.kind in ("gallery", "history") and block.kind == kind and block.social_actions
+                for block in package.screen
+            )
         )
         return targets, media, reactions, self._approval(package)
 
     def gallery_decorations(
-        self, app: str, window: GalleryWindow, artworks: tuple[int, ...], viewer: SessionState
+        self,
+        app: str,
+        window: GalleryWindow | None,
+        artworks: tuple[int, ...],
+        viewer: SessionState,
     ) -> tuple[dict[int, dict[str, object]], Callable[[SessionState], bool]]:
         owner, service = viewer.owner_id, self.card_metadata
         if not viewer.authenticated or owner is None or service is None:
@@ -950,7 +979,7 @@ class ModuleRegistry:
         return rows, allowed
 
     def gallery_creator_avatar(
-        self, app: str, window: GalleryWindow, artwork: int, viewer: SessionState
+        self, app: str, window: GalleryWindow | None, artwork: int, viewer: SessionState
     ) -> str:
         with self.lock:
             targets, media, _, _ = self._gallery_decorations_scope(app, window, (artwork,), viewer)
@@ -1075,12 +1104,13 @@ class ModuleRegistry:
                 rendered = block.model_dump(mode="json")
                 if block.kind == "gallery":
                     rendered["seen_tracking"] = block.seen_tracking and self._has_seen(app, viewer)
+                if block.kind in ("gallery", "history"):
                     rendered["card_metadata"] = (
                         self.card_metadata is not None
                         and viewer is not None
+                        and viewer.authenticated
                         and viewer.owner_id is not None
                     )
-                if block.kind in ("gallery", "history"):
                     rendered["social_actions"] = (
                         block.social_actions
                         and self.actions is not None

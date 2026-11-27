@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import re
 import zipfile
 from contextlib import contextmanager
@@ -13,6 +14,8 @@ from conftest import serve
 from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
+from discovery_core.card_metadata import CardMetadata
+from discovery_core.follower_counts import FollowerCounts
 from discovery_core.gallery_actions import GalleryActions
 from discovery_core.main import LocalServices
 from discovery_core.modules import ModuleRegistry
@@ -21,7 +24,7 @@ from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import SocialSnapshots
 from playwright.sync_api import expect, sync_playwright
 from recommendation_fixture import archive_with_recommendations, recommendation_provider
-from social_fixture import OWNER, credentials
+from social_fixture import OWNER, credentials, envelope
 
 
 @pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024), (390, 844)])
@@ -32,6 +35,7 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
         output.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
     prebuilt = package.getvalue()
     calls: list[httpx.Request] = []
+    decoration_reads: list[str] = []
     release = Event()
 
     def transport(request: httpx.Request) -> httpx.Response:
@@ -40,9 +44,27 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
             assert release.wait(timeout=6)
         return recommendation_provider(request)
 
+    def decorations(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "civitai.red" and request.method == "GET"
+        payload = json.loads(request.url.params["input"])
+        if request.url.path.rsplit("/", 1)[-1].startswith("user.getCreator"):
+            decoration_reads.extend(row["json"]["username"] for row in payload.values())
+            profiles = [
+                {"id": 702, "username": "SingleHit", "stats": {"followerCountAllTime": 999}}
+                if row["json"]["username"] == "SingleHit"
+                else None
+                for row in payload.values()
+            ]
+        else:
+            assert request.url.path.rsplit("/", 1)[-1].startswith("image.get")
+            profiles = [{"id": row["json"]["id"], "reactions": []} for row in payload.values()]
+        return httpx.Response(200, json=[envelope(item).json() for item in profiles])
+
     wire = SocialGateway(credentials, httpx.MockTransport(transport))
     personal = SocialSnapshots(tmp_path / "social-signals.json", wire)
-    recommend = Recommendations(archive, wire)
+    counts = FollowerCounts(tmp_path / "counts.sqlite")
+    recommend = Recommendations(archive, wire, counts)
+    metadata = CardMetadata(SocialGateway(credentials, httpx.MockTransport(decorations)), counts)
 
     def registry(services: LocalServices) -> ModuleRegistry:
         return ModuleRegistry(
@@ -53,6 +75,7 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
             archive,
             personal,
             recommend,
+            card_metadata=metadata,
             actions=GalleryActions(ActionWire(credentials, httpx.MockTransport(ActionProvider()))),
         )
 
@@ -95,6 +118,8 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
         ).to_be_visible()
         page.get_by_role("button", name="Enable Daily Gallery").click()
         page.get_by_role("button", name="Open Daily Gallery").click()
+        expect(page.get_by_text("999 followers", exact=True)).to_be_visible()
+        assert decoration_reads.count("SingleHit") == 1
         view = page.get_by_label("Gallery view")
         view.select_option("for-you")
         expect(page.get_by_role("heading", name="For You")).to_be_visible()
@@ -121,6 +146,12 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
         ).to_be_visible()
         release.set()
         expect(page.get_by_text("Some signals could not be matched.", exact=False)).to_be_visible()
+        assert all(
+            row["json"]["id"] != 702
+            for call in calls
+            if "user.getCreator" in call.url.path
+            for row in json.loads(call.url.params["input"]).values()
+        )
         first = page.locator(".gallery-card").first
         expect(first).to_have_accessible_name("Open artwork by SingleHit")
         expect(first).to_have_accessible_description(re.compile("^Similar to your work"))
@@ -149,6 +180,7 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
 
         view.select_option("emerging")
         expect(page.locator(".gallery-card")).to_have_count(3)
+        expect(page.get_by_text("999 followers", exact=True)).to_be_visible()
         expect(page.locator(".gallery-card").nth(2)).to_have_accessible_name(
             "Open artwork by EveningCreator"
         )

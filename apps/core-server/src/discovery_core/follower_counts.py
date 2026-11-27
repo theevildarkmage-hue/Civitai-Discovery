@@ -1,0 +1,157 @@
+"""Local source of truth for creator follower observations."""
+
+import math
+import sqlite3
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Lock
+
+from .civitai_gateway import bounded_int
+from .social_gateway import SocialError
+
+CREATOR_TTL = 86400
+RETRY_TTL = 300
+MAX_IDS = 96
+MAX_RESERVATIONS = 2048
+APPLICATION_ID = 0x43444643
+
+
+@dataclass(frozen=True)
+class Observation:
+    count: int
+    at: float
+
+    def fresh(self, now: float) -> bool:
+        return 0 <= now - self.at < CREATOR_TTL
+
+
+def follower_count(data: object, creator: int) -> int | None:
+    if data is None:
+        return None
+    if not isinstance(data, dict) or bounded_int(data.get("id")) != creator:
+        raise SocialError("creator-shape")
+    stats = data.get("stats")
+    number = stats.get("followerCountAllTime") if isinstance(stats, dict) else None
+    if type(number) is float and math.isfinite(number) and number.is_integer():
+        number = int(number)
+    return bounded_int(number, zero=True)
+
+
+class FollowerCounts:
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time):
+        self.path, self.clock = path, clock
+        self.lock = Lock()
+        self.attempted: OrderedDict[tuple[int, int], float] = OrderedDict()
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            application = db.execute("PRAGMA application_id").fetchone()[0]
+            if (version, application) not in ((0, 0), (1, APPLICATION_ID)):
+                raise ValueError("Unknown creator follower cache.")
+            if version == 0:
+                if db.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone() is not None:
+                    raise ValueError("Unrecognized creator follower cache.")
+                db.execute(
+                    "CREATE TABLE followers(owner INTEGER NOT NULL,id INTEGER NOT NULL,"
+                    "count INTEGER NOT NULL CHECK(count>=0),at REAL NOT NULL,PRIMARY KEY(owner,id)) STRICT"
+                )
+                db.execute(
+                    "CREATE TABLE aliases(owner INTEGER NOT NULL,name TEXT NOT NULL,"
+                    "id INTEGER NOT NULL,at REAL NOT NULL,PRIMARY KEY(owner,name)) STRICT"
+                )
+                db.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+                db.execute("PRAGMA user_version = 1")
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        if self.path.is_symlink():
+            raise ValueError("Invalid creator follower cache.")
+        with closing(sqlite3.connect(self.path, timeout=1.5)) as db, db:
+            yield db
+
+    def lookup(self, owner: int, ids: Sequence[int]) -> dict[int, Observation]:
+        if len(ids) > MAX_IDS:
+            raise ValueError("Creator follower lookup exceeds its budget.")
+        if not ids:
+            return {}
+        holes = ",".join("?" for _ in ids)
+        with self._connect() as db:
+            return {
+                ident: Observation(count, at)
+                for ident, count, at in db.execute(
+                    f"SELECT id,count,at FROM followers WHERE owner=? AND id IN ({holes})",  # noqa: S608
+                    (owner, *ids),
+                )
+            }
+
+    def resolve(self, owner: int, names: Sequence[str]) -> dict[str, int]:
+        if len(names) > MAX_IDS:
+            raise ValueError("Creator alias lookup exceeds its budget.")
+        if not names:
+            return {}
+        holes = ",".join("?" for _ in names)
+        with self._connect() as db:
+            return dict(
+                db.execute(
+                    f"SELECT name,id FROM aliases WHERE owner=? AND name IN ({holes})",  # noqa: S608
+                    (owner, *(name.casefold() for name in names)),
+                ).fetchall()
+            )
+
+    def reserve(self, owner: int, ids: Sequence[int]) -> tuple[int, ...]:
+        """Claim a refresh before sending a batch. Another caller may use cached data."""
+        with self.lock:
+            known = self.lookup(owner, ids)
+            now = self.clock()
+            reserved = []
+            for ident in dict.fromkeys(ids):
+                key = (owner, ident)
+                if (row := known.get(ident)) is not None and row.fresh(now):
+                    continue
+                recent = self.attempted.get(key)
+                if recent is not None and 0 <= now - recent < RETRY_TTL:
+                    continue
+                self.attempted[key] = now
+                self.attempted.move_to_end(key)
+                reserved.append(ident)
+            while len(self.attempted) > MAX_RESERVATIONS:
+                self.attempted.popitem(last=False)
+            return tuple(reserved)
+
+    def record(
+        self,
+        owner: int,
+        rows: Sequence[tuple[int, str | None, int | None]],
+        observed_at: float,
+    ) -> None:
+        if not rows:
+            return
+        if len(rows) > MAX_IDS or not math.isfinite(observed_at):
+            raise ValueError("Creator follower write exceeds its budget.")
+        with self._connect() as db:
+            db.executemany(
+                "INSERT INTO followers VALUES (?,?,?,?) ON CONFLICT(owner,id) DO UPDATE "
+                "SET count=excluded.count,at=excluded.at WHERE excluded.at>followers.at",
+                (
+                    (owner, ident, count, observed_at)
+                    for ident, _, count in rows
+                    if bounded_int(ident) is not None and bounded_int(count, zero=True) is not None
+                ),
+            )
+            db.executemany(
+                "INSERT INTO aliases VALUES (?,?,?,?) ON CONFLICT(owner,name) DO UPDATE "
+                "SET id=excluded.id,at=excluded.at WHERE excluded.at>aliases.at",
+                (
+                    (owner, name.casefold(), ident, observed_at)
+                    for ident, name, _ in rows
+                    if name
+                    and len(name) <= 200
+                    and name.isprintable()
+                    and bounded_int(ident) is not None
+                ),
+            )

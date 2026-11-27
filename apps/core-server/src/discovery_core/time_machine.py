@@ -317,18 +317,33 @@ class TimeMachine:
         audience: Audience | None,
         artwork: int,
     ) -> sqlite3.Row | None:
+        candidates = self.artworks(owner, followed, ratings, audience, (artwork,))
+        return candidates[0] if candidates else None
+
+    def artworks(
+        self,
+        owner: int,
+        followed: frozenset[int],
+        ratings: Sequence[str],
+        audience: Audience | None,
+        artworks: Sequence[int],
+    ) -> list[sqlite3.Row]:
+        if not artworks:
+            return []
+        if len(artworks) > PAGE_SIZE:
+            raise ValueError("Too many history artwork targets.")
         with self.connect() as db:
             self._guard(db, ratings, audience)
-            row = db.execute(
+            return db.execute(
                 """SELECT w.id,w.media,w.thumbnail,p.name,p.creator,w.position FROM walk w
                 JOIN progress p ON p.owner=w.owner AND p.creator=w.creator
-                WHERE w.owner=? AND w.id=? AND w.creator IN (SELECT value FROM json_each(?))
+                WHERE w.owner=? AND w.id IN (SELECT value FROM json_each(?))
+                AND w.creator IN (SELECT value FROM json_each(?))
                 AND w.availability='available' AND w.media IN ('image','video')
-                AND walk_visible(w.id,p.creator,p.name,w.rating) LIMIT 1""",
-                (owner, artwork, json.dumps(sorted(followed))),
-            ).fetchone()
-
-        return row if isinstance(row, sqlite3.Row) else None
+                AND walk_visible(w.id,p.creator,p.name,w.rating)
+                GROUP BY w.id HAVING count(*)=1 ORDER BY w.id""",
+                (owner, json.dumps(artworks), json.dumps(sorted(followed))),
+            ).fetchall()
 
     def search(
         self,

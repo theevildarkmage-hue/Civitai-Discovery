@@ -2,6 +2,12 @@
 
 Status: in progress. The current checkpoint is not a readiness declaration.
 
+## Persistent goal
+
+Finish with all 81 currently unblocked parity rows passed and zero partial, failed, or unimplemented rows. Hosted Supabase is the one approved deferral. Complete the regression, architecture, security, and browser gates before declaring the Preview ready. A passing batch is a local checkpoint, not completion.
+
+Use the [parity register](../V3_FEATURE_PARITY.md) as the remaining work list. Close shared metadata and artwork capabilities first, then complete the module workflows and operational acceptance. Keep the current continuation point at the bottom of this page and update the generated counts after each disposition change.
+
 The review candidate must run as the actual built application. Keep test transports and synthetic identities outside the release runtime. Do not use hosted Supabase or production data for this milestone while hosted acceptance remains deferred.
 
 | Gate | Required evidence | Current disposition |
@@ -21,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 5 |
-| Partial | 71 |
+| Passed | 6 |
+| Partial | 70 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 5 |
@@ -41,10 +47,14 @@ The account-actions batch mounts the same reaction/follow component inside the D
 
 Daily Gallery now groups the initial creator and reaction reads for each page. Core validates each target, binds the request to the viewer and installed app, and uses fixed, bounded provider calls. The SDK renders the follower count and protected avatar with initials fallback. It preserves a newer explicit reaction state over an older grouped reply and requests the selected work's state when the carousel moves. The count unit cases include both TTL boundaries, a Unicode alias, stale fallback and a valid decrease to zero. Browser screenshots under `artifacts/foundation/card-metadata` compare the pinned v3 and v4 shells using the same 12 displayed representatives, preview and avatar bytes, follower count, and selected Heart. The comparison still shows legacy direct action buttons and per-work totals that v4 has not equaled. This is fixture evidence, not a live Civitai account check.
 
+Core now persists one owner-scoped follower observation per verified creator. Daily Gallery, Time Machine, and recommendation preparation reuse it. Name-only observations cannot renew counts, older responses cannot replace newer counts, and a stale display is explicitly labeled cached. Newly prepared Emerging results still require a fresh count under R07. Recommendation preparation stays pinned after publication. Browser captures compare the same authorized artwork, avatar, follower count, and reaction selection across Daily and Time Machine.
+
 Prepared recommendations carry v3-style labels and reasons for the actual representative work. Core computes them from known evidence, not from the selected view name. The SDK does not show that representative's evidence on a different carousel work. Browser captures are under `artifacts/p7/recommendations`. The categorized labels do not close the frozen v3 corpus or model/ranking rows.
 
 Daily Gallery and Time Machine persist their viewed-artwork presentation choice independently. Only the display enum is stored in the browser. Core remains the owner of viewing history and its permission checks.
 
 Daily Gallery remembers its browsing position when leaving the tab. The primary tab row stays reachable while browsing. Returning reads the current gallery through core again and restores the offset only when the approved date, filters, result order and generation still match. A different date or order resets the scroll. Neither the restored position nor the tab switch marks artwork viewed. Tablet evidence is under `artifacts/p7/gallery-history`. Time Machine tab and browser restart parity remain open.
 
-Collections and preview recovery remain open. For C07, preserve the v3 distinction between collection read, collection write and user-write grants. Bind the selected collection and artwork to the authenticated viewer before any explicit write. For C09/C14, replay the legacy Chromium and Edge unavailable-artwork cases. Only try a distinct original if core can identify and authorize it independently of the failed preview, and never turn a transient failure into an archive deletion. Continue with same-data comparison before marking the affected parity rows passed. Hosted testing remains deferred and does not block those local workflows.
+## Continuation point
+
+Complete shared preview recovery next under C09/C14. Start with the pinned v3 `static/ui/artwork.js` source-selection path and `tests/unavailable_artwork_ui.py`. Check which existing v4 import and provider layouts can supply a distinct original. Route recovery through the existing media authorization, distinguish an upstream missing image from authorization or a transient error, and never turn a transient failure into an archive deletion. Then handle C07 with the v3 distinction between collection read, collection write, and user-write grants. Bind the selected collection and artwork to the authenticated viewer before any explicit write. C02 and C15 still need the corresponding Community integration. Hosted testing remains deferred and does not block those local workflows.

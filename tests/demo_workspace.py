@@ -32,6 +32,7 @@ from discovery_core.community import Community
 from discovery_core.community_wire import CommunityArt, EdgeOperation
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.data_http import DataServices
+from discovery_core.follower_counts import FollowerCounts
 from discovery_core.gallery_actions import GalleryActions
 from discovery_core.gallery_seen import SeenStore
 from discovery_core.identity_http import BrowserIdentity
@@ -254,7 +255,9 @@ def run(
     content = ContentMirror(root, wire)
     social = SocialSnapshots(root / "demo-social.json", wire)
     profile = ProfileFeatures(wire)
-    recommendations = Recommendations(gallery, wire)
+    recommendations = Recommendations(
+        gallery, wire, FollowerCounts(root / "creator-followers.sqlite")
+    )
     history = TimeMachineJobs(
         TimeMachine(root / "demo-history.sqlite"),
         wire,

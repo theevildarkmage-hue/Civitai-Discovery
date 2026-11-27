@@ -54,7 +54,12 @@ type ScreenBlock =
     }
   | { kind: "profile"; title: string }
   | { kind: "community"; title: string; media: boolean }
-  | { kind: "history"; title: string; social_actions: boolean }
+  | {
+      kind: "history";
+      title: string;
+      social_actions: boolean;
+      card_metadata?: boolean;
+    }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
   | { kind: "capability"; title: string; resolved: string | null };
@@ -423,8 +428,12 @@ export function createAppPanel(
         } else if (block.kind === "community") {
           renderCommunity(section, id, block.media, request);
         } else if (block.kind === "history") {
-          renderHistory(section, id, request, (card, mark) =>
-            openHistory(id, card, mark, block.social_actions),
+          renderHistory(
+            section,
+            id,
+            block.card_metadata === true,
+            request,
+            (card, mark) => openHistory(id, card, mark, block.social_actions),
           );
         } else if (block.kind === "archive") {
           const cards = node("div");

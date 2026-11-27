@@ -1,15 +1,17 @@
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
 from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow
+from discovery_core.follower_counts import CREATOR_TTL, RETRY_TTL, FollowerCounts, follower_count
 from discovery_core.recommendations import (
     PAGE_TTL,
+    Context,
     RecommendationOutdated,
     Recommendations,
     Scope,
-    follower_count,
     model_versions,
     tag_names,
 )
@@ -17,7 +19,7 @@ from discovery_core.social_gateway import SocialError, SocialGateway
 from discovery_core.social_snapshots import SocialSnapshot
 from gallery_fixture import DAY
 from recommendation_fixture import archive_with_recommendations, recommendation_provider
-from social_fixture import FOLLOWED, OWNER, REACTED, credentials
+from social_fixture import FOLLOWED, OWNER, REACTED, credentials, envelope
 
 
 def test_recommendations_use_provider_data_from_allowed_covers_and_pin_pages(
@@ -38,6 +40,7 @@ def test_recommendations_use_provider_data_from_allowed_covers_and_pin_pages(
     service = Recommendations(
         gallery,
         SocialGateway(credentials, httpx.MockTransport(route)),
+        FollowerCounts(tmp_path / "counts.sqlite", lambda: now[0]),
         clock=lambda: now[0],
     )
     snap = SocialSnapshot(
@@ -141,3 +144,41 @@ def test_known_empty_and_zero_do_not_conflate_provider_denial() -> None:
         model_versions([{"imageId": 81, "detected": True, "modelVersionId": 281}], 30)
     with pytest.raises(SocialError):
         follower_count({"id": OWNER + 1, "stats": {"followerCountAllTime": 0}}, OWNER)
+    for value in (-1, 0.1, float("nan"), float("inf"), 2**63, "12"):
+        assert (
+            follower_count({"id": OWNER, "stats": {"followerCountAllTime": value}}, OWNER) is None
+        )
+
+
+def test_recommendation_uses_only_fresh_count_but_retains_stale_observation(tmp_path: Path) -> None:
+    gallery = ArchiveGallery(archive_with_recommendations(tmp_path))
+    cover = next(
+        row for row in gallery.covers(GalleryWindow(DAY, "all"), ("PG",)) if row.artwork == 3
+    )
+    now = [100.0 + CREATOR_TTL]
+    counts = FollowerCounts(tmp_path / "counts.sqlite", lambda: now[0])
+    assert cover.author == 702
+    counts.record(OWNER, [(cover.author, cover.creator, 999)], 100)
+    requests: list[str] = []
+
+    def read(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("user.getCreator"):
+            return recommendation_provider(request)
+        requests.append(request.url.path)
+        if len(requests) == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200, json=[envelope({"id": 702, "stats": {"followerCountAllTime": 0}}).json()]
+        )
+
+    context = Context(
+        SocialGateway(credentials, httpx.MockTransport(read)), OWNER, Event(), lambda: True
+    )
+    assert context.cover_features((cover,), counts)[1] == {}
+    assert counts.lookup(OWNER, (702,))[702].count == 999
+    now[0] += RETRY_TTL - 1
+    assert context.cover_features((cover,), counts)[1] == {}
+    assert len(requests) == 1
+    now[0] += 1
+    assert context.cover_features((cover,), counts)[1] == {3: 0}
+    assert len(requests) == 2

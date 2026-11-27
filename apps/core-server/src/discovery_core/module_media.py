@@ -3,6 +3,7 @@
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import httpx
@@ -63,8 +64,13 @@ def clip_range(raw: str | None, kind: str) -> tuple[int, int] | None:
 
 
 class MediaRelay:
-    def __init__(self, transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self,
+        transport: httpx.BaseTransport | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ):
         self.transport = transport
+        self.clock = clock
         self.admission = threading.Lock()
         self.active: set[str] = set()
         self.cover_active = False
@@ -82,7 +88,7 @@ class MediaRelay:
             return self._cover(source)
         requested = clip_range(header, kind)
         with self.admission:
-            now = time.monotonic()
+            now = self.clock()
             self.starts = {
                 key: [stamp for stamp in stamps if now - stamp < 10]
                 for key, stamps in self.starts.items()
@@ -101,7 +107,7 @@ class MediaRelay:
 
     def _cover(self, source: str) -> MediaResult:
         with self.admission:
-            now = time.monotonic()
+            now = self.clock()
             self.cover_starts = [stamp for stamp in self.cover_starts if now - stamp < 10]
             if self.cover_active or len(self.active) >= 2 or len(self.cover_starts) >= 12:
                 raise MediaError(429)

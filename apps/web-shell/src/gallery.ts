@@ -9,13 +9,13 @@ import {
   watchArtworkCovers,
   type ArtistArtwork,
   type ArtworkCarousel,
-  type CardDecoration,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import {
   viewingPreference,
   watchSeen,
 } from "../../../packages/sdk/src/viewing-observer";
+import { decorateCardPage, readCardDecorations } from "./card-decorations";
 
 export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
@@ -599,14 +599,8 @@ export function renderGallery(
       const parameters = new URLSearchParams({ app_id: app });
       appendGalleryWindow(parameters, selected);
       async function readDecorations(ids: Iterable<number>) {
-        const batch = new URLSearchParams(parameters);
-        for (const id of ids) batch.append("artwork", String(id));
-        const result = await request<{ cards: Record<string, CardDecoration> }>(
-          `/api/app-gallery-decorations?${batch}`,
-        );
-        return current === generation && section.isConnected
-          ? result.cards
-          : {};
+        const result = await readCardDecorations(request, parameters, ids);
+        return current === generation && section.isConnected ? result : {};
       }
       releaseDeck = () => deck.dispose();
       for (const card of data.cards) {
@@ -660,20 +654,7 @@ export function renderGallery(
         void readDecorations(lookup.keys())
           .then((data) => {
             if (current !== generation || !section.isConnected) return;
-            const photos = new Map<HTMLElement, string>();
-            for (const [id, rendered] of lookup) {
-              const fields = data[String(id)];
-              if (!fields) continue;
-              const photo = new URLSearchParams(parameters);
-              photo.set("artwork", String(id));
-              const avatar = rendered.decorate(
-                id,
-                fields,
-                fields.avatar ? `/api/app-gallery-avatar?${photo}` : undefined,
-              );
-              if (avatar) photos.set(avatar.frame, avatar.source);
-            }
-            clearCovers?.add(photos);
+            clearCovers?.add(decorateCardPage(parameters, lookup, data));
           })
           .catch(() => undefined);
       }

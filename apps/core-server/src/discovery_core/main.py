@@ -27,6 +27,7 @@ from .community_wire import CommunityArtwork, CommunityError, CommunityWire
 from .content_mirror import ContentMirror
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
+from .follower_counts import FollowerCounts
 from .gallery_actions import ActionCommand, ActionRejected, ActionUncertain, GalleryActions
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
@@ -511,20 +512,29 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     async def gallery_decorations(
         request: Request,
         app_id: str,
-        day: date,
         artwork: Annotated[
             list[Annotated[int, Field(gt=0, le=2**53 - 1)]],
             Query(min_length=1, max_length=MAX_ARTWORKS),
         ],
+        day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
+        history: bool = False,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Card metadata is unavailable.")
         first = request.state.discovery_viewer
-        window = GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+        if history == (day is not None) or (
+            history and (segment != "all" or model is not None or media_filter != "all")
+        ):
+            raise HTTPException(status_code=404, detail="Card metadata is unavailable.")
+        window = (
+            GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+            if day is not None
+            else None
+        )
         try:
             rows, allowed = await run_in_threadpool(
                 registry.gallery_decorations, app_id, window, tuple(dict.fromkeys(artwork)), first
@@ -540,16 +550,25 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     async def gallery_avatar(
         request: Request,
         app_id: str,
-        day: date,
         artwork: Annotated[int, Query(gt=0, le=2**53 - 1)],
+        day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
+        history: bool = False,
     ) -> Response:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or len(app_id) > 40:
             return Response(status_code=204)
-        window = GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+        if history == (day is not None) or (
+            history and (segment != "all" or model is not None or media_filter != "all")
+        ):
+            return Response(status_code=204)
+        window = (
+            GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+            if day is not None
+            else None
+        )
         first = request.state.discovery_viewer
         try:
             source = await run_in_threadpool(
@@ -937,7 +956,8 @@ def main() -> None:
         social_wire = SocialGateway(data.credential)
         social = SocialSnapshots(args.data_dir / "social-signals.json", social_wire)
         gallery = ArchiveGallery(data.archive)
-        recommendations = Recommendations(gallery, social_wire)
+        followers = FollowerCounts(args.data_dir / "creator-followers.sqlite")
+        recommendations = Recommendations(gallery, social_wire, followers)
         content = ContentMirror(args.data_dir, social_wire)
         profile = ProfileFeatures(social_wire)
         history = TimeMachineJobs(
@@ -968,7 +988,7 @@ def main() -> None:
             recommendations,
             content=content,
             actions=actions,
-            card_metadata=CardMetadata(social_wire) if browser else None,
+            card_metadata=CardMetadata(social_wire, followers) if browser else None,
             seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
             time_machine=history,
             profile_features=profile,

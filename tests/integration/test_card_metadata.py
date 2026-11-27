@@ -1,12 +1,14 @@
 import json
+from pathlib import Path
 
 import httpx
-from discovery_core.card_metadata import CREATOR_TTL, RETRY_TTL, CardMetadata, artwork_metadata
+from discovery_core.card_metadata import CardMetadata, artwork_metadata
+from discovery_core.follower_counts import CREATOR_TTL, RETRY_TTL, FollowerCounts
 from discovery_core.social_gateway import SocialGateway
 from social_fixture import OWNER, credentials, envelope
 
 
-def test_count_freshness_aliases_retry_and_decrease() -> None:
+def test_count_freshness_aliases_retry_and_decrease(tmp_path: Path) -> None:
     now = [0.0]
     provider_calls: list[str] = []
     value: list[int | None] = [12, None, 0]
@@ -33,7 +35,10 @@ def test_count_freshness_aliases_retry_and_decrease() -> None:
             ],
         )
 
-    broker = CardMetadata(SocialGateway(credentials, httpx.MockTransport(reply)), lambda: now[0])
+    counts = FollowerCounts(tmp_path / "counts.sqlite", lambda: now[0])
+    broker = CardMetadata(
+        SocialGateway(credentials, httpx.MockTransport(reply)), counts, lambda: now[0]
+    )
 
     def read(name: str = "Straße") -> dict[str, object]:
         return broker.read(OWNER, ((1, name, 4),), False, True, lambda: True)[1]
@@ -68,3 +73,30 @@ def test_reaction_projection_ignores_other_viewers_and_unknown_keys() -> None:
     ) == {"reactions": ["Heart"], "stats": {"heartCount": 0}}
     assert artwork_metadata({"id": True, "reactions": []}, 1, OWNER) is None
     assert artwork_metadata({"id": 9, "reactions": ["not-a-reaction"]}, 9, OWNER) is None
+
+
+def test_authoritative_observations_survive_restart_and_reject_old_writes(tmp_path: Path) -> None:
+    now = [100.0]
+    path = tmp_path / "counts.sqlite"
+    counts = FollowerCounts(path, lambda: now[0])
+    counts.record(OWNER, [(4, "Straße", 12), (5, "Another", 999)], 50)
+    counts.record(OWNER, [(4, "STRASSE", 0)], 60)
+    counts.record(OWNER, [(4, "Straße", 7)], 55)
+    counts.record(OWNER, [(4, "New Name", None)], 70)
+    counts.record(OWNER, [(5, "STRASSE", 1000)], 45)
+    counts.record(OWNER + 1, [(5, "Straße", 8)], 71)
+    counts = FollowerCounts(path, lambda: now[0])
+    assert counts.resolve(OWNER, ("STRASSE", "New Name")) == {"strasse": 4, "new name": 4}
+    assert counts.resolve(OWNER + 1, ("Straße",)) == {"strasse": 5}
+    assert counts.lookup(OWNER + 2, (4, 5)) == {}
+    assert counts.lookup(OWNER, (4, 5))[4].count == 0
+    assert counts.lookup(OWNER, (4, 5))[4].at == 60
+    assert counts.lookup(OWNER, (4, 5))[5].count == 999
+    now[0] = 60 + CREATOR_TTL - 1
+    assert not counts.reserve(OWNER, (4,))
+    now[0] += 1
+    assert not counts.lookup(OWNER, (4,))[4].fresh(now[0])
+    assert counts.reserve(OWNER, (4, 4)) == (4,)
+    assert not counts.reserve(OWNER, (4,))
+    now[0] += RETRY_TTL
+    assert counts.reserve(OWNER, (4,)) == (4,)

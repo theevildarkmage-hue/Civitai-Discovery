@@ -11,7 +11,9 @@ import pytest
 from conftest import serve
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
+from discovery_core.card_metadata import CardMetadata
 from discovery_core.civitai_gateway import ENDPOINT, ListingGateway
+from discovery_core.follower_counts import FollowerCounts
 from discovery_core.gallery_seen import SeenStore
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
@@ -20,7 +22,7 @@ from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import SocialSnapshots
 from discovery_core.time_machine import TimeMachine
 from discovery_core.time_machine_jobs import TimeMachineJobs
-from gallery_fixture import DAY, gallery_fixture, sample_image
+from gallery_fixture import CDN, DAY, gallery_fixture, sample_image
 from playwright.sync_api import expect, sync_playwright
 from social_fixture import OWNER, credentials, envelope
 
@@ -50,6 +52,8 @@ def test_time_machine_primes_independently_and_reloads_progress(
     height: int,
 ) -> None:
     hits: list[tuple[int, str | None]] = []
+    name_reads: list[str] = []
+    reaction_reads: list[tuple[int, ...]] = []
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_bytes())
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -61,12 +65,47 @@ def test_time_machine_primes_independently_and_reloads_progress(
         if "user.getCreator" in action:
             params = json.loads(request.url.params["input"])
             by_id = {451: "Aster", 452: "Birch"}
+            by_name = {name: actor for actor, name in by_id.items()}
+            if "username" in params["0"]["json"]:
+                names = [item["json"]["username"] for item in params.values()]
+                name_reads.extend(names)
+                result = [
+                    envelope(
+                        {
+                            "id": by_name[name],
+                            "username": name,
+                            "profilePicture": {"url": IMAGE_URL},
+                            "stats": {"followerCountAllTime": 777 if name == "Aster" else 0},
+                        }
+                        if name in by_name
+                        else None
+                    ).json()
+                    for name in names
+                ]
+                return httpx.Response(200, json=result)
             return httpx.Response(
                 200,
                 json=[
                     {"result": {"data": {"json": {"id": actor, "username": by_id[actor]}}}}
                     for item in params.values()
                     if (actor := item["json"]["id"])
+                ],
+            )
+        if "image.get" in action:
+            params = json.loads(request.url.params["input"])
+            artworks = tuple(row["json"]["id"] for row in params.values())
+            reaction_reads.append(artworks)
+            return httpx.Response(
+                200,
+                json=[
+                    envelope(
+                        {
+                            "id": ident,
+                            "reactions": ["Heart"] if ident == 1 else [],
+                            "stats": {"heartCountAllTime": 16 if ident == 1 else 0},
+                        }
+                    ).json()
+                    for ident in artworks
                 ],
             )
         assert str(request.url).startswith(ENDPOINT + "?") and request.method == "GET"
@@ -87,9 +126,10 @@ def test_time_machine_primes_independently_and_reloads_progress(
         )
 
     def media(request: httpx.Request) -> httpx.Response:
+        assert "authorization" not in request.headers and "cookie" not in request.headers
         if str(request.url) == VIDEO_URL:
             return httpx.Response(200, content=video, headers={"Content-Type": "video/webm"})
-        assert str(request.url) == IMAGE_URL
+        assert str(request.url) in (IMAGE_URL, CDN)
         return httpx.Response(200, content=sample_image(), headers={"Content-Type": "image/png"})
 
     relay = httpx.MockTransport(upstream)
@@ -101,11 +141,15 @@ def test_time_machine_primes_independently_and_reloads_progress(
         ListingGateway(credentials, engine=relay),
     )
     shared_views = SeenStore(tmp_path / "viewed.sqlite")
+    counts = FollowerCounts(tmp_path / "counts.sqlite")
     archive = gallery_fixture(tmp_path)
     with archive.write() as db:
-        db.execute("UPDATE metadata SET creator='Aster',thumbnail=? WHERE id=1", (IMAGE_URL,))
         db.execute(
-            "UPDATE metadata SET creator='Aster',media_type='video',thumbnail=? WHERE id=2",
+            "UPDATE metadata SET creator='Aster',creator_id=451,thumbnail=? WHERE id=1",
+            (IMAGE_URL,),
+        )
+        db.execute(
+            "UPDATE metadata SET creator='Aster',creator_id=451,media_type='video',thumbnail=? WHERE id=2",
             (VIDEO_URL,),
         )
     payload = io.BytesIO()
@@ -123,6 +167,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
             social=personal,
             time_machine=history,
             seen=shared_views,
+            card_metadata=CardMetadata(wire, counts),
         )
 
     with (
@@ -132,6 +177,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
             tmp_path,
             fixtures=True,
             fixture_owner=OWNER,
+            fixture_social=True,
             module_factory=registry,
             package_factory=lambda reg: PackageManager(tmp_path, reg),
             media=MediaRelay(httpx.MockTransport(media)),
@@ -143,6 +189,8 @@ def test_time_machine_primes_independently_and_reloads_progress(
             viewport={"width": width, "height": height},
             extra_http_headers=app.headers,
         )
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(error.message))
         page.goto(app.url)
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_text("Manage packages and reviewed releases").click()
@@ -185,6 +233,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
                 gallery_artist.get_by_role("link", name="Open on Civitai", exact=False)
             ).to_have_attribute("href", "https://civitai.com/images/1")
             gallery_artist.locator(".artist-preview img").evaluate("(img) => img.decode()")
+            expect(gallery_artist.get_by_text("777 followers", exact=True)).to_be_visible()
             expect(gallery_artist.get_by_text("Seen", exact=True)).to_be_visible()
             page.screenshot(path=target / f"shared-id-daily-{width}.png")
             page.get_by_role("navigation").get_by_role(
@@ -206,6 +255,30 @@ def test_time_machine_primes_independently_and_reloads_progress(
             '[data-sdk-component="artwork-card"][data-presentation="artwork"]', has=aster
         )
         expect(shared_card).to_have_count(1)
+        expect(shared_card.get_by_text("777 followers", exact=True)).to_be_visible()
+        expect(page.get_by_text("0 followers", exact=True)).to_be_visible()
+        avatar = shared_card.locator(".artist-initial img")
+        shared_card.locator(".artist-initial").scroll_into_view_if_needed()
+        expect(avatar).to_be_visible()
+        avatar.evaluate("img => img.decode()")
+        expect(shared_card.get_by_label("Hearts: 16, reacted", exact=True)).to_be_visible()
+        assert (1, 6) in reaction_reads
+        assert name_reads.count("Aster") == 1
+        hidden = page.request.get(
+            f"{app.url}/api/app-gallery-decorations",
+            params={"app_id": "time-machine", "history": "true", "artwork": "3"},
+        )
+        assert hidden.ok and hidden.json() == {"cards": {}}
+        invalid = page.request.get(
+            f"{app.url}/api/app-gallery-decorations",
+            params={
+                "app_id": "time-machine",
+                "history": "true",
+                "day": DAY.isoformat(),
+                "artwork": "1",
+            },
+        )
+        assert invalid.status == 404
         if width != 390:
             shared_card.locator(".artist-preview img").evaluate("(img) => img.decode()")
             expect(aster).to_have_accessible_name("Open oldest unseen work by Aster, seen")
@@ -255,4 +328,5 @@ def test_time_machine_primes_independently_and_reloads_progress(
         page.get_by_role("button", name="Back to the Time Machine walk").click()
         expect(aster).to_be_visible()
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
+        assert not errors
         browser.close()

@@ -14,6 +14,7 @@ from typing import Literal
 from .archive import LEVELS
 from .archive_gallery import MAX_OFFSET, PAGE_SIZE, ArchiveGallery, Cover, GalleryWindow
 from .civitai_gateway import bounded_int, bounded_text
+from .follower_counts import FollowerCounts, follower_count
 from .gallery_taste import (
     Candidate,
     TasteObservation,
@@ -48,17 +49,6 @@ def tag_names(data: object) -> Labels | None:
         if clean := name.strip().casefold():
             tags.add(clean)
     return frozenset(tags)
-
-
-def follower_count(data: object, creator: int) -> int | None:
-    if data is None:
-        return None
-    if not isinstance(data, dict) or bounded_int(data.get("id")) != creator:
-        raise SocialError("creator-shape")
-    stats = data.get("stats")
-    if not isinstance(stats, dict):
-        return None
-    return bounded_int(stats.get("followerCountAllTime"), zero=True)
 
 
 def model_versions(data: object, artwork: int) -> tuple[int, ...] | None:
@@ -125,7 +115,11 @@ class Plan:
 
 class Context:
     def __init__(
-        self, gateway: SocialGateway, owner: int, stop: threading.Event, allowed: Callable[[], bool]
+        self,
+        gateway: SocialGateway,
+        owner: int,
+        stop: threading.Event,
+        allowed: Callable[[], bool],
     ):
         self.gateway = gateway
         self.owner = owner
@@ -164,11 +158,18 @@ class Context:
             cursors.add(str(cursor))
         return Sample(tuple(rows.values()), True)
 
-    def cover_features(self, covers: Sequence[Cover]) -> tuple[dict[int, Labels], dict[int, int]]:
+    def cover_features(
+        self, covers: Sequence[Cover], counts: FollowerCounts
+    ) -> tuple[dict[int, Labels], dict[int, int]]:
         image_ids = tuple(row.artwork for row in covers)
-        creator_ids = tuple(dict.fromkeys(row.author for row in covers if row.author is not None))
+        aliases = counts.resolve(self.owner, [row.creator for row in covers if row.author is None])
+        covered = {
+            row.artwork: ident
+            for row in covers
+            if (ident := row.author or aliases.get(row.creator.casefold())) is not None
+        }
+        creator_ids = tuple(dict.fromkeys(covered.values()))
         tags: dict[int, Labels] = {}
-        counts: dict[int, int] = {}
         for start in range(0, len(image_ids), 12):
             one = image_ids[start : start + 12]
             batch = self.gateway.trait_batch(
@@ -178,14 +179,33 @@ class Context:
                 if (known := tag_names(item)) is not None:
                     tags[ident] = known
         for start in range(0, len(creator_ids), 12):
-            creators = creator_ids[start : start + 12]
-            batch = self.gateway.trait_batch(
-                "user.getCreator", creators, self.owner, self.stop, self.deadline, self.allowed
+            creators = counts.reserve(self.owner, creator_ids[start : start + 12])
+            if not creators:
+                continue
+            stamp = counts.clock()
+            try:
+                batch = self.gateway.trait_batch(
+                    "user.getCreator", creators, self.owner, self.stop, self.deadline, self.allowed
+                )
+            except SocialError:
+                break
+            if not self.allowed() or self.stop.is_set():
+                raise SocialError("account-unavailable")
+            counts.record(
+                self.owner,
+                [
+                    (ident, None, follower_count(item, ident))
+                    for ident, item in zip(creators, batch, strict=True)
+                ],
+                stamp,
             )
-            for ident, item in zip(creators, batch, strict=True):
-                if (count := follower_count(item, ident)) is not None:
-                    counts[ident] = count
-        return tags, counts
+        observations = counts.lookup(self.owner, creator_ids)
+        now = counts.clock()
+        return tags, {
+            artwork: row.count
+            for artwork, ident in covered.items()
+            if (row := observations.get(ident)) is not None and row.fresh(now)
+        }
 
     def cover_resources(self, image_ids: tuple[int, ...]) -> dict[int, tuple[int, ...]]:
         result = {}
@@ -235,6 +255,7 @@ def prepare_candidates(
     covers: Sequence[Cover],
     archive: ArchiveGallery,
     context: Context,
+    counts: FollowerCounts,
     scope: Scope,
     signals: SocialSnapshot,
     owner_name: str | None,
@@ -285,7 +306,7 @@ def prepare_candidates(
             partial = True
     taste = distinctive_reaction_tags(observations, base, observed_baseline)
     style, familiar_models = recent_weights(recent.rows, base, observed_baseline)
-    features, profiles = context.cover_features(covers[:MAX_WIRE_COVERS])
+    features, profiles = context.cover_features(covers[:MAX_WIRE_COVERS], counts)
     models: dict[int, tuple[int, ...]] = {}
     if familiar_models:
         relevant = tuple(
@@ -298,7 +319,7 @@ def prepare_candidates(
     partial = (
         partial
         or len(features) != len(covers)
-        or any(item.author is None or item.author not in profiles for item in covers)
+        or any(item.artwork not in profiles for item in covers)
     )
     candidates = []
     for cover in covers:
@@ -332,7 +353,7 @@ def prepare_candidates(
                     (familiar_models.get(ident, 0) for ident in models.get(cover.artwork, ())),
                     default=0,
                 ),
-                profiles.get(author) if author is not None else None,
+                profiles.get(cover.artwork),
                 affinity,
                 author in signals.followed,
                 own,
@@ -349,10 +370,12 @@ class Recommendations:
         self,
         archive: ArchiveGallery,
         gateway: SocialGateway,
+        counts: FollowerCounts,
         clock: Callable[[], float] = time.monotonic,
     ):
         self.archive = archive
         self.gateway = gateway
+        self.counts = counts
         self.clock = clock
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -402,6 +425,7 @@ class Recommendations:
                     rows,
                     self.archive,
                     Context(self.gateway, scope.owner, self.stop, allowed),
+                    self.counts,
                     scope,
                     signals,
                     owner_name,

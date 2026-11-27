@@ -16,6 +16,7 @@ from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.card_metadata import CardMetadata
+from discovery_core.follower_counts import CREATOR_TTL, FollowerCounts
 from discovery_core.gallery_actions import GalleryActions
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
@@ -36,6 +37,8 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
     actions = ActionProvider()
     batches: list[tuple[str, list[object]]] = []
     reads: list[str] = []
+    now = [1.0]
+    unavailable = [False]
     with archive.write() as db:
         db.execute("UPDATE metadata SET thumbnail=NULL WHERE media_type='video'")
         db.execute("UPDATE metadata SET creator_id=? WHERE id IN (1,2)", (actions.creator,))
@@ -55,6 +58,8 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         items = [v["json"] for v in json.loads(request.url.params["input"]).values()]
         batches.append((method, items))
         if method == "user.getCreator":
+            if unavailable[0]:
+                return httpx.Response(503)
             data = [
                 {
                     "id": actions.creator,
@@ -88,7 +93,11 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
             lambda _: [],
             ArchiveGallery(archive),
             actions=GalleryActions(ActionWire(credentials, httpx.MockTransport(actions))),
-            card_metadata=CardMetadata(SocialGateway(credentials, wire)),
+            card_metadata=CardMetadata(
+                SocialGateway(credentials, wire),
+                FollowerCounts(tmp_path / "counts.sqlite", lambda: now[0]),
+                lambda: now[0],
+            ),
         )
 
     package = io.BytesIO()
@@ -102,7 +111,7 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
             fixture_owner=OWNER,
             fixture_social=True,
             module_factory=registry,
-            media=MediaRelay(wire),
+            media=MediaRelay(wire, clock=lambda: now[0]),
             package_factory=lambda reg: PackageManager(tmp_path, reg),
         ) as app,
         sync_playwright() as playwright,
@@ -184,6 +193,19 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         route = waiting.pop()
         route.fulfill(response=route.fetch())
         expect(card.get_by_label("Hearts: 16", exact=True)).to_be_visible()
+        assert actions.writes == ["reaction.toggle"]
+        page.unroute(pattern)
+        unavailable[0] = True
+        now[0] += CREATOR_TTL
+        page.reload()
+        expect(card.get_by_text("1,234 followers (cached)", exact=True)).to_be_visible()
+        expect(card.get_by_label("Hearts: 16, reacted", exact=True)).to_be_visible()
+        avatar.evaluate("img => img.decode()")
+        page.screenshot(path=shots / f"stale-followers-{width}.png")
+        attempted = sum(method == "user.getCreator" for method, _ in batches)
+        page.reload()
+        expect(card.get_by_text("1,234 followers (cached)", exact=True)).to_be_visible()
+        assert sum(method == "user.getCreator" for method, _ in batches) == attempted
         assert actions.writes == ["reaction.toggle"]
         assert not errors
         browser.close()
