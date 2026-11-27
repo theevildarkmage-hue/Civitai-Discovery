@@ -122,6 +122,12 @@ def _table_columns(
         "legacy_block_coverage_audits",
         "seen_creators",
         "sync_state",
+        "creator_followers",
+        "hidden_creators",
+        "hidden_images",
+        "hidden_tags",
+        "reacted_images",
+        "followed_creators",
     ],
 ) -> frozenset[str]:
     row = db.execute(

@@ -40,6 +40,11 @@ def _owner(db: sqlite3.Connection, owner: int) -> None:
         raise LegacySourceError("The v3 viewing history does not match this Civitai account.")
 
 
+def legacy_account_binding(source: Path, owner: int) -> None:
+    with open_legacy(source) as (db, _):
+        _owner(db, owner)
+
+
 def _rows(db: sqlite3.Connection, deadline: float) -> Iterator[tuple[date, str] | None]:
     columns = _table_columns(db, "seen_creators")
     if not {"day", "username_key"}.issubset(columns):

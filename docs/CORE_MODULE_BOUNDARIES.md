@@ -14,6 +14,8 @@ Core owns the private account activity scan, transactional cursor and immutable 
 
 The owned loopback launcher handles process shutdown. Settings uses the shared confirmation UI through the trusted shell. The optional Windows notification area controls only the server instance that created it. No installed module capability can stop the server or register a tray command. See [ADR-0048](decisions/ADR-0048-keep-windows-tray-on-the-owned-runtime.md).
 
+Core application updates use an independently signed release contract and owned launcher, not the module catalog. Settings renders the state and asks for explicit confirmation through the shared SDK. It has no access to trust configuration, signing material, archive paths or the running child. Installed modules cannot check, stage, schedule or activate a core update. See [ADR-0049](decisions/ADR-0049-activate-core-updates-outside-the-running-app.md).
+
 ## Shared artwork contract
 
 - `renderArtworkCard` receives typed artwork, optional stats/recommendation/creator information, and callbacks for media, navigation and detail opening. The creator presentation accepts a scoped carousel callback. The single-work presentation does not get one and does not invent an artwork count or reaction total.

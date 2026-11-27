@@ -211,6 +211,32 @@ class FollowerCounts:
                 ),
             )
 
+    def merge_legacy_counts(
+        self, owner: int, rows: Sequence[tuple[int, int, float]], authorized: Callable[[], bool]
+    ) -> int:
+        """Insert display-only observations. Imported names never establish verified aliases."""
+        if bounded_int(owner) is None or len(rows) > MAX_SCOPE:
+            raise ValueError("Invalid legacy follower scope.")
+        cutoff = self.clock() - CREATOR_TTL - 1
+        with self.lock, self._connect() as db:
+            if not authorized():
+                raise ValueError("The legacy follower transfer is no longer authorized.")
+            if owner in self.erased_before:
+                return 0
+            result = db.executemany(
+                "INSERT OR IGNORE INTO followers VALUES (?,?,?,?)",
+                (
+                    (owner, ident, count, min(at, cutoff))
+                    for ident, count, at in rows
+                    if bounded_int(ident) is not None
+                    and bounded_int(count, zero=True) is not None
+                    and math.isfinite(at)
+                ),
+            )
+            if not authorized():
+                raise ValueError("The legacy follower transfer is no longer authorized.")
+            return result.rowcount
+
     def erase(self, owner: int) -> None:
         with self.lock:
             with self._connect() as db:

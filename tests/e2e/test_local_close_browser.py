@@ -12,6 +12,7 @@ import httpx
 import pytest
 from conftest import bind_browser_port
 from discovery_core.civitai_gateway import Page as ArchivePage
+from discovery_core.core_updates import CoreUpdates
 from discovery_core.data_http import DataServices
 from discovery_core.identity import SessionState
 from discovery_core.main import LocalServices, build_local_server, create_app
@@ -28,6 +29,7 @@ def owned(
     root: Path,
     *,
     capture: tuple[threading.Event, threading.Event] | None = None,
+    updates: CoreUpdates | None = None,
 ) -> Iterator[tuple[str, dict[str, str], threading.Thread]]:
     ticket = secrets.token_urlsafe(32)
 
@@ -39,7 +41,9 @@ def owned(
     with socket.socket() as stream:
         port = bind_browser_port(stream)
         network = NetworkPolicy.loopback(port)
-        services = replace(LocalServices.from_root(root, network), authorize=fixture_session)
+        services = replace(
+            LocalServices.from_root(root, network), authorize=fixture_session, core_updates=updates
+        )
         data = None
         if capture is not None:
             entered, canceled = capture

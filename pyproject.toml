@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 discovery = "discovery_core.main:main"
+discovery-launch = "discovery_core.core_update_command:main"
 
 [project.optional-dependencies]
 windows-tray = ["pillow==13.0.0; sys_platform == 'win32'", "pystray==0.19.5; sys_platform == 'win32'"]

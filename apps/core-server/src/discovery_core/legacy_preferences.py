@@ -2,10 +2,19 @@
 
 import hashlib
 import json
+import secrets
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from .legacy_archive_source import LegacySourceError
+from .legacy_seen import legacy_account_binding
+from .state import SettingsStore
 
 MAX_PREFERENCES = 64 * 1024
 RATINGS = {1: "PG", 2: "PG-13", 4: "R", 8: "X", 16: "XXX"}
@@ -95,3 +104,89 @@ def prepare_preferences(path: Path) -> LegacyPreferences:
     return LegacyPreferences(
         hashlib.sha256(raw).hexdigest(), core, gallery, prefs.get("autoCapture") is True
     )
+
+
+class PreferenceCommand(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    action: Literal["preview", "apply"]
+    ticket: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
+    enable_collection: bool = False
+
+
+@dataclass(frozen=True)
+class PreparedPreferences:
+    owner: int
+    ticket: str
+    fingerprint: str
+    expires: float
+    revision: int
+    count: int
+    collection_consent: bool
+
+
+class LegacyPreferenceTransfer:
+    def __init__(self, source: Path, target: SettingsStore) -> None:
+        self.source = source
+        self.target = target
+        self.lock = threading.Lock()
+        self.pending: PreparedPreferences | None = None
+
+    def _plan(self, owner: int) -> LegacyPreferences:
+        legacy_account_binding(self.source / "taste.sqlite3", owner)
+        return prepare_preferences(self.source / "settings.json")
+
+    def execute(
+        self, owner: int, command: PreferenceCommand, allowed: Callable[[], bool]
+    ) -> dict[str, object]:
+        with self.lock:
+            if not allowed():
+                raise LegacySourceError(
+                    "The preference transfer is not authorized for this session."
+                )
+            if (
+                command.action == "preview"
+                and command.ticket is None
+                and not command.enable_collection
+            ):
+                plan = self._plan(owner)
+                current = self.target.read()
+                if not allowed():
+                    raise LegacySourceError(
+                        "The preference transfer is not authorized for this session."
+                    )
+                self.pending = PreparedPreferences(
+                    owner,
+                    secrets.token_hex(16),
+                    plan.fingerprint,
+                    time.monotonic() + 600,
+                    current.revision,
+                    len(plan.core) + len(plan.gallery),
+                    plan.restore_collection_needs_consent,
+                )
+                return {"phase": "preview", "ticket": self.pending.ticket, **plan.projection()}
+            pending = self.pending
+            if (
+                command.action != "apply"
+                or pending is None
+                or pending.owner != owner
+                or pending.expires <= time.monotonic()
+                or command.ticket is None
+                or not secrets.compare_digest(pending.ticket, command.ticket)
+            ):
+                raise LegacySourceError("Preview the v3 preferences again before importing.")
+            plan = self._plan(owner)
+            if plan.fingerprint != pending.fingerprint or not allowed():
+                raise LegacySourceError(
+                    "The v3 preferences changed. Preview them again before importing."
+                )
+            values = dict(plan.core)
+            if pending.collection_consent:
+                values["collection_auto"] = command.enable_collection
+            elif command.enable_collection:
+                raise LegacySourceError(
+                    "The v3 profile does not have an enabled collection schedule."
+                )
+            applied = self.target.transfer_v3_preferences(
+                pending.revision, plan.fingerprint, values, plan.gallery
+            )
+            return {"phase": "complete", "applied": applied, "preferenceCount": pending.count}

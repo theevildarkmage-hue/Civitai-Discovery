@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="system">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -19,7 +19,7 @@
             height="72"
             alt="Civitai Discovery"
           />
-          <span class="version">4.0</span>
+          <span id="app-version" class="version">4.0</span>
         </div>
         <div class="topbar-actions">
           <span class="environment"
@@ -184,6 +184,30 @@
             <p class="hint">Inline gallery videos always start muted.</p>
           </fieldset>
           <fieldset>
+            <legend>Application updates</legend>
+            <label>
+              <input type="checkbox" id="check-for-updates" />
+              Check for application updates automatically
+            </label>
+            <details id="core-update-panel" class="settings-network">
+              <summary>Check and install updates</summary>
+              <p data-core-status role="status"></p>
+              <p data-core-result class="hint"></p>
+              <div class="actions">
+                <button type="button" data-core-check hidden>Check now</button>
+                <button type="button" data-core-download hidden>
+                  Download update
+                </button>
+                <button type="button" data-core-apply hidden>
+                  Install update
+                </button>
+                <button type="button" data-core-reopen hidden>
+                  Reload app
+                </button>
+              </div>
+            </details>
+          </fieldset>
+          <fieldset>
             <legend>Daily Gallery preferences</legend>
             <div class="gallery-volume-fields">
               <label>
@@ -271,6 +295,26 @@
         <h2 id="archive-title">Storage</h2>
         <p id="archive-status" aria-live="polite">Reading archive…</p>
         <p id="archive-feedback" class="notice" aria-live="polite"></p>
+        <div id="legacy-preferences" class="storage-section" hidden>
+          <h3>v3 preferences</h3>
+          <p class="hint">
+            Review importable choices. Credentials, trust settings, and network
+            access are not transferred.
+          </p>
+          <p id="legacy-preferences-status" role="status"></p>
+          <label id="legacy-collection-consent" hidden>
+            <input id="legacy-collection-enable" type="checkbox" /> Resume the
+            old automatic collection schedule
+          </label>
+          <div class="actions">
+            <button id="legacy-preferences-preview" type="button">
+              Preview preferences
+            </button>
+            <button id="legacy-preferences-apply" type="button" hidden>
+              Import preferences
+            </button>
+          </div>
+        </div>
         <div id="legacy-viewing" class="storage-section" hidden>
           <h3>v3 creator viewing history</h3>
           <p class="hint">
@@ -284,6 +328,26 @@
             </button>
             <button id="legacy-viewing-merge" type="button" hidden>
               Import viewing history
+            </button>
+          </div>
+        </div>
+        <div id="legacy-caches" class="storage-section" hidden>
+          <h3>v3 account caches</h3>
+          <p class="hint">
+            Retain eligible follower counts as cached numbers and verified-owner
+            exclusions as stale restrictions.
+          </p>
+          <p id="legacy-caches-status" role="status"></p>
+          <p id="legacy-caches-rebuild" class="hint"></p>
+          <div class="actions">
+            <button id="legacy-caches-preview" type="button">
+              Preview cached data
+            </button>
+            <button id="legacy-caches-followers" type="button" hidden>
+              Keep cached follower counts
+            </button>
+            <button id="legacy-caches-restrictions" type="button" hidden>
+              Keep cached exclusions
             </button>
           </div>
         </div>
@@ -434,7 +498,7 @@
         <p id="service-status" role="status" aria-live="polite">
           Checking connection…
         </p>
-        <p>Unofficial companion · Development build</p>
+        <p id="build-caption">Unofficial companion · Development build</p>
       </footer>
     </main>
     <dialog

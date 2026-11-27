@@ -34,6 +34,30 @@ type SeenTransfer = {
   counts?: { creatorDays: number; unreliableRows: number };
   imported?: number;
 };
+type PreferenceTransfer = {
+  available?: boolean;
+  phase?: "preview" | "complete";
+  ticket?: string;
+  preferenceCount?: number;
+  collectionConsentRequired?: boolean;
+  applied?: boolean;
+};
+type CacheTransfer = {
+  available?: boolean;
+  phase?: "preview" | "complete";
+  ticket?: string;
+  counts?: {
+    followerCounts: number;
+    hiddenCreators: number;
+    hiddenArtwork: number;
+    hiddenTags: number;
+    rebuildTaste: boolean;
+    rebuildFollows: boolean;
+  };
+  rebuildTimeMachine?: boolean;
+  importedFollowers?: number;
+  installedRestrictions?: boolean;
+};
 
 type RequestJson = <T>(
   path: string,
@@ -85,6 +109,69 @@ export function createDataPanel(request: RequestJson): () => void {
     },
   });
   panel.append(migration.root);
+  const preferences = control("legacy-preferences");
+  const prefsStatus = control("legacy-preferences-status");
+  const prefsPreview = control<HTMLButtonElement>("legacy-preferences-preview");
+  const prefsApply = control<HTMLButtonElement>("legacy-preferences-apply");
+  const prefsSchedule = control("legacy-collection-consent");
+  const prefsConsent = control<HTMLInputElement>("legacy-collection-enable");
+  let preferenceTicket: string | undefined;
+  prefsPreview.addEventListener("click", async () => {
+    preferenceTicket = undefined;
+    prefsApply.hidden = prefsSchedule.hidden = true;
+    prefsConsent.checked = false;
+    prefsPreview.disabled = true;
+    prefsStatus.textContent = "Preparing the preferences preview…";
+    try {
+      const ready = await request<PreferenceTransfer>(
+        "/api/legacy-preferences",
+        { action: "preview" },
+      );
+      preferenceTicket = ready.ticket;
+      prefsStatus.textContent = `${ready.preferenceCount ?? 0} portable preferences. Nothing has been saved.`;
+      prefsApply.hidden = !ready.preferenceCount || !preferenceTicket;
+      prefsSchedule.hidden = ready.collectionConsentRequired !== true;
+    } catch (error) {
+      prefsStatus.textContent =
+        error instanceof Error
+          ? error.message
+          : "The preferences preview is unavailable.";
+    } finally {
+      prefsPreview.disabled = false;
+    }
+  });
+  prefsApply.addEventListener("click", () => {
+    const proof = preferenceTicket;
+    if (!proof) return;
+    const enable = !prefsSchedule.hidden && prefsConsent.checked;
+    confirmAction(preferences, prefsApply, {
+      title: "Import the v3 preferences?",
+      description:
+        "Apply these supported choices to this installation. The original profile will remain unchanged.",
+      confirm: "Import choices",
+      pending: "Saving portable preferences…",
+      failure: "The preferences were not imported. Preview them again.",
+      apply: async () => {
+        const state = await request<PreferenceTransfer>(
+          "/api/legacy-preferences",
+          {
+            action: "apply",
+            ticket: proof,
+            enable_collection: enable,
+          },
+        );
+        if (state.phase !== "complete")
+          throw new Error("Transfer not confirmed");
+        preferenceTicket = undefined;
+        prefsSchedule.hidden = prefsApply.hidden = true;
+        prefsStatus.textContent = state.applied
+          ? "The v3 preferences were imported."
+          : "These preferences were already imported.";
+        window.dispatchEvent(new Event("discovery-content-change"));
+      },
+      fallback: () => prefsPreview,
+    });
+  });
   const viewing = control("legacy-viewing");
   const viewingStatus = control("legacy-viewing-status");
   const viewingPreview = control<HTMLButtonElement>("legacy-viewing-preview");
@@ -147,6 +234,89 @@ export function createDataPanel(request: RequestJson): () => void {
       fallback: () => viewingPreview,
     });
   });
+  const caches = control("legacy-caches");
+  const cachesStatus = control("legacy-caches-status");
+  const cachesRebuild = control("legacy-caches-rebuild");
+  const cachesPreview = control<HTMLButtonElement>("legacy-caches-preview");
+  const cachesFollowers = control<HTMLButtonElement>("legacy-caches-followers");
+  const cachesExclusions = control<HTMLButtonElement>(
+    "legacy-caches-restrictions",
+  );
+  let cachesProof: string | undefined;
+  cachesPreview.addEventListener("click", async () => {
+    cachesProof = undefined;
+    cachesPreview.disabled =
+      cachesFollowers.hidden =
+      cachesExclusions.hidden =
+        true;
+    cachesStatus.textContent = "Preparing the read-only cache preview…";
+    try {
+      const ready = await request<CacheTransfer>("/api/legacy-caches", {
+        action: "preview",
+      });
+      cachesProof = ready.ticket;
+      const counts = ready.counts;
+      if (!counts || !cachesProof)
+        throw new Error("No cache preview was confirmed.");
+      cachesStatus.textContent = `${counts.followerCounts} follower counts, ${counts.hiddenCreators} hidden creators, ${counts.hiddenArtwork} hidden artworks, and ${counts.hiddenTags} hidden tags.`;
+      cachesFollowers.hidden = !counts.followerCounts;
+      cachesExclusions.hidden = !(
+        counts.hiddenCreators ||
+        counts.hiddenArtwork ||
+        counts.hiddenTags
+      );
+      const rebuild = [];
+      if (counts.rebuildTaste) rebuild.push("taste analysis");
+      if (counts.rebuildFollows) rebuild.push("follow authority");
+      if (ready.rebuildTimeMachine)
+        rebuild.push("Time Machine positions without a verified owner");
+      cachesRebuild.textContent = rebuild.length
+        ? `Rebuilt from the current account: ${rebuild.join(", ")}. The original data is not changed.`
+        : "";
+    } catch (error) {
+      cachesStatus.textContent =
+        error instanceof Error ? error.message : "Cache preview unavailable.";
+      cachesRebuild.textContent = "";
+    } finally {
+      cachesPreview.disabled = false;
+    }
+  });
+  for (const [action, button] of [
+    ["followers", cachesFollowers],
+    ["restrictions", cachesExclusions],
+  ] as const) {
+    button.addEventListener("click", () => {
+      const ticket = cachesProof;
+      if (!ticket) return;
+      const followers = action === "followers";
+      confirmAction(caches, button, {
+        title: followers
+          ? "Keep the v3 follower counts?"
+          : "Keep the v3 cached exclusions?",
+        description: followers
+          ? "Keep old counts for display until they can be refreshed. Current observations are preserved."
+          : "Keep restrictive rules until a current Civitai refresh. Existing verified rules will not be replaced.",
+        confirm: "Keep cache",
+        pending: "Saving the scoped cache…",
+        failure: "The cache was not imported. Preview the local profile again.",
+        apply: async () => {
+          const saved = await request<CacheTransfer>("/api/legacy-caches", {
+            action,
+            ticket,
+          });
+          if (saved.phase !== "complete")
+            throw new Error("Cache import not confirmed");
+          cachesStatus.textContent = followers
+            ? `Kept ${saved.importedFollowers ?? 0} new cached follower counts.`
+            : saved.installedRestrictions
+              ? "The v3 exclusions are kept as stale restrictions."
+              : "Existing verified restrictions were kept.";
+          if (!followers)
+            window.dispatchEvent(new Event("discovery-content-change"));
+        },
+      });
+    });
+  }
   const integrity = archiveIntegrity({
     review: (scope, signal) =>
       request<IntegrityReport>(
@@ -294,6 +464,20 @@ export function createDataPanel(request: RequestJson): () => void {
   return () => {
     void load();
     void migration.refresh();
+    void request<PreferenceTransfer>("/api/legacy-preferences")
+      .then((state) => {
+        preferences.hidden = state.available !== true;
+      })
+      .catch(() => {
+        preferences.hidden = true;
+      });
+    void request<CacheTransfer>("/api/legacy-caches")
+      .then((state) => {
+        caches.hidden = state.available !== true;
+      })
+      .catch(() => {
+        caches.hidden = true;
+      });
     void request<SeenTransfer>("/api/legacy-viewing")
       .then(showViewing)
       .catch(() => {

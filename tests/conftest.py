@@ -20,6 +20,8 @@ from discovery_core.content_mirror import ContentMirror
 from discovery_core.data_http import DataServices
 from discovery_core.identity import SessionState
 from discovery_core.identity_http import BrowserIdentity
+from discovery_core.legacy_cache import LegacyCacheTransfer
+from discovery_core.legacy_preferences import LegacyPreferenceTransfer
 from discovery_core.legacy_seen import LegacySeenTransfer
 from discovery_core.main import WEB, LocalServices, create_app
 from discovery_core.module_media import MediaRelay
@@ -72,6 +74,8 @@ def serve(
     snapshot_web: bool = False,
     account_avatar: AccountAvatar | None = None,
     legacy_viewing: LegacySeenTransfer | None = None,
+    legacy_preferences: LegacyPreferenceTransfer | None = None,
+    legacy_caches: LegacyCacheTransfer | None = None,
 ) -> Iterator[Harness]:
     ticket = secrets.token_urlsafe(32)
 
@@ -113,6 +117,10 @@ def serve(
             services = replace(services, account_avatar=account_avatar)
         if legacy_viewing is not None:
             services = replace(services, legacy_viewing=legacy_viewing)
+        if legacy_preferences is not None or legacy_caches is not None:
+            services = replace(
+                services, legacy_preferences=legacy_preferences, legacy_caches=legacy_caches
+            )
         if module_factory is not None:
             services = replace(services, modules=module_factory(services), media=media)
         if package_factory is not None and services.modules is not None:

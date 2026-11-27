@@ -8,6 +8,7 @@ import {
 import { createDataPanel } from "./data";
 import { createAppPanel, type Registry } from "./apps";
 import { RequestError } from "./request-error";
+import { mountCoreUpdate } from "./core-update";
 import { clearGallerySelections } from "./gallery-session";
 import { beginReadingSession } from "./reading-session";
 import { confirmAction } from "../../../packages/sdk/src/action-confirmation";
@@ -35,6 +36,7 @@ type Preferences = {
   collection_auto: boolean;
   collection_minute: number | null;
   detail_video_sound: boolean;
+  check_for_updates: boolean;
   hide_high_volume_creators: boolean;
   high_volume_threshold: 50 | 100 | 150 | 200;
   apply_account_filters: boolean;
@@ -115,6 +117,12 @@ async function request<T>(
 let settings: Settings | undefined;
 let diagnostics: Diagnostics | undefined;
 const form = element<HTMLFormElement>("settings-form");
+const autoUpdates = element<HTMLInputElement>("check-for-updates");
+const configureUpdates = mountCoreUpdate(
+  element<HTMLDetailsElement>("core-update-panel"),
+  request,
+);
+let managedUpdates = false;
 const save = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 const reload = element<HTMLButtonElement>("reload-settings");
 const closeLocalApp = element<HTMLButtonElement>("close-local-app");
@@ -309,6 +317,8 @@ async function loadSettings(): Promise<void> {
       minute: settings.values.collection_minute,
     });
     playbackSound.checked = settings.values.detail_video_sound;
+    autoUpdates.checked = settings.values.check_for_updates;
+    configureUpdates(managedUpdates);
     hideHighVolume.checked = settings.values.hide_high_volume_creators;
     highVolumeLimit.value = String(settings.values.high_volume_threshold);
     highVolumeLimit.disabled = !hideHighVolume.checked;
@@ -362,6 +372,7 @@ async function saveSettings(snapshot: Settings): Promise<void> {
         collection_auto: collection.enabled,
         collection_minute: collection.minute,
         detail_video_sound: playbackSound.checked,
+        check_for_updates: autoUpdates.checked,
         hide_high_volume_creators: hideHighVolume.checked,
         high_volume_threshold: Number(highVolumeLimit.value),
         apply_account_filters: accountFilter.checked,
@@ -371,6 +382,7 @@ async function saveSettings(snapshot: Settings): Promise<void> {
     });
     applyPreferences(settings);
     settingsMessage.textContent = "Settings saved.";
+    configureUpdates(managedUpdates);
     void contentSummary.load();
     const { values } = settings;
     if (
@@ -483,6 +495,8 @@ type Bootstrap = {
   blocked: string;
   settingsRecovery?: boolean;
   canCloseLocalApp?: boolean;
+  canUpdateCore?: boolean;
+  build?: { version: string; channel: "stable" | "preview" };
   account?: { name: string | null; avatar: boolean } | null;
 };
 
@@ -635,8 +649,18 @@ async function boot(): Promise<void> {
   }
   try {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
+    if (bootstrap.build) {
+      element("app-version").textContent = bootstrap.build.version;
+      element("build-caption").textContent =
+        bootstrap.build.channel === "stable"
+          ? "Unofficial companion · Stable release"
+          : "Unofficial companion · Preview release";
+    }
     closeLocalApp.hidden =
       !bootstrap.authenticated || bootstrap.canCloseLocalApp !== true;
+    managedUpdates =
+      bootstrap.authenticated && bootstrap.canUpdateCore === true;
+    configureUpdates(managedUpdates);
     if (bootstrap.settingsRecovery) {
       document.documentElement.dataset.theme = "system";
       element("welcome").hidden = false;
