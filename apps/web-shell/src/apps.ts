@@ -3,6 +3,8 @@ import {
   renderArtworkDetailMedia,
 } from "../../../packages/sdk/src/artwork-detail";
 import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
+import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
+import { readArtworkFacts } from "./artwork-facts-request";
 import {
   ArtworkDeck,
   renderArtworkCard,
@@ -17,6 +19,7 @@ type AppRow = {
   permissions: string[];
 };
 import {
+  appendGalleryWindow,
   galleryMedia,
   renderGallery,
   type GalleryWindow,
@@ -51,6 +54,7 @@ type ScreenBlock =
       social_actions: boolean;
       seen_tracking: boolean;
       card_metadata?: boolean;
+      artwork_details?: boolean;
       collection_actions?: boolean;
       hide_artist?: boolean;
     }
@@ -60,6 +64,7 @@ type ScreenBlock =
       title: string;
       media: boolean;
       card_metadata?: boolean;
+      artwork_details?: boolean;
       collection_actions?: boolean;
       hide_artist?: boolean;
     }
@@ -68,6 +73,7 @@ type ScreenBlock =
       title: string;
       social_actions: boolean;
       card_metadata?: boolean;
+      artwork_details?: boolean;
       collection_actions?: boolean;
       hide_artist?: boolean;
     }
@@ -86,7 +92,7 @@ type Screen = {
 type RequestJson = <T>(
   path: string,
   body?: unknown,
-  options?: { keepalive: boolean },
+  options?: { keepalive?: boolean; signal?: AbortSignal },
 ) => Promise<T>;
 
 const permissionLabels: Record<string, string> = {
@@ -153,6 +159,7 @@ export function createAppPanel(
   const detailMedia = document.getElementById("app-detail-media")!;
   const actionPanel = document.getElementById("app-account-actions")!;
   const detailNav = document.getElementById("app-detail-navigation")!;
+  const detailFacts = document.getElementById("app-detail-facts")!;
   const message = document.getElementById("app-message")!;
   const installNote = document.getElementById("app-install-note")!;
   const feedback = document.getElementById("app-feedback")!;
@@ -181,9 +188,13 @@ export function createAppPanel(
 
   function releaseMedia(): void {
     releaseArtworkMedia(detailMedia);
+    stopFacts?.();
+    stopFacts = undefined;
+    detailFacts.hidden = true;
   }
 
   let stopDetailNavigation: (() => void) | undefined;
+  let stopFacts: (() => void) | undefined;
 
   function openCard(
     app: string,
@@ -193,12 +204,19 @@ export function createAppPanel(
     social = false,
     carousel?: ArtworkCarousel,
     update?: ReactionUpdate,
+    includeFacts = false,
   ): void {
     stopDetailNavigation?.();
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
-    showCard(app, card, name, window, undefined, () =>
-      carousel?.reportMissing(card.id),
+    showCard(
+      app,
+      card,
+      name,
+      window,
+      undefined,
+      () => carousel?.reportMissing(card.id),
+      includeFacts,
     );
     details.showModal();
     if (!window) return;
@@ -221,8 +239,14 @@ export function createAppPanel(
         card as GalleryCard,
         carousel,
         (selected) => {
-          showCard(app, selected, name, window, undefined, () =>
-            carousel.reportMissing(selected.id),
+          showCard(
+            app,
+            selected,
+            name,
+            window,
+            undefined,
+            () => carousel.reportMissing(selected.id),
+            includeFacts,
           );
           if (social) addActions(selected.id);
         },
@@ -236,6 +260,7 @@ export function createAppPanel(
     mark: () => Promise<void>,
     social: boolean,
     unavailable?: () => void,
+    includeFacts = false,
   ): void {
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
@@ -254,6 +279,7 @@ export function createAppPanel(
         details.close();
         unavailable?.();
       },
+      includeFacts,
     );
     const hint = node("span");
     hint.setAttribute("role", "status");
@@ -278,7 +304,11 @@ export function createAppPanel(
     window?: GalleryWindow,
     customUrl?: string,
     unavailable?: () => void,
+    includeFacts = false,
   ): void {
+    stopFacts?.();
+    stopFacts = undefined;
+    detailFacts.hidden = !includeFacts;
     detailName.textContent = name;
     detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
     renderArtworkDetailMedia(detailMedia, {
@@ -291,6 +321,22 @@ export function createAppPanel(
         if (details.open) unavailable?.();
       },
     });
+    if (includeFacts) {
+      const scoped = new URLSearchParams({
+        app_id: app,
+        artwork: String(card.id),
+      });
+      if (window) appendGalleryWindow(scoped, window);
+      else if (customUrl) scoped.set("history", "true");
+      stopFacts = renderArtworkFacts(detailFacts, {
+        artwork: card.id,
+        full: card.hasMedia
+          ? (customUrl ?? galleryMedia(app, card.id, window))
+          : undefined,
+        read: (signal) => readArtworkFacts(request, scoped, signal),
+        onFiltered: () => releaseArtworkMedia(detailMedia),
+      });
+    }
   }
 
   async function load(): Promise<void> {
@@ -444,6 +490,7 @@ export function createAppPanel(
                 block.social_actions,
                 carousel,
                 update,
+                block.artwork_details === true,
               ),
             (area, artwork, window, update) =>
               accountActions(
@@ -474,6 +521,7 @@ export function createAppPanel(
                 block.hide_artist === true ? onContentChanged : undefined,
             },
             block.card_metadata === true,
+            block.artwork_details === true,
           );
         } else if (block.kind === "history") {
           renderHistory(
@@ -482,7 +530,14 @@ export function createAppPanel(
             block.card_metadata === true,
             request,
             (card, mark, unavailable) =>
-              openHistory(id, card, mark, block.social_actions, unavailable),
+              openHistory(
+                id,
+                card,
+                mark,
+                block.social_actions,
+                unavailable,
+                block.artwork_details === true,
+              ),
             {
               collections: block.collection_actions === true,
               hideArtist:

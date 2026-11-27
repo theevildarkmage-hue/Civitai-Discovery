@@ -1,0 +1,46 @@
+.sdk-artwork-facts {
+  max-width: 100%;
+  max-height: min(38dvh, 25rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+  padding-inline-end: 0.5rem;
+}
+
+.sdk-artwork-facts h3 {
+  margin-block-start: 0.5rem;
+}
+
+.sdk-artwork-facts dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 0.75rem;
+}
+
+.sdk-artwork-facts dt {
+  font-weight: 650;
+}
+
+.sdk-artwork-facts dd {
+  margin: 0;
+}
+
+.sdk-artwork-facts a {
+  color: inherit;
+  text-underline-offset: 0.13em;
+}
+
+.sdk-artwork-facts details {
+  margin-top: 0.75rem;
+}
+
+.sdk-artwork-prompt {
+  white-space: pre-wrap;
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.sdk-artwork-facts [role="status"]:empty {
+  display: none;
+}

@@ -22,6 +22,7 @@ from .app_packages import PackageAction, PackageManager
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired, CollectionSelection
+from .artwork_facts import ArtworkDetailService, FactsFiltered, FactsUnavailable
 from .card_metadata import MAX_ARTWORKS, CardMetadata
 from .catalog_wire import CatalogWire
 from .community import Community, CommunityCommand
@@ -77,6 +78,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-tags",
     "/api/app-gallery-actions",
     "/api/app-artwork-collections",
+    "/api/app-artwork-facts",
     "/api/app-hide-artist",
     "/api/app-gallery-seen",
     "/api/app-history",
@@ -688,6 +690,42 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Card metadata is unavailable.") from None
 
+    @app.get("/api/app-artwork-facts")
+    async def artwork_facts(
+        request: Request,
+        app_id: str,
+        artwork: Annotated[int, Query(gt=0, le=2**53 - 1)],
+        day: date | None = None,
+        segment: Segment = "all",
+        model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
+        history: bool = False,
+        community: bool = False,
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Artwork details are unavailable.")
+        try:
+            return await run_in_threadpool(
+                registry.artwork_facts,
+                app_id,
+                card_decoration_view(day, segment, model, media_filter, history, community),
+                artwork,
+                request.state.discovery_viewer,
+                lambda: validated_session(request),
+            )
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Artwork details are unavailable."
+            ) from None
+        except FactsFiltered as error:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "artwork-filtered", "message": str(error)},
+            ) from None
+        except FactsUnavailable as error:
+            raise HTTPException(status_code=503, detail=str(error)) from None
+
     @app.get("/api/app-gallery-avatar")
     async def gallery_avatar(
         request: Request,
@@ -1217,6 +1255,7 @@ def main() -> None:
             if browser
             else None,
             card_metadata=CardMetadata(social_wire, followers) if browser else None,
+            artwork_details=ArtworkDetailService(social_wire) if browser else None,
             seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
             time_machine=history,
             profile_features=profile,

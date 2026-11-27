@@ -144,6 +144,7 @@ export function openArtworkDialog(
   const heading = document.createElement("h4");
   const close = document.createElement("button");
   const lifetime = new AbortController();
+  const cleanups = new Set<() => void>();
   const detached = new MutationObserver(() => {
     if (!dialog.isConnected) dispose(false);
   });
@@ -163,6 +164,8 @@ export function openArtworkDialog(
   function dispose(returnFocus: boolean) {
     detached.disconnect();
     lifetime.abort();
+    for (const cleanup of cleanups) cleanup();
+    cleanups.clear();
     releaseArtworkMedia(frame);
     dialog.remove();
     if (returnFocus && trigger.isConnected) trigger.focus();
@@ -182,7 +185,13 @@ export function openArtworkDialog(
   if (host.parentElement)
     detached.observe(host.parentElement, { childList: true, subtree: true });
   dialog.showModal();
-  return { dialog, frame, heading, close };
+  return {
+    dialog,
+    frame,
+    heading,
+    close,
+    onDispose: (cleanup: () => void) => cleanups.add(cleanup),
+  };
 }
 
 export function openArtworkActionDialog(

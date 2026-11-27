@@ -13,6 +13,7 @@ from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.artist_hiding import ArtistHiding
 from discovery_core.artwork_collections import ArtworkCollections
+from discovery_core.artwork_facts import ArtworkDetailService
 from discovery_core.card_metadata import CardMetadata
 from discovery_core.civitai_gateway import ENDPOINT, ListingGateway
 from discovery_core.content_mirror import ContentMirror
@@ -88,6 +89,8 @@ def test_time_machine_primes_independently_and_reloads_progress(
             hide_writes.append(json.loads(request.content)["json"])
             hidden_artist = True
             return envelope({"success": True})
+        if action.endswith("tag.getVotableTags"):
+            return httpx.Response(200, json=[envelope([{"id": 72, "name": "Landscape"}]).json()])
         if action.endswith("user.getFollowingUsers"):
             return envelope([451, 452])
         if action.endswith("image.getInfinite"):
@@ -131,6 +134,15 @@ def test_time_machine_primes_independently_and_reloads_progress(
                     envelope(
                         {
                             "id": ident,
+                            "user": {
+                                "id": 452 if ident == 6 else 451,
+                                "username": "Birch" if ident == 6 else "Aster",
+                            },
+                            "availability": "Public",
+                            "ingestion": "Scanned",
+                            "nsfwLevel": 1,
+                            "baseModel": "Historical sample",
+                            "meta": {"prompt": f"Historic artwork {ident}"},
                             "reactions": ["Heart"] if ident == 1 else [],
                             "stats": {"heartCountAllTime": 16 if ident == 1 else 0},
                         }
@@ -210,6 +222,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
             card_metadata=CardMetadata(wire, counts),
             content=mirror if menus else None,
             artist_hiding=ArtistHiding(mirror, lambda _: credentials(), relay) if menus else None,
+            artwork_details=ArtworkDetailService(wire) if menus else None,
             collections=ArtworkCollections(lambda *_: credentials(), relay) if menus else None,
         )
 
@@ -391,6 +404,9 @@ def test_time_machine_primes_independently_and_reloads_progress(
         assert shared_views.creators(OWNER + 1, ["Aster"]) == set()
         aster.click()
         expect(modal.get_by_text("Collection record 2", exact=False)).to_be_visible()
+        if menus:
+            expect(modal.get_by_text("Historic artwork 2", exact=True)).to_be_visible()
+            expect(modal.get_by_text("Historical sample", exact=True)).to_be_visible()
         player = modal.locator("video")
         player.evaluate("(video) => video.play()")
         page.wait_for_function("document.querySelector('#app-detail-media video')?.currentTime > 0")

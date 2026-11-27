@@ -17,6 +17,7 @@ from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired
+from .artwork_facts import ArtworkDetailService, FactsFiltered
 from .card_metadata import CardMetadata, CardTarget
 from .community import Community, CommunityCommand, CommunityScope
 from .community_wire import CommunityError
@@ -65,6 +66,7 @@ class ModuleRegistry:
         actions: GalleryActions | None = None,
         collections: ArtworkCollections | None = None,
         artist_hiding: ArtistHiding | None = None,
+        artwork_details: ArtworkDetailService | None = None,
         seen: SeenStore | None = None,
         time_machine: TimeMachineJobs | None = None,
         profile_features: ProfileFeatures | None = None,
@@ -83,6 +85,7 @@ class ModuleRegistry:
         self.actions = actions
         self.collections = collections
         self.artist_hiding = artist_hiding
+        self.artwork_details = artwork_details
         self.seen = seen
         self.time_machine = time_machine
         self.profile_features = profile_features
@@ -1192,6 +1195,56 @@ class ModuleRegistry:
                     return source
         raise ModuleUnavailable("Creator photo is unavailable.")
 
+    def artwork_facts(
+        self,
+        app: str,
+        window: CardDecorationView,
+        artwork: int,
+        first: SessionState,
+        fresh: Callable[[], SessionState],
+    ) -> dict[str, object]:
+        owner, service = first.owner_id, self.artwork_details
+        if not first.authenticated or owner is None or service is None:
+            raise ModuleUnavailable("Artwork details are unavailable.")
+
+        def binding(viewer: SessionState) -> tuple[CardTarget, str]:
+            if not viewer.authenticated or viewer.owner_id != owner:
+                raise ModuleUnavailable("Artwork details are unavailable.")
+            targets, media, _, approved = self._gallery_decorations_scope(
+                app, window, (artwork,), viewer
+            )
+            if len(targets) != 1 or not media:
+                raise ModuleUnavailable("Artwork details are unavailable.")
+            return targets[0], approved
+
+        with self.lock:
+            target, approval = binding(first)
+
+        def allowed() -> bool:
+            viewer = fresh()
+            with self.lock:
+                try:
+                    return binding(viewer) == (target, approval)
+                except ModuleUnavailable:
+                    return False
+
+        facts = service.read(owner, target, allowed)
+        resolved = fresh()
+        with self.lock:
+            if binding(resolved) != (target, approval):
+                raise ModuleUnavailable("Artwork details are unavailable.")
+            ratings = self.settings.read().core.preview_ratings
+            if facts.rating not in {LEVELS[rating] for rating in ratings}:
+                raise FactsFiltered("This artwork is outside your current content controls.")
+            audience, _ = self._audience(resolved)
+            if audience is not None:
+                if facts.tags is not None:
+                    verified = replace(facts.tags, observed=int(time.time()))
+                    audience = replace(audience, evidence={**audience.evidence, artwork: verified})
+                if not audience.allows(artwork, facts.creator, target[1]):
+                    raise FactsFiltered("This artwork is outside your current content controls.")
+        return facts.projection()
+
     def gallery_artwork(
         self,
         app: str,
@@ -1309,6 +1362,13 @@ class ModuleRegistry:
                     )
                     rendered["hide_artist"] = block.hide_artist and self.artist_hiding is not None
                 if block.kind in ("gallery", "history", "community"):
+                    rendered["artwork_details"] = (
+                        block.media
+                        and self.artwork_details is not None
+                        and viewer is not None
+                        and viewer.authenticated
+                        and viewer.owner_id is not None
+                    )
                     rendered["card_metadata"] = (
                         self.card_metadata is not None
                         and viewer is not None

@@ -509,6 +509,12 @@ input[type="date"] {
   background: #10191f;
 }
 
+#app-detail:has(.sdk-artwork-facts:not([hidden]))
+  #app-detail-media
+  :is(img, video) {
+  max-height: min(37dvh, 26rem);
+}
+
 #package-panel {
   margin-top: 1rem;
   border-top: 1px solid var(--border);

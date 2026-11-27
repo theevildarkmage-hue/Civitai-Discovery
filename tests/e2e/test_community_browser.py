@@ -14,6 +14,7 @@ from conftest import serve
 from discovery_core.app_packages import PackageManager
 from discovery_core.artist_hiding import ArtistHiding
 from discovery_core.artwork_collections import ArtworkCollections
+from discovery_core.artwork_facts import ArtworkDetailService
 from discovery_core.card_metadata import CardMetadata
 from discovery_core.community import Community
 from discovery_core.community_wire import CommunityArtwork, CommunityWire
@@ -179,6 +180,8 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             hide_writes.append(json.loads(request.content)["json"])
             hidden = True
             return envelope({"success": True})
+        if action == "tag.getVotableTags":
+            return httpx.Response(200, json=[envelope([{"id": 11, "name": "Illustration"}]).json()])
         if request.url.params.get("batch") == "1":
             assert all(method == "image.get" for method in action.split(","))
             ids_in_batch = tuple(
@@ -191,6 +194,12 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                     envelope(
                         {
                             "id": ident,
+                            "user": {"id": pictures[ident][0], "username": pictures[ident][1]},
+                            "availability": "Public",
+                            "ingestion": "Scanned",
+                            "nsfwLevel": pictures[ident][2],
+                            "baseModel": "Community sample",
+                            "meta": {"prompt": f"Community artwork {ident}"},
                             "reactions": ["Heart"] if ident == 100 else [],
                             "stats": {"heartCountAllTime": 18 if ident == 100 else 0},
                         }
@@ -254,6 +263,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             community=features,
             content=mirror,
             card_metadata=decoration,
+            artwork_details=ArtworkDetailService(mirror.gateway),
             collections=ArtworkCollections(lambda owner, _: (owner, PROVIDER), transport),
             artist_hiding=ArtistHiding(mirror, lambda owner: (owner, PROVIDER), transport),
         )
@@ -341,6 +351,8 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         card.click()
         dialog = page.get_by_role("dialog")
         dialog.locator("img").evaluate("(img) => img.decode()")
+        expect(dialog.get_by_text("Community artwork 100", exact=True)).to_be_visible()
+        expect(dialog.get_by_text("illustration", exact=True)).to_be_visible()
         dialog.get_by_label("Report reason").select_option("ownership")
         dialog.get_by_role("button", name="Send report").click()
         expect(dialog.get_by_text("Report recorded.")).to_be_visible()

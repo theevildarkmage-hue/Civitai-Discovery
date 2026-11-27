@@ -13,6 +13,9 @@ import {
   openArtworkDialog,
   renderArtworkDetailMedia,
 } from "../../../packages/sdk/src/artwork-detail";
+import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
+import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
+import { readArtworkFacts } from "./artwork-facts-request";
 
 type Media = "image" | "video";
 type Card = {
@@ -35,7 +38,11 @@ type State = {
   intent?: string;
   previewHidden?: boolean;
 };
-type Request = <T>(path: string, body?: unknown) => Promise<T>;
+type Request = <T>(
+  path: string,
+  body?: unknown,
+  options?: { signal?: AbortSignal },
+) => Promise<T>;
 
 const messages: Record<string, string> = {
   unavailable: "Community is temporarily unavailable.",
@@ -96,6 +103,7 @@ export function renderCommunity(
   request: Request,
   actions: CardMenuCapabilities,
   decorations: boolean,
+  facts: boolean,
 ) {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -138,7 +146,11 @@ export function renderCommunity(
     return `/api/app-media?${url}`;
   }
 
-  function previewFor(frame: HTMLElement, card: Card, intent?: string): void {
+  function previewFor(
+    frame: HTMLElement,
+    card: Card,
+    intent?: string,
+  ): HTMLElement {
     const preview = node("div");
     frame.append(preview);
     renderArtworkDetailMedia(preview, {
@@ -146,15 +158,35 @@ export function renderCommunity(
       creator: card.creator ?? "Community creator",
       media: mediaSource(card, intent),
     });
+    return preview;
   }
 
   function detail(card: Card, report: boolean, trigger: HTMLButtonElement) {
-    const { dialog, frame } = openArtworkDialog(
+    const { dialog, frame, onDispose } = openArtworkDialog(
       section,
       `Artwork by ${card.creator}`,
       trigger,
     );
-    if (media) previewFor(frame, card);
+    const preview = media ? previewFor(frame, card) : undefined;
+    if (facts) {
+      const section = node("section");
+      frame.append(section);
+      const query = new URLSearchParams({
+        app_id: app,
+        community: "true",
+        artwork: String(card.artwork),
+      });
+      onDispose(
+        renderArtworkFacts(section, {
+          artwork: card.artwork,
+          full: media ? mediaSource(card) : undefined,
+          read: (signal) => readArtworkFacts(request, query, signal),
+          onFiltered: () => {
+            if (preview) releaseArtworkMedia(preview);
+          },
+        }),
+      );
+    }
     if (report) {
       const label = node("label", "Report reason");
       const picker = node("select");

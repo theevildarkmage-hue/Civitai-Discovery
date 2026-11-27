@@ -1,6 +1,7 @@
 import { buildNavigation, isPageId, pages, type PageId } from "./navigation";
 import { createDataPanel } from "./data";
 import { createAppPanel } from "./apps";
+import { RequestError } from "./request-error";
 
 type Theme = "system" | "dark" | "light";
 type Preferences = {
@@ -28,18 +29,23 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 async function request<T>(
   path: string,
   body?: unknown,
-  options?: { keepalive: boolean },
+  options?: { keepalive?: boolean; signal?: AbortSignal },
 ): Promise<T> {
+  const timeout = AbortSignal.timeout(
+    path.startsWith("/api/app-gallery-actions?") ||
+      path.startsWith("/api/app-artwork-collections?") ||
+      path.startsWith("/api/app-hide-artist?")
+      ? 20_000
+      : path.startsWith("/api/app-artwork-facts?")
+        ? 12_000
+        : 5_000,
+  );
   const response = await fetch(path, {
     cache: "no-store",
     keepalive: options?.keepalive,
-    signal: AbortSignal.timeout(
-      path.startsWith("/api/app-gallery-actions?") ||
-        path.startsWith("/api/app-artwork-collections?") ||
-        path.startsWith("/api/app-hide-artist?")
-        ? 20_000
-        : 5_000,
-    ),
+    signal: options?.signal
+      ? AbortSignal.any([timeout, options.signal])
+      : timeout,
     ...(body === undefined
       ? {}
       : {
@@ -54,7 +60,16 @@ async function request<T>(
       typeof payload === "object" && payload !== null && "detail" in payload
         ? payload.detail
         : null;
-    throw new Error(
+    if (typeof reason === "object" && reason !== null && "message" in reason) {
+      const { message } = reason;
+      const code = "code" in reason ? reason.code : null;
+      if (typeof message === "string")
+        throw new RequestError(
+          message,
+          typeof code === "string" ? code : undefined,
+        );
+    }
+    throw new RequestError(
       typeof reason === "string" ? reason : "Request could not be completed.",
     );
   }
