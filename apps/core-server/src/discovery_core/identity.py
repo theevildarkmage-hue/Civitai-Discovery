@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from .identity_models import CivitaiGrant, CloudGrant, VaultRecord
+from .identity_models import CivitaiGrant, CivitaiPermission, CloudGrant, VaultRecord
 from .identity_transport import (
     RANDOM_ID,
     Challenge,
@@ -64,6 +64,9 @@ class SessionState:
     owner_id: int | None = field(default=None, repr=False)
     owner_name: str | None = field(default=None, repr=False)
     social_write: bool = False
+    user_write: bool = False
+    collections_read: bool = False
+    collections_write: bool = False
 
 
 class Identity:
@@ -307,6 +310,9 @@ class Identity:
                 owner_id=record.owner_id,
                 owner_name=record.username,
                 social_write=bool(record.civitai and record.civitai.social_write),
+                user_write=bool(record.civitai and record.civitai.user_write),
+                collections_read=bool(record.civitai and record.civitai.collections_read),
+                collections_write=bool(record.civitai and record.civitai.collections_write),
             )
 
     def _civitai(self, record: VaultRecord, now: int) -> VaultRecord:
@@ -393,6 +399,19 @@ class Identity:
 
     def collection_credential(self, *, require_social: bool = False) -> tuple[int, str] | None:
         """Trusted collection can run after the browser closes, until sign-out or denial."""
+        return self._provider_credential(None, "social_write" if require_social else None)
+
+    def provider_credential(
+        self, owner: int, capability: CivitaiPermission
+    ) -> tuple[int, str] | None:
+        """Return only the current owner's granted credential for an interactive broker."""
+        return self._provider_credential(owner, capability)
+
+    def _provider_credential(
+        self,
+        expected_owner: int | None,
+        capability: CivitaiPermission | None,
+    ) -> tuple[int, str] | None:
         with self.lock:
             try:
                 record = self._load()
@@ -400,12 +419,17 @@ class Identity:
                 owner = record.owner_id
                 if owner is None or record.civitai is None or record.cloud is None:
                     return None
+                if expected_owner is not None and (
+                    owner != expected_owner
+                    or not any(expiry > now for expiry in record.browser_sessions.values())
+                ):
+                    return None
                 if self.civitai_retry > now:
                     return None
                 record = self._civitai(record, now)
                 self._cloud(record, now)
                 if record.civitai is not None and (
-                    record.civitai.social_write or not require_social
+                    capability is None or record.civitai.permits(capability)
                 ):
                     return owner, record.civitai.access
             except IdentityUnavailable:

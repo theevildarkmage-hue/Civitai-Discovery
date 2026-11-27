@@ -34,7 +34,10 @@ async function request<T>(
     cache: "no-store",
     keepalive: options?.keepalive,
     signal: AbortSignal.timeout(
-      path.startsWith("/api/app-gallery-actions?") ? 20_000 : 5_000,
+      path.startsWith("/api/app-gallery-actions?") ||
+        path.startsWith("/api/app-artwork-collections?")
+        ? 20_000
+        : 5_000,
     ),
     ...(body === undefined
       ? {}

@@ -2,7 +2,7 @@
   "sdk": 1,
   "id": "daily-gallery",
   "name": "Daily Gallery",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "summary": "Explore the artists in your archive, day by day.",
   "theme": "mint",
   "permissions": [
@@ -11,6 +11,7 @@
     "gallery.personal",
     "gallery.recommend",
     "gallery.actions",
+    "artwork.collections",
     "gallery.history"
   ],
   "screen": [
@@ -19,6 +20,7 @@
       "title": "Popular artists",
       "media": true,
       "social_actions": true,
+      "collection_actions": true,
       "seen_tracking": true,
       "personal_views": ["followed", "new", "for-you", "emerging"]
     }

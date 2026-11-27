@@ -136,6 +136,11 @@
           "title": "Social Actions",
           "type": "boolean"
         },
+        "collection_actions": {
+          "default": false,
+          "title": "Collection Actions",
+          "type": "boolean"
+        },
         "seen_tracking": {
           "default": false,
           "title": "Seen Tracking",
@@ -338,6 +343,7 @@
           "gallery.personal",
           "gallery.recommend",
           "gallery.actions",
+          "artwork.collections",
           "gallery.history",
           "history.walk",
           "profile.insights",

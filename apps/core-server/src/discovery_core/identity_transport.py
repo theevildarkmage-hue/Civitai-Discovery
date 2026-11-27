@@ -16,8 +16,11 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 from .identity_models import CivitaiGrant, CloudGrant, Renewal
 
 AUTH = "https://auth.civitai.com/api/auth/oauth"
+USER_WRITE = 1 << 1
+COLLECTIONS_READ = 1 << 17
+COLLECTIONS_WRITE = 1 << 18
 SOCIAL_WRITE = 1 << 19
-SCOPE = 1 | 32 | (1 << 1) | (1 << 17) | (1 << 18) | SOCIAL_WRITE
+SCOPE = 1 | 32 | USER_WRITE | COLLECTIONS_READ | COLLECTIONS_WRITE | SOCIAL_WRITE
 RANDOM_ID = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION = re.compile(r"sdc_[A-Za-z0-9_-]{43}")
 RENEWAL = re.compile(r"sdr_[A-Za-z0-9_-]{43}")
@@ -193,32 +196,32 @@ class Civitai:
                 "client_id": self.client_id,
             },
         )
-        return self._grant(data, grant.refresh, existing_social=grant.social_write)
+        return self._grant(data, grant)
 
     def _grant(
         self,
         data: dict[str, object],
-        existing: str | None,
-        *,
-        existing_social: bool = False,
+        existing: CivitaiGrant | None,
     ) -> CivitaiGrant:
         duration = data.get("expires_in", 3600)
         if type(duration) is not int or not 0 < duration <= 86400:
             raise IdentityDenied("The provider grant expires at an unexpected time.")
-        refresh = data.get("refresh_token", existing)
+        refresh = data.get("refresh_token", existing.refresh if existing else None)
         mask = data.get("scope")
         if isinstance(mask, str) and len(mask) <= 12 and mask.isascii() and mask.isdecimal():
             mask = int(mask)
-        social_write = (
-            existing_social
-            if "scope" not in data
-            else (type(mask) is int and 0 <= mask < 2**53 and bool(mask & SOCIAL_WRITE))
-        )
+        provided = mask if type(mask) is int and 0 <= mask < 2**53 else 0
+        carry = existing if "scope" not in data else None
         return CivitaiGrant(
             access=token(data.get("access_token")),
             refresh=None if refresh is None else token(refresh),
             expires_at=int(time.time()) + duration,
-            social_write=social_write,
+            social_write=carry.social_write if carry else bool(provided & SOCIAL_WRITE),
+            user_write=carry.user_write if carry else bool(provided & USER_WRITE),
+            collections_read=carry.collections_read if carry else bool(provided & COLLECTIONS_READ),
+            collections_write=carry.collections_write
+            if carry
+            else bool(provided & COLLECTIONS_WRITE),
         )
 
     def profile(self, grant: CivitaiGrant) -> tuple[int, str]:

@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
+from .artwork_collections import ArtworkCollections, CollectionGrantRequired
 from .card_metadata import CardMetadata, CardTarget
 from .community import Community, CommunityCommand, CommunityScope
 from .community_wire import CommunityError
@@ -58,6 +59,7 @@ class ModuleRegistry:
         content: ContentMirror | None = None,
         card_metadata: CardMetadata | None = None,
         actions: GalleryActions | None = None,
+        collections: ArtworkCollections | None = None,
         seen: SeenStore | None = None,
         time_machine: TimeMachineJobs | None = None,
         profile_features: ProfileFeatures | None = None,
@@ -74,6 +76,7 @@ class ModuleRegistry:
         self.content = content
         self.card_metadata = card_metadata
         self.actions = actions
+        self.collections = collections
         self.seen = seen
         self.time_machine = time_machine
         self.profile_features = profile_features
@@ -922,6 +925,65 @@ class ModuleRegistry:
             else actions.apply(owner, located, command, allowed)
         )
 
+    def gallery_collections(
+        self,
+        app: str,
+        artwork: int,
+        window: GalleryWindow,
+        first: SessionState,
+        fresh: Callable[[], SessionState],
+        selection: int | None,
+    ) -> dict[str, object]:
+        owner, service = first.owner_id, self.collections
+        if not first.authenticated or owner is None or service is None:
+            raise ModuleUnavailable("Artwork collections are unavailable.")
+
+        def binding(viewer: SessionState) -> tuple[tuple[int, int | None], str]:
+            if not viewer.authenticated or viewer.owner_id != owner:
+                raise ModuleUnavailable("Artwork collections are unavailable.")
+            gallery, _ = self._gallery_for(app)
+            package = self.packages[app]
+            if "artwork.collections" not in package.permissions or not any(
+                block.kind == "gallery" and block.collection_actions for block in package.screen
+            ):
+                raise ModuleUnavailable("Artwork collections are unavailable.")
+            target = gallery.action_target(
+                self._scoped_window(window, viewer),
+                self.settings.read().core.preview_ratings,
+                artwork,
+            )
+            if target is None:
+                raise ModuleUnavailable("Artwork collections are unavailable.")
+            if (
+                not viewer.collections_read
+                or selection is not None
+                and not viewer.collections_write
+            ):
+                raise CollectionGrantRequired(
+                    "Sign out and back in to allow Civitai collection access."
+                )
+            return target, self._approval(package)
+
+        with self.lock:
+            anchor = binding(first)
+
+        def allowed() -> bool:
+            viewer = fresh()
+            try:
+                with self.lock:
+                    return binding(viewer) == anchor
+            except ModuleUnavailable, CollectionGrantRequired:
+                return False
+
+        if selection is None:
+            choices = service.list(owner, allowed)
+            resolved = fresh()
+            with self.lock:
+                if binding(resolved) != anchor:
+                    raise ModuleUnavailable("Artwork collections are unavailable.")
+            return {"collections": choices, "canSave": resolved.collections_write}
+        return service.add(owner, artwork, selection, allowed)
+
     def _gallery_decorations_scope(
         self,
         app: str,
@@ -1116,6 +1178,9 @@ class ModuleRegistry:
                 rendered = block.model_dump(mode="json")
                 if block.kind == "gallery":
                     rendered["seen_tracking"] = block.seen_tracking and self._has_seen(app, viewer)
+                    rendered["collection_actions"] = (
+                        block.collection_actions and self.collections is not None
+                    )
                 if block.kind in ("gallery", "history"):
                     rendered["card_metadata"] = (
                         self.card_metadata is not None

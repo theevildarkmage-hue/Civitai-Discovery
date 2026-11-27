@@ -14,6 +14,7 @@ Permission = Literal[
     "gallery.personal",
     "gallery.recommend",
     "gallery.actions",
+    "artwork.collections",
     "gallery.history",
     "history.walk",
     "profile.insights",
@@ -53,6 +54,7 @@ class GalleryBlock(Spec):
     media: bool = False
     personal_views: tuple[PersonalView, ...] = Field(default=(), max_length=4)
     social_actions: bool = False
+    collection_actions: bool = False
     seen_tracking: bool = False
 
 
@@ -157,6 +159,12 @@ class ModulePackage(Spec):
                 and "gallery.actions" not in self.permissions
             ):
                 raise ValueError("Gallery actions require separate write permission.")
+            if (
+                block.kind == "gallery"
+                and block.collection_actions
+                and "artwork.collections" not in self.permissions
+            ):
+                raise ValueError("Artwork collections require explicit permission.")
             if (
                 block.kind == "gallery"
                 and block.seen_tracking

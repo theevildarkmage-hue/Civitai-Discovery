@@ -13,6 +13,10 @@ import {
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import {
+  showArtworkCollections,
+  type CollectionActions,
+} from "../../../packages/sdk/src/artwork-collections";
+import {
   viewingPreference,
   watchSeen,
 } from "../../../packages/sdk/src/viewing-observer";
@@ -149,6 +153,7 @@ export function renderGallery(
     update: ReactionUpdate,
   ) => void,
   position?: GalleryPosition,
+  collections = false,
 ): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
@@ -625,6 +630,26 @@ export function renderGallery(
             media: (id, cover) => galleryMedia(app, id, selected, cover),
             recoverCover: originalCover,
             focusFallback: submit,
+            menu: collections
+              ? [
+                  {
+                    label: "Add image to collection",
+                    run: (artwork, trigger, host) => {
+                      const query = new URLSearchParams({
+                        app_id: app,
+                        artwork: String(artwork.id),
+                      });
+                      appendGalleryWindow(query, selected);
+                      const endpoint = `/api/app-artwork-collections?${query}`;
+                      const actions: CollectionActions = {
+                        list: () => request(endpoint),
+                        save: (collection) => request(endpoint, { collection }),
+                      };
+                      showArtworkCollections(host, trigger, actions);
+                    },
+                  },
+                ]
+              : undefined,
             navigate: (id, destination) => {
               const query = new URLSearchParams({
                 app_id: app,

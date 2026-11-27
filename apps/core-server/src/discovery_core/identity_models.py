@@ -1,6 +1,10 @@
 """Typed custody model for the one supported Civitai account."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
+
+CivitaiPermission = Literal["social_write", "user_write", "collections_read", "collections_write"]
 
 
 class IdentityRecord(BaseModel):
@@ -12,6 +16,18 @@ class CivitaiGrant(IdentityRecord):
     refresh: str | None = Field(min_length=1, max_length=8192, repr=False)
     expires_at: int
     social_write: bool = False
+    user_write: bool = False
+    collections_read: bool = False
+    collections_write: bool = False
+
+    def permits(self, capability: CivitaiPermission) -> bool:
+        if capability == "social_write":
+            return self.social_write
+        if capability == "user_write":
+            return self.user_write
+        if capability == "collections_read":
+            return self.collections_read
+        return capability == "collections_write" and self.collections_write
 
 
 class Renewal(IdentityRecord):

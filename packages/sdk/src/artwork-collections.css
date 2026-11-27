@@ -1,0 +1,14 @@
+.community-dialog.sdk-collection-dialog {
+  width: min(27rem, calc(100% - 2rem));
+}
+
+.sdk-collection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.sdk-collection-header h4 {
+  margin: 0;
+}

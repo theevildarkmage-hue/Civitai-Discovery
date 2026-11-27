@@ -59,7 +59,10 @@ type CardOptions = {
   ) => void;
   displaySeen?: "show" | "dim" | "hide";
   seenArtwork?: (id: number) => boolean;
-  menu?: ReadonlyArray<{ label: string; run: (artwork: Artwork) => void }>;
+  menu?: ReadonlyArray<{
+    label: string;
+    run: (artwork: Artwork, trigger: HTMLElement, host: HTMLElement) => void;
+  }>;
   media?: (id: number, cover: boolean) => string | undefined;
   recoverCover?: (source: string) => string | undefined;
   removed?: (artwork: ArtistArtwork) => void;
@@ -761,11 +764,17 @@ export function renderArtworkCard(
     const toggle = element("summary", "⋯");
     toggle.setAttribute("aria-label", `More actions for ${card.creator}`);
     menu.append(toggle);
+    menu.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !menu.open) return;
+      event.stopPropagation();
+      menu.open = false;
+      toggle.focus();
+    });
     for (const entry of options.menu)
       menu.append(
         deckButton(entry.label, entry.label, "artist-menu-item", () => {
           menu.open = false;
-          entry.run(displayed);
+          entry.run(displayed, toggle, cell);
         }),
       );
     stage.append(menu);

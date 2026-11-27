@@ -136,7 +136,7 @@ export function renderArtworkDetailMedia(
 export function openArtworkDialog(
   host: HTMLElement,
   title: string,
-  trigger: HTMLButtonElement,
+  trigger: HTMLElement,
 ) {
   const dialog = document.createElement("dialog");
   const frame = document.createElement("div");

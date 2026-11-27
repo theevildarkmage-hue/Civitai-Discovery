@@ -1,0 +1,9 @@
+# ADR-0016 — Artwork collection authority
+
+An enabled package can request the explicit `artwork.collections` capability. The Gallery block opts in to its shared SDK control. Installing an updated package does not carry forward approval for a new capability. The package does not receive a credential, raw collection record, another user's collections, or a generic provider operation.
+
+Discovery requested the same Civitai authorization mask before this checkpoint. Keep the registered client and callback and retain each returned scope independently. An old stored grant without explicit collection permissions remains read-only for that operation. An omitted scope on a refresh preserves the provider's last grant, and an explicit downgraded or invalid scope never expands it. Follow and reaction permission does not authorize collection operations or changes to Civitai Content Controls.
+
+For the Daily Gallery collection workflow, verify the exact active session, package approval, current content rules and eligible archive window. The core service requests Civitai's addable image collections using the v3 provider contract. Project only owned opaque IDs and names. Before an explicit save, reread that list and recheck the session, package, artwork and separate write grant. Send one provider mutation without automatic replay and report uncertainty if the result is not confirmed. Collection cancellation, list display and missing consent do not write. Host adapters inject the operations into the same SDK control and never select an account identity.
+
+The archived v3 reference for this contract is `discovery/social.py:writable_image_collections`, `add_image_to_collection`, `server.py`, and `tests/card_actions.py`. Local tests use synthetic provider responses. The separate hide-artist command, mirrored confirmation and Time Machine/Community adapters remain open under C07.

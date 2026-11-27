@@ -28,10 +28,10 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 | Parity disposition | Requirements |
 | --- | ---: |
 | Passed | 8 |
-| Partial | 68 |
+| Partial | 69 |
 | Failed | 0 |
 | Blocked | 1 |
-| Not implemented | 5 |
+| Not implemented | 4 |
 | **Total** | **82** |
 <!-- parity-progress:end -->
 
@@ -61,6 +61,8 @@ Canonical Civitai photo covers can now recover from a missing, invalid, or brows
 
 Confirmed CDN absence now skips eligible carousel and history items without hiding a healthy replacement for an old source. Daily Gallery removes a fully exhausted creator, keeps the current scope and offers retry for temporary failures. Time Machine reprojects the current walk or historical creator without moving its durable cursor. Its first playable video remains available. The shared detail viewer ignores a late missing response for a work the viewer has already left. See `artifacts/foundation/unavailable-artwork/comparison-1440.png`, `comparison-768.png`, and the C09 register entry. Both apps ran equivalent failure scenarios on their isolated fixture datasets, not a live account.
 
+Daily Gallery now has a working Add image to collection workflow with isolated Civitai fixtures. The real browser exercised separate module approval and OAuth grants, empty and read-only lists, cancellation, a carousel move before the selection, a confirmed save, and a timeout without replay. See `artifacts/foundation/collections` for the inspected desktop-dark and tablet-light captures. Daily Gallery 0.6.0 asks for a new permission. Installing that package requires the existing App Manager approval flow.
+
 ## Continuation point
 
-Continue with C07 from pinned v3 `static/ui/cards.js:showCollections`, `static/ui/creator-actions.js`, `server.py`, and `discovery/social.py`. The provider lists addable image collections via `collection.getAllUser` and saves via `collection.saveItem`. Start by separating existing follow/reaction scopes from collection reads, collection writes, and artist hide in core. Revalidate the active viewer, installed grant, eligible artwork, and the collection selection before a write. Return only the selection labels to the shared SDK menu. Cover missing consent, empty and existing collections, explicit selection/cancellation, rejection or uncertain responses without replay, and immediate policy-safe artist removal. Next, C02 and C15 still need corresponding Community integration. Hosted Supabase testing remains deferred and does not block those local workflows.
+Continue C07 with Hide this artist. The pinned reference is `static/ui/cards.js:resetActionMenu`, the `/api/content-controls/hide-artist` handler in `server.py`, and `discovery/social.py:hide_user`. Reuse the newly retained `user_write` grant and require distinct explicit module approval. Resolve and validate creator identity from the authorized displayed artwork. Use the fixed desired-state Civitai operation `hiddenPreferences.toggleHidden`, then require a current owner-matched `hiddenPreferences.getHidden` result before confirming and reprojecting content. Do not add an optimistic local-only blacklist or retry an uncertain write. Serialize confirmation against concurrent mirror imports. Cover cancellation, scope and ID mismatch, policy changes during transport, retry after unconfirmed state, and cross-surface removal where the account policy applies. Then add scoped Time Machine and applicable Community adapters to the existing shared menu. C02 and C15 still need corresponding Community integration. Hosted Supabase testing remains deferred and does not block these local workflows.

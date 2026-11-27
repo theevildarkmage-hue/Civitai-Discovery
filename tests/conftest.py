@@ -58,6 +58,7 @@ def serve(
     fixtures: bool,
     fixture_owner: int | None = None,
     fixture_social: bool = False,
+    fixture_collection_grants: Callable[[], tuple[bool, bool]] | None = None,
     tls: bool = False,
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
@@ -73,7 +74,17 @@ def serve(
     def authorized(request: Request) -> bool | SessionState:
         approved = secrets.compare_digest(request.headers.get("x-test-session", ""), ticket)
         if approved and fixture_owner is not None:
-            return SessionState(True, "online", owner_id=fixture_owner, social_write=fixture_social)
+            reads, writes = (
+                fixture_collection_grants() if fixture_collection_grants else (False, False)
+            )
+            return SessionState(
+                True,
+                "online",
+                owner_id=fixture_owner,
+                social_write=fixture_social,
+                collections_read=reads,
+                collections_write=writes,
+            )
         return approved
 
     with socket.socket() as sock:

@@ -6,7 +6,14 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.identity_http import LOCAL_SESSION, BrowserIdentity, make_identity
-from discovery_core.identity_transport import IdentityDenied, digest
+from discovery_core.identity_transport import (
+    COLLECTIONS_READ,
+    COLLECTIONS_WRITE,
+    SOCIAL_WRITE,
+    USER_WRITE,
+    IdentityDenied,
+    digest,
+)
 from discovery_core.network import NetworkPolicy
 from discovery_core.vault import Vault, VaultError
 from identity_harness import ACCESS, CLIENT, EDGE, MEMBER, REFRESH, ProviderFixture, authorize
@@ -162,6 +169,46 @@ def test_serialized_refresh_and_device_retry_identity(tmp_path: Path) -> None:
     assert fake.logout_calls == 3
     assert auth.vault.load().owner_id == MEMBER
     assert auth.vault.load().civitai is None
+
+
+def test_provider_scopes_stay_independent_and_cannot_be_inferred(tmp_path: Path) -> None:
+    fake = ProviderFixture(initial_scope=str(SOCIAL_WRITE | COLLECTIONS_READ))
+    identity = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    browser = authorize(identity, fake)
+    state = identity.status(browser)
+    assert state.authenticated and state.social_write and state.collections_read
+    assert not state.user_write and not state.collections_write
+    assert identity.provider_credential(MEMBER, "collections_read") == (MEMBER, ACCESS)
+    assert identity.provider_credential(MEMBER, "collections_write") is None
+    assert identity.provider_credential(MEMBER, "user_write") is None
+    assert identity.provider_credential(MEMBER + 1, "collections_read") is None
+
+    def renew() -> None:
+        record = identity.vault.load()
+        assert record.civitai
+        identity.vault.save(
+            record.model_copy(
+                update={"civitai": record.civitai.model_copy(update={"expires_at": fake.clock + 1})}
+            )
+        )
+        fake.clock += 2
+        assert identity.status(browser).authenticated
+
+    renew()
+    assert identity.status(browser).collections_read
+    assert identity.provider_credential(MEMBER, "collections_write") is None
+    fake.refreshed_scope = USER_WRITE | COLLECTIONS_WRITE
+    renew()
+    state = identity.status(browser)
+    assert state.user_write and state.collections_write
+    assert not state.social_write and not state.collections_read
+    assert identity.provider_credential(MEMBER, "collections_read") is None
+    assert identity.provider_credential(MEMBER, "user_write") == (MEMBER, ACCESS)
+    fake.refreshed_scope = "invalid-scope"
+    renew()
+    assert identity.provider_credential(MEMBER, "user_write") is None
+    identity.logout(browser)
+    assert identity.provider_credential(MEMBER, "collections_write") is None
 
 
 def test_vault_rejects_tampering_and_colocated_key(tmp_path: Path) -> None:

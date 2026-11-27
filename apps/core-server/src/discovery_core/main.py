@@ -20,6 +20,7 @@ from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
+from .artwork_collections import ArtworkCollections, CollectionGrantRequired, CollectionSelection
 from .card_metadata import MAX_ARTWORKS, CardMetadata
 from .catalog_wire import CatalogWire
 from .community import Community, CommunityCommand
@@ -68,6 +69,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-personal",
     "/api/app-gallery-tags",
     "/api/app-gallery-actions",
+    "/api/app-artwork-collections",
     "/api/app-gallery-seen",
     "/api/app-history",
     "/api/app-profile",
@@ -162,11 +164,14 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     if services.data:
         register_data(app, services.data, bounded_json)
 
-    async def session(request: Request) -> SessionState:
+    def validated_session(request: Request) -> SessionState:
         if services.identity:
-            return await run_in_threadpool(services.identity.state, request)
-        authorized = await run_in_threadpool(services.authorize, request)
+            return services.identity.state(request)
+        authorized = services.authorize(request)
         return SessionState(authorized) if isinstance(authorized, bool) else authorized
+
+    async def session(request: Request) -> SessionState:
+        return await run_in_threadpool(validated_session, request)
 
     @app.middleware("http")
     async def protect(
@@ -515,6 +520,52 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except SocialError:
             raise HTTPException(
                 status_code=503, detail="Account state could not be read."
+            ) from None
+
+    @app.api_route("/api/app-artwork-collections", methods=["GET", "PUT"])
+    async def artwork_collections(
+        request: Request,
+        app_id: str,
+        artwork: Annotated[int, Query(gt=0, le=2**53 - 1)],
+        day: date,
+        segment: Segment = "all",
+        model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Artwork collections are unavailable.")
+        selection = None
+        if request.method == "PUT":
+            try:
+                selection = CollectionSelection.model_validate_json(
+                    await bounded_json(request)
+                ).collection
+            except ValidationError:
+                raise HTTPException(status_code=422, detail="Choose a valid collection.") from None
+        try:
+            return await run_in_threadpool(
+                registry.gallery_collections,
+                app_id,
+                artwork,
+                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                request.state.discovery_viewer,
+                lambda: validated_session(request),
+                selection,
+            )
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Artwork collections are unavailable."
+            ) from None
+        except CollectionGrantRequired as error:
+            raise HTTPException(status_code=403, detail=str(error)) from None
+        except ActionRejected as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except ActionUncertain as error:
+            raise HTTPException(status_code=503, detail=str(error)) from None
+        except SocialError:
+            raise HTTPException(
+                status_code=503, detail="Civitai collections could not be read."
             ) from None
 
     @app.get("/api/app-gallery-decorations")
@@ -1077,6 +1128,9 @@ def main() -> None:
             recommendations,
             content=content,
             actions=actions,
+            collections=ArtworkCollections(browser.identity.provider_credential)
+            if browser
+            else None,
             card_metadata=CardMetadata(social_wire, followers) if browser else None,
             seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
             time_machine=history,

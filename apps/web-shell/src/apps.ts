@@ -51,6 +51,7 @@ type ScreenBlock =
       social_actions: boolean;
       seen_tracking: boolean;
       card_metadata?: boolean;
+      collection_actions?: boolean;
     }
   | { kind: "profile"; title: string }
   | { kind: "community"; title: string; media: boolean }
@@ -87,6 +88,8 @@ const permissionLabels: Record<string, string> = {
   "history.walk": "Read and remember the oldest work of creators you follow",
   "gallery.history": "Remember creators and artwork you view, on this device",
   "gallery.actions": "Follow creators and set reactions when you choose",
+  "artwork.collections":
+    "List your image collections and save artwork when you choose",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
   "archive.read": "Read allowed archive previews",
@@ -440,6 +443,7 @@ export function createAppPanel(
                 (state) => update(artwork, state),
               ),
             remembersPosition ? galleryPositions.get(id) : undefined,
+            block.collection_actions === true,
           );
           if (remembersPosition) captureGallery = { id, position };
         } else if (block.kind === "profile") {

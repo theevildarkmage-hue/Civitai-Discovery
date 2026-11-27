@@ -60,6 +60,8 @@ class ProviderFixture:
     denied: bool = False
     refreshes: int = 0
     issue_refresh: bool = True
+    initial_scope: int | str | None = None
+    refreshed_scope: int | str | None = None
     profile_reads: int = 0
     challenge_calls: int = 0
     logout_calls: int = 0
@@ -130,7 +132,14 @@ class ProviderFixture:
         if form["grant_type"] == ["refresh_token"]:
             assert form["refresh_token"] == [REFRESH]
             self.refreshes += 1
-            return httpx.Response(200, json={"access_token": ACCESS, "refresh_token": REFRESH})
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": ACCESS,
+                    "refresh_token": REFRESH,
+                    **({"scope": self.refreshed_scope} if self.refreshed_scope is not None else {}),
+                },
+            )
         assert form["grant_type"] == ["authorization_code"]
         nonce, pkce, callback = self.codes.pop(form["code"][0])
         assert form["redirect_uri"] == [callback]
@@ -141,6 +150,7 @@ class ProviderFixture:
             json={
                 "access_token": ACCESS,
                 **({"refresh_token": REFRESH} if self.issue_refresh else {}),
+                **({"scope": self.initial_scope} if self.initial_scope is not None else {}),
                 "id_token": self.synthetic_assertion(nonce),
             },
         )
