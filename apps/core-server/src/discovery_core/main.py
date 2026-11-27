@@ -20,6 +20,7 @@ from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
+from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired, CollectionSelection
 from .card_metadata import MAX_ARTWORKS, CardMetadata
 from .catalog_wire import CatalogWire
@@ -70,6 +71,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-tags",
     "/api/app-gallery-actions",
     "/api/app-artwork-collections",
+    "/api/app-hide-artist",
     "/api/app-gallery-seen",
     "/api/app-history",
     "/api/app-profile",
@@ -89,6 +91,11 @@ ModelQuery = Annotated[
     list[Annotated[str, Field(min_length=1, max_length=200)]] | None,
     Query(max_length=8),
 ]
+
+
+class HideConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    confirmed: bool
 
 
 class SeenUpdate(BaseModel):
@@ -567,6 +574,43 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(
                 status_code=503, detail="Civitai collections could not be read."
             ) from None
+
+    @app.put("/api/app-hide-artist")
+    async def gallery_hide_artist(
+        request: Request,
+        app_id: str,
+        artwork: Annotated[int, Query(gt=0, le=2**53 - 1)],
+        day: date,
+        segment: Segment = "all",
+        model: ModelQuery = None,
+        media_filter: GalleryMediaType = "all",
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Hiding artists is unavailable.")
+        try:
+            confirmed = HideConfirmation.model_validate_json(await bounded_json(request)).confirmed
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Confirm the hide action.") from None
+        if not confirmed:
+            raise HTTPException(status_code=422, detail="Confirm the hide action.")
+        try:
+            return await run_in_threadpool(
+                registry.gallery_hide_artist,
+                app_id,
+                artwork,
+                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                request.state.discovery_viewer,
+                lambda: validated_session(request),
+            )
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="Hiding artists is unavailable.") from None
+        except ArtistGrantRequired as error:
+            raise HTTPException(status_code=403, detail=str(error)) from None
+        except ActionRejected as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except ActionUncertain as error:
+            raise HTTPException(status_code=503, detail=str(error)) from None
 
     @app.get("/api/app-gallery-decorations")
     async def gallery_decorations(
@@ -1129,6 +1173,16 @@ def main() -> None:
             content=content,
             actions=actions,
             collections=ArtworkCollections(browser.identity.provider_credential)
+            if browser
+            else None,
+            artist_hiding=ArtistHiding(
+                content,
+                lambda owner: (
+                    social_identity.provider_credential(owner, "user_write")
+                    if social_identity
+                    else None
+                ),
+            )
             if browser
             else None,
             card_metadata=CardMetadata(social_wire, followers) if browser else None,

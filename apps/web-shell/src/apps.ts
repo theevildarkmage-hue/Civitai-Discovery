@@ -52,6 +52,7 @@ type ScreenBlock =
       seen_tracking: boolean;
       card_metadata?: boolean;
       collection_actions?: boolean;
+      hide_artist?: boolean;
     }
   | { kind: "profile"; title: string }
   | { kind: "community"; title: string; media: boolean }
@@ -90,6 +91,7 @@ const permissionLabels: Record<string, string> = {
   "gallery.actions": "Follow creators and set reactions when you choose",
   "artwork.collections":
     "List your image collections and save artwork when you choose",
+  "artwork.hide-creator": "Hide an artist on Civitai only when you confirm",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
   "archive.read": "Read allowed archive previews",
@@ -125,6 +127,7 @@ export function createAppPanel(
   request: RequestJson,
   changed: (apps: AppRow[]) => void,
   active: (id?: string) => void,
+  onContentChanged: () => void,
 ): {
   load: () => void;
   open: (id: string) => Promise<void>;
@@ -444,6 +447,7 @@ export function createAppPanel(
               ),
             remembersPosition ? galleryPositions.get(id) : undefined,
             block.collection_actions === true,
+            block.hide_artist === true ? onContentChanged : undefined,
           );
           if (remembersPosition) captureGallery = { id, position };
         } else if (block.kind === "profile") {

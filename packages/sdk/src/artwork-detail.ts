@@ -4,6 +4,7 @@ import {
   releaseArtworkMedia,
 } from "./artwork-media";
 import type { ArtistArtwork, ArtworkCarousel } from "./artwork-card";
+import "./artwork-action-dialog.css";
 
 export function attachArtworkNavigation(
   dialog: HTMLDialogElement,
@@ -181,5 +182,20 @@ export function openArtworkDialog(
   if (host.parentElement)
     detached.observe(host.parentElement, { childList: true, subtree: true });
   dialog.showModal();
-  return { dialog, frame };
+  return { dialog, frame, heading, close };
+}
+
+export function openArtworkActionDialog(
+  host: HTMLElement,
+  title: string,
+  trigger: HTMLElement,
+) {
+  const surface = openArtworkDialog(host, title, trigger);
+  surface.dialog.classList.add("sdk-artwork-action-dialog");
+  const header = document.createElement("div");
+  header.className = "sdk-artwork-action-header";
+  header.append(surface.heading, surface.close);
+  surface.frame.append(header);
+  surface.close.focus();
+  return surface;
 }

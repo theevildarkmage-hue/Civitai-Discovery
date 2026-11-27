@@ -59,6 +59,7 @@ def serve(
     fixture_owner: int | None = None,
     fixture_social: bool = False,
     fixture_collection_grants: Callable[[], tuple[bool, bool]] | None = None,
+    fixture_user_grant: Callable[[], bool] | None = None,
     tls: bool = False,
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
@@ -84,6 +85,7 @@ def serve(
                 social_write=fixture_social,
                 collections_read=reads,
                 collections_write=writes,
+                user_write=bool(fixture_user_grant and fixture_user_grant()),
             )
         return approved
 

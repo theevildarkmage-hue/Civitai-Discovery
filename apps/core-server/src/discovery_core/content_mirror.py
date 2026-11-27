@@ -49,6 +49,7 @@ class ContentMirror:
         self.rules_path, self.tags_path = root / "content-controls.json", root / "content-tags.json"
         self.gateway = gateway
         self.lock = threading.Lock()
+        self.importing = threading.Lock()
         self.stop = threading.Event()
         self.required = self.rules_path.exists() or self.rules_path.is_symlink()
         self.rules, self.tag_cache = self._read()
@@ -157,6 +158,30 @@ class ContentMirror:
             raise ContentShape("snapshot-limit")
         atomic_write(path, data)
 
+    def import_snapshot(
+        self,
+        owner: int,
+        allowed: Callable[[], bool],
+        load: Callable[[], object],
+    ) -> None:
+        """Serialize authoritative reads and commits, including post-action confirmation."""
+        if not self.importing.acquire(blocking=False):
+            raise ContentShape("content-import-running")
+        try:
+            if not self._authorized(owner, allowed):
+                raise ContentShape("owner-changed")
+            raw = load()
+            rules = normalize_controls(raw, owner, uuid.uuid4().hex, int(time.time()))
+            if not self._authorized(owner, allowed):
+                raise ContentShape("owner-changed")
+            with self.lock:
+                self._write(self.rules_path, rules)
+                self.rules, self.tag_cache, self.serial = rules, {}, uuid.uuid4().hex
+                self.required = True
+                self.deferred = {}
+        finally:
+            self.importing.release()
+
     def _refresh(
         self, owner: int, kind: BatchKind, allowed: Callable[[], bool], ids: tuple[int, ...]
     ) -> None:
@@ -167,15 +192,11 @@ class ContentMirror:
                 raise ContentShape("owner-changed")
             rules: Rules | None
             if kind == "import":
-                raw = self.gateway.content_controls(owner, self.stop, deadline, allowed)
-                rules = normalize_controls(raw, owner, uuid.uuid4().hex, int(time.time()))
-                if not self._authorized(owner, allowed):
-                    raise ContentShape("owner-changed")
-                with self.lock:
-                    self._write(self.rules_path, rules)
-                    self.rules, self.tag_cache, self.serial = rules, {}, uuid.uuid4().hex
-                    self.required = True
-                    self.deferred = {}
+                self.import_snapshot(
+                    owner,
+                    allowed,
+                    lambda: self.gateway.content_controls(owner, self.stop, deadline, allowed),
+                )
             else:
                 with self.lock:
                     rules = self.rules

@@ -1,5 +1,4 @@
-import { openArtworkDialog } from "./artwork-detail";
-import "./artwork-collections.css";
+import { openArtworkActionDialog } from "./artwork-detail";
 
 export type CollectionActions = {
   list: () => Promise<{
@@ -14,16 +13,11 @@ export function showArtworkCollections(
   trigger: HTMLElement,
   actions: CollectionActions,
 ): void {
-  const { dialog, frame } = openArtworkDialog(
+  const { dialog, frame } = openArtworkActionDialog(
     host,
     "Add image to collection",
     trigger,
   );
-  dialog.classList.add("sdk-collection-dialog");
-  const header = document.createElement("div");
-  header.className = "sdk-collection-header";
-  header.append(...frame.children);
-  frame.append(header);
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.textContent = "Loading Civitai collections…";

@@ -9,6 +9,7 @@ import {
   watchArtworkCovers,
   type ArtistArtwork,
   type ArtworkCarousel,
+  type ArtworkMenuItem,
   type ArtworkSelection,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
@@ -16,6 +17,7 @@ import {
   showArtworkCollections,
   type CollectionActions,
 } from "../../../packages/sdk/src/artwork-collections";
+import { showHideArtist } from "../../../packages/sdk/src/artist-hiding";
 import {
   viewingPreference,
   watchSeen,
@@ -154,6 +156,7 @@ export function renderGallery(
   ) => void,
   position?: GalleryPosition,
   collections = false,
+  hideArtist?: () => void,
 ): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
@@ -613,6 +616,45 @@ export function renderGallery(
         return current === generation && section.isConnected ? result : {};
       }
       releaseDeck = () => deck.dispose();
+      function menuEndpoint(route: string, artwork: number): string {
+        const query = new URLSearchParams({
+          app_id: app,
+          artwork: String(artwork),
+        });
+        appendGalleryWindow(query, selected);
+        return `${route}?${query}`;
+      }
+      const menu: ArtworkMenuItem[] = [];
+      if (collections)
+        menu.push({
+          label: "Add image to collection",
+          run: (artwork, trigger, host) => {
+            const endpoint = menuEndpoint(
+              "/api/app-artwork-collections",
+              artwork.id,
+            );
+            const actions: CollectionActions = {
+              list: () => request(endpoint),
+              save: (collection) => request(endpoint, { collection }),
+            };
+            showArtworkCollections(host, trigger, actions);
+          },
+        });
+      if (hideArtist)
+        menu.push({
+          label: "Hide this artist",
+          run: (artwork, trigger, host) =>
+            showHideArtist(
+              host,
+              trigger,
+              artwork.creator,
+              () =>
+                request(menuEndpoint("/api/app-hide-artist", artwork.id), {
+                  confirmed: true,
+                }),
+              hideArtist,
+            ),
+        });
       for (const card of data.cards) {
         const rendered = renderArtworkCard(
           card,
@@ -630,26 +672,7 @@ export function renderGallery(
             media: (id, cover) => galleryMedia(app, id, selected, cover),
             recoverCover: originalCover,
             focusFallback: submit,
-            menu: collections
-              ? [
-                  {
-                    label: "Add image to collection",
-                    run: (artwork, trigger, host) => {
-                      const query = new URLSearchParams({
-                        app_id: app,
-                        artwork: String(artwork.id),
-                      });
-                      appendGalleryWindow(query, selected);
-                      const endpoint = `/api/app-artwork-collections?${query}`;
-                      const actions: CollectionActions = {
-                        list: () => request(endpoint),
-                        save: (collection) => request(endpoint, { collection }),
-                      };
-                      showArtworkCollections(host, trigger, actions);
-                    },
-                  },
-                ]
-              : undefined,
+            menu,
             navigate: (id, destination) => {
               const query = new URLSearchParams({
                 app_id: app,

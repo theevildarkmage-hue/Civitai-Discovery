@@ -45,6 +45,10 @@ export type ReactionUpdate = (
   artwork: number,
   state: readonly string[] | null,
 ) => void;
+export type ArtworkMenuItem = {
+  label: string;
+  run: (artwork: Artwork, trigger: HTMLElement, host: HTMLElement) => void;
+};
 type CardOptions = {
   element?: "li" | "article";
   density?: "compact" | "portrait";
@@ -59,10 +63,7 @@ type CardOptions = {
   ) => void;
   displaySeen?: "show" | "dim" | "hide";
   seenArtwork?: (id: number) => boolean;
-  menu?: ReadonlyArray<{
-    label: string;
-    run: (artwork: Artwork, trigger: HTMLElement, host: HTMLElement) => void;
-  }>;
+  menu?: ReadonlyArray<ArtworkMenuItem>;
   media?: (id: number, cover: boolean) => string | undefined;
   recoverCover?: (source: string) => string | undefined;
   removed?: (artwork: ArtistArtwork) => void;

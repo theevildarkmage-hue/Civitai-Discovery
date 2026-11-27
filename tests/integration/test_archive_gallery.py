@@ -152,6 +152,7 @@ def test_gallery_package_requires_separate_capability_and_media_consent() -> Non
         ("gallery.recommend", "Recommendation views require"),
         ("gallery.actions", "Gallery actions require"),
         ("artwork.collections", "Artwork collections require"),
+        ("artwork.hide-creator", "Hiding artists requires"),
         ("gallery.history", "Gallery history requires"),
     ):
         document = spec.model_dump(mode="json")

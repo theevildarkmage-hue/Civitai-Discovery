@@ -15,6 +15,7 @@ Permission = Literal[
     "gallery.recommend",
     "gallery.actions",
     "artwork.collections",
+    "artwork.hide-creator",
     "gallery.history",
     "history.walk",
     "profile.insights",
@@ -55,6 +56,7 @@ class GalleryBlock(Spec):
     personal_views: tuple[PersonalView, ...] = Field(default=(), max_length=4)
     social_actions: bool = False
     collection_actions: bool = False
+    hide_artist: bool = False
     seen_tracking: bool = False
 
 
@@ -165,6 +167,12 @@ class ModulePackage(Spec):
                 and "artwork.collections" not in self.permissions
             ):
                 raise ValueError("Artwork collections require explicit permission.")
+            if (
+                block.kind == "gallery"
+                and block.hide_artist
+                and "artwork.hide-creator" not in self.permissions
+            ):
+                raise ValueError("Hiding artists requires explicit permission.")
             if (
                 block.kind == "gallery"
                 and block.seen_tracking

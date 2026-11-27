@@ -1,5 +1,5 @@
 /** Version 1 data-only Discovery module declarations. */
-export type Permission = "archive.read" | "archive.gallery" | "gallery.personal" | "gallery.recommend" | "gallery.actions" | "artwork.collections" | "gallery.history" | "history.walk" | "profile.insights" | "community.read" | "community.contribute" | "archive.media" | "events.publish" | "events.subscribe" | "settings.write" | "jobs.summary";
+export type Permission = "archive.read" | "archive.gallery" | "gallery.personal" | "gallery.recommend" | "gallery.actions" | "artwork.collections" | "artwork.hide-creator" | "gallery.history" | "history.walk" | "profile.insights" | "community.read" | "community.contribute" | "archive.media" | "events.publish" | "events.subscribe" | "settings.write" | "jobs.summary";
 
 export type Block =
   | { kind: "text"; title: string; body: string }
@@ -7,7 +7,7 @@ export type Block =
   | { kind: "community"; title: string; media?: boolean; contribute?: boolean }
   | { kind: "history"; title: string; media?: boolean; social_actions?: boolean }
   | { kind: "archive"; title: string; maximum?: 4 | 8 | 12; media?: boolean }
-  | { kind: "gallery"; title: string; media?: boolean; social_actions?: boolean; collection_actions?: boolean; seen_tracking?: boolean; personal_views?: ("followed" | "new" | "for-you" | "emerging")[] }
+  | { kind: "gallery"; title: string; media?: boolean; social_actions?: boolean; collection_actions?: boolean; hide_artist?: boolean; seen_tracking?: boolean; personal_views?: ("followed" | "new" | "for-you" | "emerging")[] }
   | { kind: "capability"; title: string; target: string }
   | { kind: "event"; title: string; topic: string };
 

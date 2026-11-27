@@ -9,11 +9,13 @@ from dataclasses import replace
 from datetime import date
 from itertools import islice
 from pathlib import Path
+from typing import Literal
 
 from pydantic import ValidationError
 
 from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
+from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired
 from .card_metadata import CardMetadata, CardTarget
 from .community import Community, CommunityCommand, CommunityScope
@@ -60,6 +62,7 @@ class ModuleRegistry:
         card_metadata: CardMetadata | None = None,
         actions: GalleryActions | None = None,
         collections: ArtworkCollections | None = None,
+        artist_hiding: ArtistHiding | None = None,
         seen: SeenStore | None = None,
         time_machine: TimeMachineJobs | None = None,
         profile_features: ProfileFeatures | None = None,
@@ -77,6 +80,7 @@ class ModuleRegistry:
         self.card_metadata = card_metadata
         self.actions = actions
         self.collections = collections
+        self.artist_hiding = artist_hiding
         self.seen = seen
         self.time_machine = time_machine
         self.profile_features = profile_features
@@ -925,6 +929,84 @@ class ModuleRegistry:
             else actions.apply(owner, located, command, allowed)
         )
 
+    def _scoped_card_menu(
+        self,
+        app: str,
+        artwork: int,
+        window: GalleryWindow,
+        viewer: SessionState,
+        permission: Literal["artwork.collections", "artwork.hide-creator"],
+    ) -> tuple[CardTarget, str]:
+        gallery, _ = self._gallery_for(app)
+        package = self.packages[app]
+        if permission not in package.permissions or not any(
+            block.kind == "gallery"
+            and (
+                block.collection_actions
+                if permission == "artwork.collections"
+                else block.hide_artist
+            )
+            for block in package.screen
+        ):
+            raise ModuleUnavailable("This artwork action is unavailable.")
+        targets = gallery.visible_card_targets(
+            self._scoped_window(window, viewer),
+            self.settings.read().core.preview_ratings,
+            (artwork,),
+        )
+        if len(targets) != 1:
+            raise ModuleUnavailable("This artwork action is unavailable.")
+        return targets[0], self._approval(package)
+
+    def gallery_hide_artist(
+        self,
+        app: str,
+        artwork: int,
+        window: GalleryWindow,
+        first: SessionState,
+        fresh: Callable[[], SessionState],
+    ) -> dict[str, object]:
+        owner, service = first.owner_id, self.artist_hiding
+        if not first.authenticated or owner is None or service is None:
+            raise ModuleUnavailable("Hiding artists is unavailable.")
+
+        def binding(viewer: SessionState) -> tuple[CardTarget, str]:
+            if not viewer.authenticated or viewer.owner_id != owner:
+                raise ModuleUnavailable("Hiding artists is unavailable.")
+            target = self._scoped_card_menu(app, artwork, window, viewer, "artwork.hide-creator")
+            if not viewer.user_write:
+                raise ArtistGrantRequired(
+                    "Sign out and back in to allow Civitai Content Control changes."
+                )
+            return target
+
+        with self.lock:
+            located, approval = binding(first)
+        _, name, creator = located
+
+        def allowed() -> bool:
+            viewer = fresh()
+            try:
+                with self.lock:
+                    return binding(viewer) == (located, approval)
+            except ModuleUnavailable, ArtistGrantRequired:
+                return False
+
+        result = service.hide(owner, creator, name, allowed)
+        # The confirmed mirror can now make the target ineligible. Delivery
+        # must recheck authority without demanding access to the hidden work.
+        viewer = fresh()
+        with self.lock:
+            if (
+                not viewer.authenticated
+                or not viewer.user_write
+                or viewer.owner_id != owner
+                or not self._enabled(app)
+                or self._approval(self.packages[app]) != approval
+            ):
+                raise ModuleUnavailable("Hiding artists is unavailable.")
+        return result
+
     def gallery_collections(
         self,
         app: str,
@@ -938,22 +1020,10 @@ class ModuleRegistry:
         if not first.authenticated or owner is None or service is None:
             raise ModuleUnavailable("Artwork collections are unavailable.")
 
-        def binding(viewer: SessionState) -> tuple[tuple[int, int | None], str]:
+        def binding(viewer: SessionState) -> tuple[CardTarget, str]:
             if not viewer.authenticated or viewer.owner_id != owner:
                 raise ModuleUnavailable("Artwork collections are unavailable.")
-            gallery, _ = self._gallery_for(app)
-            package = self.packages[app]
-            if "artwork.collections" not in package.permissions or not any(
-                block.kind == "gallery" and block.collection_actions for block in package.screen
-            ):
-                raise ModuleUnavailable("Artwork collections are unavailable.")
-            target = gallery.action_target(
-                self._scoped_window(window, viewer),
-                self.settings.read().core.preview_ratings,
-                artwork,
-            )
-            if target is None:
-                raise ModuleUnavailable("Artwork collections are unavailable.")
+            target = self._scoped_card_menu(app, artwork, window, viewer, "artwork.collections")
             if (
                 not viewer.collections_read
                 or selection is not None
@@ -962,7 +1032,7 @@ class ModuleRegistry:
                 raise CollectionGrantRequired(
                     "Sign out and back in to allow Civitai collection access."
                 )
-            return target, self._approval(package)
+            return target
 
         with self.lock:
             anchor = binding(first)
@@ -1181,6 +1251,7 @@ class ModuleRegistry:
                     rendered["collection_actions"] = (
                         block.collection_actions and self.collections is not None
                     )
+                    rendered["hide_artist"] = block.hide_artist and self.artist_hiding is not None
                 if block.kind in ("gallery", "history"):
                     rendered["card_metadata"] = (
                         self.card_metadata is not None

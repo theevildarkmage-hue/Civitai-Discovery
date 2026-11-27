@@ -35,7 +35,8 @@ async function request<T>(
     keepalive: options?.keepalive,
     signal: AbortSignal.timeout(
       path.startsWith("/api/app-gallery-actions?") ||
-        path.startsWith("/api/app-artwork-collections?")
+        path.startsWith("/api/app-artwork-collections?") ||
+        path.startsWith("/api/app-hide-artist?")
         ? 20_000
         : 5_000,
     ),
@@ -541,6 +542,7 @@ function mountWorkspace(): void {
       if (id) sessionStorage.setItem("discovery-app", id);
       else sessionStorage.removeItem("discovery-app");
     },
+    announceContentChange,
   );
   function open(active: PageId, focus: boolean, app?: string): void {
     apps.capture();

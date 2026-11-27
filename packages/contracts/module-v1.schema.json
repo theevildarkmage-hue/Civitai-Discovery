@@ -141,6 +141,11 @@
           "title": "Collection Actions",
           "type": "boolean"
         },
+        "hide_artist": {
+          "default": false,
+          "title": "Hide Artist",
+          "type": "boolean"
+        },
         "seen_tracking": {
           "default": false,
           "title": "Seen Tracking",
@@ -344,6 +349,7 @@
           "gallery.recommend",
           "gallery.actions",
           "artwork.collections",
+          "artwork.hide-creator",
           "gallery.history",
           "history.walk",
           "profile.insights",

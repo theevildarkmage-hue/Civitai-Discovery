@@ -1,0 +1,19 @@
+.community-dialog.sdk-artwork-action-dialog {
+  width: min(27rem, calc(100% - 2rem));
+}
+
+.sdk-artwork-action-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  justify-self: stretch;
+  gap: 1rem;
+}
+
+.sdk-artwork-action-header h4 {
+  margin: 0;
+}
+
+.sdk-artwork-action-dialog [role="status"]:empty {
+  display: none;
+}
