@@ -4,6 +4,7 @@ import type {
   ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
+import { watchScrollContinuation } from "../../../packages/sdk/src/scroll-continuation";
 import { mountSuggestionList } from "../../../packages/sdk/src/suggestion-list";
 import { viewingPreference } from "../../../packages/sdk/src/viewing-observer";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
@@ -24,6 +25,7 @@ type HistoryPage = {
     refreshing: boolean;
     failed: boolean;
     generation?: string | null;
+    retryAfter?: number;
   };
   running: boolean;
   stopping: boolean;
@@ -35,6 +37,7 @@ type HistoryPage = {
   complete?: boolean;
   nextAfter?: number | null;
   viewed?: number[];
+  projection?: string;
 };
 
 type HistoryCommand = {
@@ -54,6 +57,8 @@ type CreatorSuggestion = {
   seenCount: number;
   complete: boolean;
 };
+
+const MAX_CONTINUED_CARDS = 48;
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const element = document.createElement(tag);
@@ -120,7 +125,15 @@ export function renderHistory(
   let current = 0;
   let timer: number | undefined;
   let mounted:
-    { key: string; renderer: ReturnType<typeof mountHistoryCards> } | undefined;
+    | {
+        key: string;
+        renderer: ReturnType<typeof mountHistoryCards>;
+        cards: HistoryCard[];
+        after?: number;
+        append: boolean;
+      }
+    | undefined;
+  let stopContinuation: (() => void) | undefined;
   let read: AbortController | undefined;
   let live = true;
   let activeCreator = selection?.creator;
@@ -135,6 +148,8 @@ export function renderHistory(
   }
 
   function release() {
+    stopContinuation?.();
+    stopContinuation = undefined;
     mounted?.renderer.dispose();
     mounted = undefined;
   }
@@ -178,6 +193,7 @@ export function renderHistory(
     offset = 0,
     command?: HistoryCommand,
     after?: number,
+    append = false,
   ): Promise<void> {
     if (!live) return;
     const generation = ++current;
@@ -187,6 +203,8 @@ export function renderHistory(
     const controller = command ? undefined : new AbortController();
     read = controller;
     window.clearTimeout(timer);
+    stopContinuation?.();
+    stopContinuation = undefined;
     if (!mounted) status.textContent = "Reading Time Machine.";
     if (command) {
       for (const action of tools.querySelectorAll("button"))
@@ -232,7 +250,7 @@ export function renderHistory(
               : page.failed
                 ? "Preparation did not finish. Saved history is still here."
                 : `${page.prepared} of ${page.followed} creators prepared. ${page.cards.length ? "Oldest unseen work comes first for each creator." : "No work is available under the current filters."}`;
-        if (activeCreator !== undefined) {
+        if (creator !== undefined) {
           status.textContent = page.name
             ? `${page.name} / ${page.seenCount ?? 0} of ${page.knownCount ?? 0} known works seen.`
             : "No work for this creator is available under the current filters.";
@@ -251,13 +269,6 @@ export function renderHistory(
               void load();
             }),
           );
-          if (!page.complete && !page.running)
-            tools.append(
-              button(
-                "Load more creator work",
-                () => void load(0, { action: "prepare" }, after),
-              ),
-            );
         } else if (!page.running) {
           tools.append(
             button(
@@ -271,11 +282,27 @@ export function renderHistory(
           tools.append(
             button(
               "Stop history preparation",
-              () => void load(offset, { action: "stop" }, after),
+              () => void load(offset, { action: "stop" }, after, append),
             ),
           );
+        if (page.personal.refreshing)
+          status.textContent += " Refreshing followed creators.";
+        else {
+          if (page.personal.failed)
+            status.textContent += " Could not refresh followed creators.";
+          if (creator === undefined && !page.running) {
+            tools.append(
+              button(
+                "Refresh followed creators",
+                () => void load(0, { action: "import" }),
+              ),
+            );
+            if ((page.personal.retryAfter ?? 0) > 0)
+              status.textContent += ` Follow refresh can be retried in ${page.personal.retryAfter} seconds.`;
+          }
+        }
         tools.append(viewingPreference(section, { app, initial: "dim" }));
-        const key = `${path}&offset=${offset}:${page.personal.generation ?? ""}`;
+        const key = `${historyPath(creator)}&offset=${offset}:${page.projection ?? page.personal.generation ?? ""}`;
         if (mounted?.key !== key) {
           release();
           const renderer: ReturnType<typeof mountHistoryCards> =
@@ -312,8 +339,7 @@ export function renderHistory(
                         action: "seen",
                         artworks: [card.id],
                       });
-                      if (mounted?.renderer === renderer)
-                        await load(offset, undefined, after);
+                      if (mounted?.renderer === renderer) await load(offset);
                     },
                     unavailable,
                     update,
@@ -328,7 +354,11 @@ export function renderHistory(
                     { keepalive: leaving },
                   )
                 ).viewed ?? [],
-              (reason) => {
+              (reason, artwork) => {
+                if (mounted?.renderer === renderer)
+                  mounted.cards = mounted.cards.filter(
+                    (card) => card.id !== artwork,
+                  );
                 if (reason === "filtered") {
                   status.textContent =
                     "An artwork no longer matches your content controls.";
@@ -340,24 +370,65 @@ export function renderHistory(
                     live &&
                     !section.closest("[hidden]")
                   )
-                    void load(offset, undefined, after);
+                    void load(offset, undefined, mounted.after, mounted.append);
                 });
               },
               decorations ? request : undefined,
             );
-          mounted = { key, renderer };
+          mounted = { key, renderer, cards: [], append: false };
         }
-        mounted.renderer.paint(page.cards, status);
-        if (activeCreator !== undefined) {
+        const previous = append && creator !== undefined ? mounted.cards : [];
+        const known = new Set(previous.map((card) => card.id));
+        mounted.cards = [
+          ...previous,
+          ...page.cards.filter((card) => !known.has(card.id)),
+        ].slice(0, MAX_CONTINUED_CARDS);
+        mounted.after = after;
+        mounted.append = append;
+        mounted.renderer.paint(mounted.cards, status);
+        if (creator !== undefined) {
           if (after !== undefined)
             controls.append(
               button("Start at saved position", () => void load()),
             );
           if (page.nextAfter !== null && page.nextAfter !== undefined) {
             const next = page.nextAfter;
-            controls.append(
-              button("Next works", () => void load(0, undefined, next)),
-            );
+            const extend =
+              mounted.cards.length + page.pageSize <= MAX_CONTINUED_CARDS;
+            const fetchNext = () => void load(0, undefined, next, extend);
+            const nextControl = button("Next works", fetchNext);
+            controls.append(nextControl);
+            if (extend)
+              stopContinuation = watchScrollContinuation(
+                nextControl,
+                fetchNext,
+              );
+          } else if (!page.complete && !page.running) {
+            const ready = mounted.cards;
+            const latest = ready.at(-1)?.historyPosition;
+            const extend =
+              latest !== undefined &&
+              ready.length + page.pageSize <= MAX_CONTINUED_CARDS;
+            const prepareMore = () =>
+              void load(
+                0,
+                { action: "prepare" },
+                extend ? latest : after,
+                extend,
+              );
+            tools.append(button("Load more creator work", prepareMore));
+            if (
+              extend &&
+              !page.stopped &&
+              !page.failed &&
+              !page.personal.refreshing
+            ) {
+              const end = node("span");
+              end.className = "history-end";
+              end.setAttribute("aria-hidden", "true");
+              controls.append(end);
+              stopContinuation = watchScrollContinuation(end, prepareMore);
+            }
           }
         } else {
           if (page.offset > 0)
@@ -376,7 +447,7 @@ export function renderHistory(
       if (page.running || page.personal.refreshing) {
         timer = window.setTimeout(() => {
           if (section.isConnected && !section.closest("[hidden]"))
-            void load(offset, undefined, after);
+            void load(offset, undefined, after, append);
         }, 1200);
       }
     } catch (error) {
@@ -393,7 +464,7 @@ export function renderHistory(
       }
       status.textContent = "Time Machine could not be loaded.";
       tools.replaceChildren(
-        button("Try again", () => void load(offset, undefined, after)),
+        button("Try again", () => void load(offset, undefined, after, append)),
       );
     } finally {
       if (read === controller) read = undefined;

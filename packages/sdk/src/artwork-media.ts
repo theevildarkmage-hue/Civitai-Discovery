@@ -18,31 +18,45 @@ function responseMarks(
   source: string,
   requestedAt: number,
   marker: string,
-): boolean {
+): PerformanceServerTiming | undefined {
   if (!localMedia(source) || typeof PerformanceResourceTiming === "undefined")
-    return false;
+    return;
   const last = performance
     .getEntriesByName(new URL(source, location.origin).href, "resource")
     .at(-1);
-  return (
+  if (
     last instanceof PerformanceResourceTiming &&
-    last.startTime >= requestedAt &&
-    !!last.serverTiming?.some(({ name }) => name === marker)
-  );
+    last.startTime >= requestedAt
+  )
+    return last.serverTiming?.find(({ name }) => name === marker);
 }
 
 export function generatedCoverWasServed(
   source: string,
   requestedAt: number,
 ): boolean {
-  return responseMarks(source, requestedAt, "cad-generated-cover");
+  return !!responseMarks(source, requestedAt, "cad-generated-cover");
 }
 
 export function mediaWasConfirmedMissing(
   source: string,
   requestedAt: number,
 ): boolean {
-  return responseMarks(source, requestedAt, "cad-missing-media");
+  return !!responseMarks(source, requestedAt, "cad-missing-media");
+}
+
+export function pacedCoverDelay(
+  source: string,
+  requestedAt: number,
+): number | undefined {
+  const wait = responseMarks(source, requestedAt, "cad-cover-wait")?.duration;
+  if (
+    typeof wait === "number" &&
+    Number.isFinite(wait) &&
+    wait >= 100 &&
+    wait <= 11_000
+  )
+    return wait;
 }
 
 export function createArtworkMedia(

@@ -567,6 +567,11 @@ class ModuleRegistry:
                 "personal": personal,
                 **history.status(owner, app),
                 "viewed": [ident for ident, _ in viewed],
+                "projection": hashlib.sha256(
+                    repr(
+                        (owner, digest, tuple(ratings), scope, personal["generation"], creator)
+                    ).encode()
+                ).hexdigest()[:24],
             }
 
     def history_media(self, app: str, artwork: int, viewer: SessionState) -> tuple[str, str]:

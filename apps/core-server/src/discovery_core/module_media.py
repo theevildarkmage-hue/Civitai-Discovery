@@ -1,5 +1,6 @@
 """Credential-free, bounded media delivery for selected app archive cards."""
 
+import math
 import re
 import threading
 import time
@@ -33,9 +34,16 @@ ORIGINAL_VIDEO = re.compile(
 
 
 class MediaError(RuntimeError):
-    def __init__(self, status: int, *, upstream_missing: bool = False):
+    def __init__(
+        self,
+        status: int,
+        *,
+        upstream_missing: bool = False,
+        cover_retry_ms: int | None = None,
+    ):
         self.status = status
         self.upstream_missing = upstream_missing
+        self.cover_retry_ms = cover_retry_ms
         super().__init__("App media unavailable.")
 
 
@@ -144,8 +152,11 @@ class MediaRelay:
         with self.admission:
             now = self.clock()
             self.cover_starts = [stamp for stamp in self.cover_starts if now - stamp < 10]
-            if self.cover_active or len(self.active) >= 2 or len(self.cover_starts) >= 12:
-                raise MediaError(429)
+            if len(self.cover_starts) >= 12:
+                wait = math.ceil((self.cover_starts[0] + 10 - now) * 1000) + 25
+                raise MediaError(429, cover_retry_ms=max(100, min(wait, 10_025)))
+            if self.cover_active or len(self.active) >= 2:
+                raise MediaError(429, cover_retry_ms=350)
             self.cover_starts.append(now)
             self.cover_active = True
         try:

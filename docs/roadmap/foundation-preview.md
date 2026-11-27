@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 28 |
-| Partial | 51 |
+| Passed | 29 |
+| Partial | 50 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 2 |
@@ -99,6 +99,8 @@ Time Machine preparation can now be stopped and resumed through its own controls
 
 The Time Machine walk now shows prepared-creator and per-card progress without resetting cards on a preparation poll. Browser tests kept the first card instance and returned focus to it through stop, open detail, Close and resume. A programmatic jump wrote nothing. A real wheel pass in the phone-sized viewport advanced only the first exposed work, and reload showed its creator's next work with the remaining creators unchanged. See the updated preparation screenshots and `walk-resumed-390.png` in the same directory.
 
+Within a creator's history, a real downward scroll now appends saved artwork and refills an unfinished history at its existing cursor. Programmatic scrolling did not request another page. Browser tests retained the first artwork, kept a restricted item out, continued once through the provider fixture, and removed and restored the creator without losing that checkpoint. The first captures exposed a cover budget issue. The shared cover queue now waits for a local slot and retries the still-visible frame once, without raising the request limit. The final dark desktop and light tablet captures under `artifacts/foundation/time-machine-continuation` show the continued works decoded, without spurious Retry controls.
+
 ## Continuation point
 
-Continue T01. The pinned v3 walk requires explicit initial preparation. Its focused creator history automatically reads the next saved page or refills near the end of the current list. Implement bounded continuation without priming on ordinary tab entry or restarting a stopped job. Verify follow removal and return, current-policy paging, no reread of completed histories, and the actual browser experience of scrolling toward the next page. Then continue other open parity rows. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.
+Continue with My Profile (P05 first, then P01–P04). The pinned v3 `taste.py:reset` and the `/api/discovery/reset` handler distinguish a local purge of derived profile analysis from sign-out, shared archive deletion or Civitai account changes. Design the owner-bound reset around real confirmation and cancelled publication of in-flight analysis, and verify another owner's state and the archive stay untouched. Drive cancellation, confirmation, stale worker responses and reimport through the built shell before passing the row. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.

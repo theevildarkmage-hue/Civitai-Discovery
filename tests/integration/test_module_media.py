@@ -205,3 +205,28 @@ def test_media_enforces_concurrency_and_per_app_rate() -> None:
     with pytest.raises(MediaError) as error:
         relay.read("field-notes", URL, "video", None)
     assert error.value.status == 429
+    assert error.value.cover_retry_ms is None
+
+
+def test_cover_wait_only_describes_the_existing_local_budget() -> None:
+    attempts: list[httpx.Request] = []
+    clock = [100.0]
+    photo = "https://image.civitai.com/fixture/cover.png"
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        return httpx.Response(
+            200, content=b"\x89PNG\r\n\x1a\ncover", headers={"Content-Type": "image/png"}
+        )
+
+    relay = MediaRelay(httpx.MockTransport(upstream), lambda: clock[0])
+    for _ in range(12):
+        assert relay.read("daily-gallery", photo, "image", None, True).status == 200
+    clock[0] = 107.5
+    with pytest.raises(MediaError) as error:
+        relay.read("time-machine", photo, "image", None, True)
+    assert error.value.status == 429 and error.value.cover_retry_ms == 2525
+    assert len(attempts) == 12
+    clock[0] = 110.025
+    assert relay.read("time-machine", photo, "image", None, True).status == 200
+    assert len(attempts) == 13

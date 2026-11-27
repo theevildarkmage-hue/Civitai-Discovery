@@ -1205,8 +1205,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except ModuleUnavailable, CommunityError:
             raise HTTPException(status_code=404, detail="App media is unavailable.") from None
         except MediaError as error:
+            retry_headers = (
+                {"Server-Timing": f"cad-cover-wait;dur={error.cover_retry_ms}"}
+                if cover and error.cover_retry_ms is not None
+                else None
+            )
             raise HTTPException(
-                status_code=error.status, detail="App media is unavailable."
+                status_code=error.status, detail="App media is unavailable.", headers=retry_headers
             ) from None
         headers = {"Cross-Origin-Resource-Policy": "same-origin"}
         if cover and preview is not None and chosen == preview:

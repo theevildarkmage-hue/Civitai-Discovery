@@ -14,6 +14,7 @@ import {
   generatedCoverWasServed,
   localMedia,
   mediaWasConfirmedMissing,
+  pacedCoverDelay,
 } from "./artwork-media";
 import { clearSeen, labelSeen } from "./viewing-observer";
 import { artworkChevron } from "./artwork-icons";
@@ -148,12 +149,25 @@ export function watchArtworkCovers(
   recoverCover?: (source: string) => string | undefined,
 ): (() => void) & { add: (photos: ReadonlyMap<HTMLElement, string>) => void } {
   const visible = new Set<HTMLElement>();
+  const deferred = new WeakMap<HTMLElement, string>();
   let active: HTMLImageElement | undefined;
+  let pacedFrame: HTMLElement | undefined;
+  let paused: number | undefined;
   let disposed = false;
 
   function next(): void {
-    if (disposed || active || section.closest("[hidden]")) return;
-    for (const frame of visible) {
+    if (
+      disposed ||
+      active ||
+      paused !== undefined ||
+      section.closest("[hidden]")
+    )
+      return;
+    // A paced frame must get the next available slot before new arrivals.
+    const preferred =
+      pacedFrame && visible.has(pacedFrame) ? pacedFrame : undefined;
+    pacedFrame = undefined;
+    for (const frame of preferred ? [preferred, ...visible] : visible) {
       visible.delete(frame);
       observer.unobserve(frame);
       const url = sources.get(frame);
@@ -193,13 +207,27 @@ export function watchArtworkCovers(
             const recover = generatedCoverWasServed(url, requestedAt)
               ? localMedia(recoverCover?.(url))
               : undefined;
-            if (recover) enqueue(recover);
+            const delay = pacedCoverDelay(url, requestedAt);
+            if (delay !== undefined) {
+              paused = window.setTimeout(() => {
+                paused = undefined;
+                next();
+              }, delay);
+            }
+            if (delay !== undefined && deferred.get(frame) !== url) {
+              deferred.set(frame, url);
+              pacedFrame = frame;
+              enqueue(url);
+            } else if (recover) enqueue(recover);
             else if (mediaWasConfirmedMissing(url, requestedAt))
               frame.dispatchEvent(new Event("discovery-cover-missing"));
             else
               frame.dispatchEvent(
                 new CustomEvent("discovery-cover-failed", {
-                  detail: () => enqueue(url),
+                  detail: () => {
+                    deferred.delete(frame);
+                    enqueue(url);
+                  },
                 }),
               );
           }
@@ -233,6 +261,7 @@ export function watchArtworkCovers(
     disposed = true;
     observer.disconnect();
     lifecycle.disconnect();
+    window.clearTimeout(paused);
     active?.removeAttribute("src");
     visible.clear();
     sources.clear();

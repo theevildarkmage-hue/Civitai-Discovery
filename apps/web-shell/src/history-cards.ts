@@ -44,7 +44,7 @@ export function mountHistoryCards(
   app: string,
   sourceOptions: (card: HistoryCard) => Options,
   onSeen: (ids: number[], leaving: boolean) => Promise<readonly number[]>,
-  onRemove: (reason: "missing" | "filtered") => void,
+  onRemove: (reason: "missing" | "filtered", artwork: number) => void,
   readDecorations?: Read,
 ) {
   const list = document.createElement("div");
@@ -97,7 +97,7 @@ export function mountHistoryCards(
               subtitle: workLabel(card),
               removed: (_work, reason) => {
                 forget(card.id);
-                if (live) onRemove(reason);
+                if (live) onRemove(reason, card.id);
               },
             },
             deck,
