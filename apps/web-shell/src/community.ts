@@ -908,6 +908,7 @@ export function renderCommunity(
             autoPlay: media,
             react,
             follow,
+            followCreator: card.creatorId,
             media: (id, cover) => {
               const item = items.get(id);
               return item && media

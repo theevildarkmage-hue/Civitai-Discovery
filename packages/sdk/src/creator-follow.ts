@@ -1,6 +1,6 @@
 import { retryAccountRead } from "./action-recovery";
 
-export type FollowProjection = { creator: number; following: boolean };
+export type FollowProjection = { creator: number; following: boolean | null };
 export type CreatorFollowAction = (
   artwork: number,
   desired?: boolean,
@@ -147,11 +147,17 @@ export function creatorFollowControl(
       if (
         !Number.isSafeInteger(next.creator) ||
         next.creator <= 0 ||
-        typeof next.following !== "boolean"
+        (next.following !== null && typeof next.following !== "boolean")
       )
         return;
       initial = next;
       session.controls.add(paint);
+      paint();
+    },
+    settleUnconfirmed() {
+      if (!initial || initial.following !== null || pending) return;
+      if (session.confirmed.has(initial.creator)) return;
+      initial = undefined;
       paint();
     },
   };

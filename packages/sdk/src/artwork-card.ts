@@ -94,6 +94,7 @@ type CardOptions = {
   readDecoration?: (id: number) => Promise<CardDecoration | undefined>;
   react?: ArtworkReactionAction;
   follow?: CreatorFollowAction;
+  followCreator?: number;
   openLabel?: string;
   accountActions?: (
     mount: HTMLElement,
@@ -1035,6 +1036,8 @@ export function renderArtworkCard(
   }
   stats.append(breakdown, reactionStatus, activity, info);
   cell.dataset.seenDisplay = options.displaySeen ?? "show";
+  if (options.followCreator !== undefined)
+    primaryFollow?.bind({ creator: options.followCreator, following: null });
   if (card.seenArtwork || card.seen)
     labelSeen(action, !!card.seenArtwork, !!card.seen);
   paint(true);
@@ -1053,6 +1056,7 @@ export function renderArtworkCard(
     }
     if (id === displayed.id) paintReactions();
     if (input.follow) primaryFollow?.bind(input.follow);
+    else primaryFollow?.settleUnconfirmed();
     const source = localMedia(avatarPath);
     return source ? { frame: avatar, source } : undefined;
   }
