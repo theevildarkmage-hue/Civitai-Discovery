@@ -405,12 +405,7 @@ class SocialGateway:
         followed = following(
             self._read("user.getFollowingUsers", None, owner, stop, deadline, allowed)
         )
-        images: dict[int, int] = {}
-        authors: set[int] = set()
-        names: set[str] = set()
-        positive_images: dict[int, int] = {}
-        reactions_per_image: dict[int, frozenset[str]] = {}
-        display_names: dict[int, str] = {}
+        observed: dict[int, ReactionRow] = {}
         cursors: set[str] = set()
         cursor: Cursor | None = None
         stagnant = 0
@@ -435,23 +430,17 @@ class SocialGateway:
                     owner,
                 )
             rows, cursor = page
-            before = len(images)
-            for image, creator, name, reactions in rows:
-                if images.setdefault(image, creator) != creator:
+            before = len(observed)
+            for row in rows:
+                image, creator, _, _ = row
+                prior = observed.get(image)
+                if prior is not None and prior[1] != creator:
                     raise SocialError("provider-shape")
-                if record_profile is not None:
-                    reactions_per_image[image] = (
-                        reactions_per_image.get(image, frozenset()) | reactions
-                    )
-                    if name is not None:
-                        display_names.setdefault(creator, name)
-                if not reactions.isdisjoint(POSITIVE_REACTIONS):
-                    authors.add(creator)
-                    positive_images[image] = creator
-                    if name is not None:
-                        names.add(name.casefold())
+                # A later overlapping page can replace the viewer's reactions.
+                # Keep one complete observation instead of accumulating old types.
+                observed[image] = row
             if cursor is not None:
-                stagnant = stagnant + 1 if len(images) == before else 0
+                stagnant = stagnant + 1 if len(observed) == before else 0
                 token = str(cursor)
                 if token in cursors or stagnant >= 3:
                     raise SocialError("provider-cursor")
@@ -464,17 +453,26 @@ class SocialGateway:
                 grant = self.credential()
                 if grant is None or grant[0] != owner:
                     raise SocialError("account-unavailable")
-                record_page(index + 1, page, len(images), len(followed))
+                record_page(index + 1, page, len(observed), len(followed))
             if cursor is None:
+                positive: Counter[int] = Counter()
+                names: set[str] = set()
+                display_names: dict[int, str] = {}
+                totals: Counter[str] = Counter()
+                activity: Counter[int] = Counter()
+                for _, creator, name, reactions in observed.values():
+                    if not reactions.isdisjoint(POSITIVE_REACTIONS):
+                        positive[creator] += 1
+                        if name is not None:
+                            names.add(name.casefold())
+                    if record_profile is not None:
+                        if name is not None:
+                            display_names.setdefault(creator, name)
+                        totals.update(reactions)
+                        activity[creator] += 1
                 if record_counts is not None:
-                    counts: dict[int, int] = {}
-                    for ident in positive_images.values():
-                        counts[ident] = counts.get(ident, 0) + 1
-                    record_counts(counts)
+                    record_counts(dict(positive))
                 if record_profile is not None:
-                    totals = Counter(
-                        reaction for entry in reactions_per_image.values() for reaction in entry
-                    )
-                    record_profile(display_names, dict(totals), dict(Counter(images.values())))
-                return followed, frozenset(authors), frozenset(names), len(images)
+                    record_profile(display_names, dict(totals), dict(activity))
+                return followed, frozenset(positive), frozenset(names), len(observed)
         raise SocialError("request-budget")

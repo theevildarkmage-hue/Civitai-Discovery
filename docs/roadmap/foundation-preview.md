@@ -159,4 +159,6 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 ## Continuation point
 
-Next improvements are isolated, not accepted. R03 has a tested scheduler and overlap candidate with a wired My Profile browser and pinned SQLite oracle in `artifacts/foundation/activity-reconciliation/NEXT.md`. M02's read-only probe is under `artifacts/foundation/community-notices/NEXT.md`. For A08, see `artifacts/foundation/session-write-recovery/NEXT.md`. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+R03 reconciliation is implemented and verified in the targeted gate `artifacts/verification/run-2b_33kix`. The actual My Profile browser at both resolutions opted into the scheduler, matched the pinned SQLite overlapping reactions, observed the complete snapshot through a failed page, and applied the new state after exact cursor retry. Twenty-one focused cases passed, including existing stop, cancel and tag-history coverage. This does not close the greater-than-50,000-work question. See ADR-0040 and `artifacts/foundation/activity-reconciliation/NEXT.md`.
+
+Continue M02 from the isolated built browser and broker under `artifacts/foundation/community-notices/NEXT.md`. It is not accepted in the tracked runtime yet. For A08, see `artifacts/foundation/session-write-recovery/NEXT.md`. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.

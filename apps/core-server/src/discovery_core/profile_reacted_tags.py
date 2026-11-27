@@ -204,7 +204,7 @@ class ProfileReactionTags:
                     ).rowcount
                 )
                 db.execute(
-                    "UPDATE members SET reactions=reactions | ? WHERE owner=? AND generation=? AND id=?",
+                    "UPDATE members SET reactions=? WHERE owner=? AND generation=? AND id=?",
                     (bits, owner, scan.generation, item.artwork),
                 )
             if cursor is None:
