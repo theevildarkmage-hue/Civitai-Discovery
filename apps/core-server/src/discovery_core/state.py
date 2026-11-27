@@ -102,6 +102,9 @@ class SettingsDocument(BaseModel):
     revision: Annotated[int, Field(ge=0)] = 0
     core: CorePreferences = Field(default_factory=CorePreferences)
     modules: dict[str, dict[str, object]] = Field(default_factory=dict)
+    gallery_media: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{2,39}$")], Literal["all", "image", "video"]
+    ] = Field(default_factory=dict, max_length=128)
 
 
 class CoreSettingsUpdate(BaseModel):
@@ -173,7 +176,12 @@ class SettingsStore:
             incoming = update.values
             retained = {
                 field: getattr(settings.core, field)
-                for field in ("collection_auto", "collection_minute")
+                for field in (
+                    "collection_auto",
+                    "collection_minute",
+                    "hide_high_volume_creators",
+                    "high_volume_threshold",
+                )
                 if field not in incoming.model_fields_set
             }
             return self._save(
@@ -212,12 +220,32 @@ class SettingsStore:
             raise SettingsConflict("Settings changed in another tab. Reload before editing.")
         return settings
 
+    def update_gallery_media(
+        self, app: str, value: Literal["all", "image", "video"], *, if_missing: bool
+    ) -> tuple[Literal["all", "image", "video"], bool]:
+        with self.lock:
+            document = self._read()
+            previous = document.gallery_media.get(app)
+            if previous is not None and (previous == value or if_missing):
+                return previous, True
+            next_values = {**document.gallery_media, app: value}
+            updated = SettingsDocument.model_validate(
+                {**dict(document), "gallery_media": next_values}
+            )
+            self._save(updated)
+            return value, True
+
     def remove_module(self, module: str) -> None:
         with self.lock:
             settings = self._read()
-            if module in settings.modules:
+            if module in settings.modules or module in settings.gallery_media:
                 values = {key: value for key, value in settings.modules.items() if key != module}
-                self._save(settings.model_copy(update={"modules": values}))
+                remaining = {
+                    key: value for key, value in settings.gallery_media.items() if key != module
+                }
+                self._save(
+                    settings.model_copy(update={"modules": values, "gallery_media": remaining})
+                )
 
     def _save(self, settings: SettingsDocument) -> SettingsDocument:
         saved = settings.model_copy(update={"revision": settings.revision + 1})

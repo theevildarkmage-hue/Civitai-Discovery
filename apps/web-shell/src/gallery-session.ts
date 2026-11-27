@@ -1,3 +1,4 @@
+import { MAX_SELECTED_MODELS } from "../../../packages/sdk/src/model-picker";
 import {
   calendarDay,
   latestChicagoDay,
@@ -16,7 +17,7 @@ type Selection = {
 export function readGallerySelection(app: string): Selection | undefined {
   try {
     const raw = sessionStorage.getItem(prefix + app);
-    if (!raw || raw.length > 4_096) return;
+    if (!raw || raw.length > 8_192) return;
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return;
     const { day, segment, view, models } = value as Partial<Selection>;
@@ -29,7 +30,7 @@ export function readGallerySelection(app: string): Selection | undefined {
       typeof view !== "string" ||
       view.length > 24 ||
       !Array.isArray(models) ||
-      models.length > 8 ||
+      models.length > MAX_SELECTED_MODELS ||
       !models.every(
         (name: unknown) =>
           typeof name === "string" &&

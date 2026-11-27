@@ -211,6 +211,8 @@ For gallery paging, preserve a reader's active order through background evidence
 
 For scroll restoration, reopen the same local module scope under current authorization and compare the fresh ordered content and viewport before applying a saved position. Verify Daily Gallery, the Time Machine walk and a single creator's history across a tab switch and reload. Confirm that restoring, changing scope or changing accounts cannot write a false viewing event. See ADR-0030 and parity row D15.
 
+Verify installation-scoped gallery display preferences with two browser contexts and a server restart. Initialize saved preferences before projecting, preserve a user's in-progress date selection, and cancel displaced reads without writing viewing history. Measure selected-day SQL work on the same day inside differently sized synthetic archives. Keep those startup observations separate from the P9 packaging and resource gates. See ADR-0032 and parity rows D09, D10 and D14.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

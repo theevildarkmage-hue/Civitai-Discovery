@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 48 |
-| Partial | 33 |
+| Passed | 53 |
+| Partial | 28 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -131,6 +131,8 @@ The built Daily Gallery and Time Machine now restore the current tab's reading p
 
 An encountered creator now moves later only in a newly opened order. The built browser confirmed the same next page remained available in the active ticket, the dim setting survived reload, and the creator remained encountered when the carousel switched to an unseen work. An old reading marker was rejected for another owner. The migrated browser also kept the same 18-reaction saved work as pinned v3 instead of ranking it by the two surviving Likes. Captures are under `artifacts/p7/gallery-history` and `artifacts/foundation/legacy-archive`. See [ADR-0031](../decisions/ADR-0031-viewed-state-and-popular-ranking.md).
 
+Daily Gallery now retains its media preference across browser contexts and local-server restart. The searchable model chooser preserves selected labels and explicitly rejects a 21st model. A held startup preference response no longer resets the date or Chicago period the user entered. The built browser aborted an earlier first-page read on a new date or when leaving and did not write viewing history. The synthetic 30,000-work selected day took the same 15,071,000 SQLite instructions, rounded to the nearest reported thousand, in 31,000- and 1,030,000-row archives. Fresh warm p95 was 303 and 291 ms, and pinned-page warm p95 was 4.56 and 4.07 ms respectively. Inspected evidence is under `artifacts/foundation/filter-preferences` and `artifacts/foundation/gallery-startup`. The isolated browser recapture matched all eight references. The pinned seven-creator matrix also matched Followed First and New to You across four signal states. See [ADR-0032](../decisions/ADR-0032-gallery-display-and-startup.md).
+
 ## Continuation point
 
-Continue with D09, D10 and S01. Keep media preferences scoped to the approved gallery, verify persistence across separate browsers and restart, and preserve both the previously selected model names and current policy. Reuse the shared SDK, verify the twenty-model legacy bound and useful error feedback, and retest the existing gallery, Time Machine isolation and settings defaults. P7 and the broader P8 migration remain open. Hosted Supabase remains deferred.
+Promote the A04, R07 and R10 candidate only after checking its diff against this checkpoint. The isolated combined work is under `artifacts/foundation/a04-draft`. Verify settings-before-route, Safe Mode, Community readiness and saved tabs with the actual local app. Keep the 5-work card heart distinct from the 10-work dashboard rule. Reverify the complete gate and visual references. Next, close the recommendation coverage and pinning gaps against the pinned tag-preparation and ranking fixtures. P7 and broader P8 migration remain open. Hosted Supabase remains deferred.

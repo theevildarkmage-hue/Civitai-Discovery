@@ -93,6 +93,7 @@ PRIVATE_ROUTES = (
     "/api/apps",
     "/api/app-screen",
     "/api/app-gallery",
+    "/api/gallery-display",
     "/api/app-gallery-calendar",
     "/api/app-gallery-build",
     "/api/app-gallery-artwork",
@@ -128,13 +129,19 @@ MAX_SETTINGS_BYTES = 4096
 
 ModelQuery = Annotated[
     list[Annotated[str, Field(min_length=1, max_length=200)]] | None,
-    Query(max_length=8),
+    Query(max_length=20),
 ]
 
 
 class HideConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     confirmed: bool
+
+
+class GalleryDisplayUpdate(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    media: GalleryMediaType
+    if_missing: bool = False
 
 
 class SeenUpdate(BaseModel):
@@ -498,6 +505,42 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             ) from None
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid gallery window.") from None
+
+    @app.api_route("/api/gallery-display", methods=["GET", "PUT"])
+    async def gallery_display(
+        request: Request,
+        app_id: Annotated[str, Query(pattern=r"^[a-z][a-z0-9-]{2,39}$")],
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None:
+            raise HTTPException(
+                status_code=404, detail="Gallery display preference is unavailable."
+            )
+        try:
+            update = (
+                GalleryDisplayUpdate.model_validate_json(await bounded_json(request))
+                if request.method == "PUT"
+                else None
+            )
+            media, saved = await run_in_threadpool(
+                registry.gallery_media_preference,
+                app_id,
+                update.media if update else None,
+                if_missing=update.if_missing if update else False,
+            )
+            return {"media": media, "saved": saved}
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Gallery display preference is unavailable."
+            ) from None
+        except ValidationError:
+            raise HTTPException(
+                status_code=422, detail="Invalid gallery display preference."
+            ) from None
+        except OSError:
+            raise HTTPException(
+                status_code=503, detail="Gallery display preference could not be saved."
+            ) from None
 
     @app.get("/api/app-gallery-calendar")
     def gallery_coverages(

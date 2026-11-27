@@ -149,6 +149,17 @@ def test_reading_position_is_shared_without_authorizing_a_read() -> None:
     shared = (ROOT / path).read_text(encoding="utf-8")
     assert "/api/" not in shared and "sessionStorage" not in shared
     assert examine(path, shared, []) == []
+
+
+def test_model_picker_does_not_own_gallery_preference_authority() -> None:
+    path = "packages/sdk/src/model-picker.ts"
+    shared = (ROOT / path).read_text(encoding="utf-8")
+    gallery = (ROOT / "apps/web-shell/src/gallery.ts").read_text(encoding="utf-8")
+    core = (ROOT / "apps/core-server/src/discovery_core/main.py").read_text(encoding="utf-8")
+    assert "modelPicker(" in shared and "modelPicker(" in gallery
+    assert "/api/" not in shared and "localStorage" not in shared
+    assert examine(path, shared, []) == []
+    assert "registry.gallery_media_preference" in core
     for name in ("gallery.ts", "history.ts"):
         host = (ROOT / "apps/web-shell/src" / name).read_text(encoding="utf-8")
         assert "captureViewport()" in host and "restoreViewport(" in host

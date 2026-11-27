@@ -1,3 +1,4 @@
+import { MAX_SELECTED_MODELS } from "../../../packages/sdk/src/model-picker";
 import {
   validViewport,
   type ViewportPosition,
@@ -102,7 +103,7 @@ export function readGalleryPosition(key: string): GalleryPosition | undefined {
     !["all", "morning", "evening"].includes(scope.segment) ||
     !["all", "image", "video"].includes(scope.mediaFilter) ||
     !Array.isArray(scope.selectedModels) ||
-    scope.selectedModels.length > 8 ||
+    scope.selectedModels.length > MAX_SELECTED_MODELS ||
     !scope.selectedModels.every(
       (item: unknown) =>
         typeof item === "string" &&

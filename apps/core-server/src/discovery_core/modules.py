@@ -16,7 +16,13 @@ from pydantic import ValidationError
 
 from .archive import LEVELS, Archive, ArchiveError
 from .archive_duplicates import DuplicateReport, duplicate_report
-from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
+from .archive_gallery import (
+    ArchiveGallery,
+    GalleryMediaType,
+    GalleryNavigation,
+    GalleryOrder,
+    GalleryWindow,
+)
 from .archive_observations import inspect_observation, store_observations, targets_for
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired
@@ -890,6 +896,16 @@ class ModuleRegistry:
                     )
                 )
         return result
+
+    def gallery_media_preference(
+        self, app: str, value: GalleryMediaType | None = None, *, if_missing: bool = False
+    ) -> tuple[GalleryMediaType, bool]:
+        with self.lock:
+            self._gallery_for(app)
+            if value is not None:
+                return self.settings.update_gallery_media(app, value, if_missing=if_missing)
+            saved = self.settings.read().gallery_media.get(app)
+            return (saved or "all"), saved is not None
 
     def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:
         if not self._enabled(app) or self.archive_gallery is None:

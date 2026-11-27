@@ -16,6 +16,7 @@ import {
 } from "../../../packages/sdk/src/artwork-card";
 import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
 import { artworkAppearanceMenu } from "../../../packages/sdk/src/artwork-appearance";
+import { modelPicker } from "../../../packages/sdk/src/model-picker";
 import { holdArtworkLayout } from "../../../packages/sdk/src/artwork-layout";
 import {
   galleryBuildPanel,
@@ -293,10 +294,17 @@ export function renderGallery(
     monthCoverage,
     build ? (selected, focus) => build.open(selected, focus) : undefined,
   );
+  calendar.root.inert = true;
+  viewChoice.disabled = true;
   const datePair = element("div");
+  let windowDraft = 0;
   datePair.className = "gallery-date-pair";
   datePair.append(dateLabel, calendar.root);
-  date.addEventListener("input", calendar.update);
+  date.addEventListener("input", () => {
+    windowDraft++;
+    calendar.update();
+  });
+  segment.addEventListener("change", () => windowDraft++);
   date.addEventListener("focus", () => {
     date.max = latestChicagoDay();
   });
@@ -310,25 +318,23 @@ export function renderGallery(
   }
   const submit = element("button", "Show artists");
   submit.type = "submit";
-  const modelChoice = element("select");
-  modelChoice.className = "gallery-model-choice";
-  modelChoice.multiple = true;
-  modelChoice.size = 4;
-  const modelLabel = element("label", "Generation model");
+  submit.disabled = true;
+  const models = modelPicker(() => void load(date.value, segment.value, 0));
   const mediaPreferenceKey = `discovery-display-media:${app}`;
-  let preferredMedia: MediaSelection = "all";
-  try {
-    preferredMedia = mediaSelection(localStorage.getItem(mediaPreferenceKey));
-  } catch {
-    /* Storage may be unavailable. */
-  }
-  const mediaChoice = mediaFilter("Media type", preferredMedia);
-  modelChoice.setAttribute("title", "Choose one or more generation models");
-  modelLabel.append(modelChoice);
+  const displayEndpoint = `/api/gallery-display?${new URLSearchParams({ app_id: app })}`;
+  type DisplayPreference = { media: MediaSelection; saved: boolean };
+  let savedMedia: MediaSelection = "all";
+  const mediaChoice = mediaFilter("Media type", savedMedia);
+  mediaChoice.select.disabled = true;
+  const mediaStatus = element("p");
+  mediaStatus.className = "gallery-filter-status";
+  mediaStatus.setAttribute("role", "status");
+  const mediaControls = element("div");
+  mediaControls.append(mediaChoice.label, mediaStatus);
   const filterPanel = element("div");
   filterPanel.className = "gallery-filter-panel";
   filterPanel.hidden = true;
-  filterPanel.append(mediaChoice.label, modelLabel);
+  filterPanel.append(mediaControls, models.root);
   let modelPanelOpen = false;
   const filterToggle = element("button", "Filters");
   filterToggle.type = "button";
@@ -341,27 +347,11 @@ export function renderGallery(
   filterToggle.setAttribute("aria-expanded", "false");
   controls.append(datePair, segmentLabel, filterToggle, submit);
 
-  function currentModels(): string[] {
-    return [...modelChoice.selectedOptions]
-      .map((option) => option.value)
-      .filter(Boolean)
-      .slice(0, 8);
-  }
-
+  const currentModels = models.selection;
   function updateModels(selected: string[], options: string[]): void {
-    const all = element("option", "All models");
-    all.value = "";
-    all.selected = selected.length === 0;
-    modelChoice.replaceChildren(all);
-    for (const name of new Set([...options, ...selected])) {
-      const option = element("option", name);
-      option.value = name;
-      option.selected = selected.includes(name);
-      modelChoice.append(option);
-    }
+    models.update(selected, options);
     const count = selected.length + Number(mediaChoice.value() !== "all");
-    filterToggle.textContent = count ? `Filters · ${count}` : "Filters";
-    modelLabel.hidden = options.length === 0 && selected.length === 0;
+    filterToggle.textContent = count ? `Filters \u00b7 ${count}` : "Filters";
   }
   const status = element("p");
   status.setAttribute("role", "status");
@@ -415,6 +405,8 @@ export function renderGallery(
   let tagPoll: number | undefined;
   let activeWindow: GalleryWindow | undefined;
   let restoringSelection: AbortController | undefined;
+  let initialPage: AbortController | undefined;
+  let initializingDisplay = true;
   const personalEndpoint = `/api/app-gallery-personal?app_id=${encodeURIComponent(app)}`;
 
   function openView(): View {
@@ -591,6 +583,7 @@ export function renderGallery(
       calendar.dispose();
       build?.dispose();
       restoringSelection?.abort();
+      initialPage?.abort();
       stopAppending?.();
       stopSeen?.(true);
       releaseLayout?.();
@@ -689,7 +682,12 @@ export function renderGallery(
     preferAvailable = false,
     readOrder?: string,
   ) {
+    if (initializingDisplay) return;
     restoringSelection?.abort();
+    initialPage?.abort();
+    const opening = new AbortController();
+    initialPage = opening;
+    const requestedDraft = windowDraft;
     const view = openView();
     const previousWindow = activeWindow;
     window.clearTimeout(poll);
@@ -736,8 +734,17 @@ export function renderGallery(
     if (snapshot) params.set("generation", snapshot);
     if (readOrder) params.set("page_order", readOrder);
     try {
-      const data = await request<GalleryPage>(`/api/app-gallery?${params}`);
-      if (current !== generation || !section.isConnected) return;
+      const data = await request<GalleryPage>(
+        `/api/app-gallery?${params}`,
+        undefined,
+        { signal: opening.signal },
+      );
+      if (
+        opening.signal.aborted ||
+        current !== generation ||
+        !section.isConnected
+      )
+        return;
       const selected = {
         day: data.day,
         segment: data.segment,
@@ -836,10 +843,12 @@ export function renderGallery(
       updateModels(data.selectedModels, data.models);
       activeWindow = selected;
       lastCoverage = data.coverage;
-      date.value = data.day;
-      date.max = latestChicagoDay();
-      segment.value = data.segment;
-      calendar.update();
+      if (windowDraft === requestedDraft) {
+        date.value = data.day;
+        date.max = latestChicagoDay();
+        segment.value = data.segment;
+        calendar.update();
+      }
       if (data.coverage === "complete") build?.hide();
       else if (build) build.open(selected);
       if (data.coverage === "complete")
@@ -1169,6 +1178,7 @@ export function renderGallery(
       );
       results.append(retry);
     } finally {
+      if (initialPage === opening) initialPage = undefined;
       if (current === generation) {
         releaseLayout?.();
         releaseLayout = undefined;
@@ -1181,16 +1191,50 @@ export function renderGallery(
     "change",
     () => void load(date.value, segment.value, 0),
   );
-  modelChoice.addEventListener(
-    "change",
-    () => void load(date.value, segment.value, 0),
-  );
   controls.addEventListener("submit", (event) => {
     event.preventDefault();
     void load(date.value, segment.value, 0);
   });
   async function initialRead(): Promise<void> {
     if (!section.isConnected || generation) return;
+    try {
+      let current = await request<DisplayPreference>(displayEndpoint);
+      if (!section.isConnected || generation) return;
+      let prior: MediaSelection = "all";
+      try {
+        prior = mediaSelection(localStorage.getItem(mediaPreferenceKey));
+      } catch {
+        // Browser storage is optional.
+      }
+      if (!current.saved && prior !== "all")
+        current = await request<DisplayPreference>(displayEndpoint, {
+          media: prior,
+          if_missing: true,
+        });
+      if (!section.isConnected || generation) return;
+      savedMedia = mediaSelection(current.media);
+      mediaChoice.select.value = savedMedia;
+      try {
+        localStorage.removeItem(mediaPreferenceKey);
+      } catch {
+        /* Browser storage is optional. */
+      }
+    } catch {
+      mediaStatus.textContent =
+        "The saved media choice could not be checked. Using all media.";
+    } finally {
+      initializingDisplay = false;
+      calendar.root.inert = false;
+      viewChoice.disabled = false;
+      mediaChoice.select.disabled = false;
+      submit.disabled = false;
+    }
+    if (!section.isConnected || generation) return;
+    if (windowDraft) {
+      status.textContent =
+        "Choose Show artists to open the selected archive window.";
+      return;
+    }
     if (resume && resume.window.mediaFilter === mediaChoice.value())
       return load(
         resume.window.day,
@@ -1223,6 +1267,11 @@ export function renderGallery(
       if (restoringSelection === controller) restoringSelection = undefined;
     }
     if (controller.signal.aborted || !section.isConnected) return;
+    if (windowDraft) {
+      status.textContent =
+        "Choose Show artists to open the selected archive window.";
+      return;
+    }
     if (supported) viewChoice.value = saved.view;
     return covered
       ? load(saved.day, covered, 0, undefined, saved.models)
@@ -1230,13 +1279,25 @@ export function renderGallery(
   }
   // Append the block before dispatching the initial read.
   queueMicrotask(() => void initialRead());
-  mediaChoice.select.addEventListener("change", () => {
+  mediaChoice.select.addEventListener("change", async () => {
+    const chosen = mediaChoice.value();
+    mediaChoice.select.disabled = true;
+    mediaStatus.textContent = "";
     try {
-      localStorage.setItem(mediaPreferenceKey, mediaChoice.value());
+      const current = await request<DisplayPreference>(displayEndpoint, {
+        media: chosen,
+      });
+      if (!section.isConnected || section.closest("[hidden]")) return;
+      savedMedia = mediaSelection(current.media);
+      mediaChoice.select.value = savedMedia;
+      void load(date.value, segment.value, 0);
     } catch {
-      /* Storage may be unavailable. */
+      mediaChoice.select.value = savedMedia;
+      mediaStatus.textContent =
+        "The media choice could not be saved. The previous filter is unchanged.";
+    } finally {
+      mediaChoice.select.disabled = false;
     }
-    void load(date.value, segment.value, 0);
   });
   return () =>
     section.isConnected && painted

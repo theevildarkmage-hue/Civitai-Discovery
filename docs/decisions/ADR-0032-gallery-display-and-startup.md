@@ -1,0 +1,9 @@
+# ADR-0032 — Retain gallery display preferences without widening startup work
+
+Status: adopted for D09, D10, D14 and S01. R02 uses the same rules and scopes without changing its rank formula.
+
+Pinned v3 persists media type in installation settings. v4 stores one validated enum for each currently installed and approved gallery. Core owns this value and removes it with the app. A prior v4 browser-only value can populate an unset preference, but cannot replace a saved value from another browser. A failed write keeps the previous selection. Older Settings forms do not overwrite gallery media or newer optional volume fields they did not send. Global ratings and the three Civitai filter switches still apply independently.
+
+The SDK owns model search, exact selected labels, accessible validation and Clear. It has neither direct transport nor storage access. Search only narrows the listed labels and keeps the selected labels visible. Core validates the same 20-label limit and applies the union before ranking, counts, metadata and media access. No matches stay empty. The browser uses the same limit when validating a saved reading hint. The scoped preview preferences do not confer module or artwork authorization.
+
+The first archive projection retires along with the rest of its request generation on date change or navigation. Only the current request may commit DOM, order or coverage state. Selected-day SQL uses the rating/time index. On the same 30,000-work day, growing the archive from 31,000 to 1,030,000 rows did not increase the measured SQLite instruction ticks. The benchmark measures the selected-day projection and pinned pages on synthetic data using the actual built browser shell. It does not certify physical cold disk, native packaging, 10 million records or the broader P9 resource matrix.
