@@ -103,6 +103,7 @@ PRIVATE_ROUTES = (
     "/api/diagnostics",
     "/api/recovery",
     "/api/data",
+    "/api/capture",
 )
 MAX_SETTINGS_BYTES = 4096
 
@@ -231,7 +232,12 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             app, callback=services.identity.identity.provider.redirect_uri != LEGACY_CALLBACK
         )
     if services.data:
-        register_data(app, services.data, bounded_json)
+        register_data(app, services.data, bounded_json, diagnostics=services.diagnostics)
+    else:
+
+        @app.get("/api/capture")
+        def capture_unavailable() -> dict[str, bool]:
+            return {"available": False}
 
     def validated_session(request: Request) -> SessionState:
         if services.identity:
@@ -357,6 +363,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except SettingsConflict as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         await run_in_threadpool(services.diagnostics.append, "settings_saved")
+        if services.data is not None:
+            services.data.wake.set()
         return {
             "revision": snapshot.revision,
             "values": snapshot.core.model_dump(mode="json"),
@@ -1420,6 +1428,7 @@ def main() -> None:
             services.settings,
             browser.identity.collection_credential if browser else lambda: None,
         )
+        data.diagnostics = services.diagnostics
         social_wire = SocialGateway(data.credential)
         social = SocialSnapshots(args.data_dir / "social-signals.json", social_wire)
         gallery = ArchiveGallery(data.archive)

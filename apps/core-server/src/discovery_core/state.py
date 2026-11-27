@@ -70,8 +70,10 @@ class CorePreferences(BaseModel):
     theme: Literal["system", "dark", "light"] = "system"
     preview_ratings: tuple[Literal["PG", "PG-13", "R", "X", "XXX"], ...] = ("PG", "PG-13")
     port: int = 8907
-    collection_hours: Literal[12, 24] = 24
+    collection_hours: Literal[12, 24] = 12
     collection_coverage: Literal["safe", "mature", "all"] = "all"
+    collection_auto: bool = True
+    collection_minute: Annotated[int, Field(ge=0, lt=1440)] | None = None
     detail_video_sound: bool = True
     apply_account_filters: bool = True
     apply_artwork_filters: bool = True
@@ -107,6 +109,30 @@ class CoreSettingsUpdate(BaseModel):
     values: CorePreferences
 
 
+class CapturePreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    enabled: bool
+    hours: Literal[12, 24]
+    coverage: Literal["safe", "mature", "all"]
+    minute: Annotated[int, Field(ge=0, lt=1440)] | None
+
+    @classmethod
+    def from_core(cls, core: CorePreferences) -> CapturePreferences:
+        return cls(
+            enabled=core.collection_auto,
+            hours=core.collection_hours,
+            coverage=core.collection_coverage,
+            minute=core.collection_minute,
+        )
+
+
+class CaptureUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: Annotated[int, Field(ge=0)]
+    values: CapturePreferences
+
+
 class SettingsStore:
     def __init__(self, path: Path, schemas: Mapping[str, type[BaseModel]] | None = None):
         self.path = path
@@ -119,14 +145,52 @@ class SettingsStore:
 
     def _read(self) -> SettingsDocument:
         try:
-            return SettingsDocument.model_validate_json(self.path.read_bytes())
+            document = SettingsDocument.model_validate_json(self.path.read_bytes())
         except FileNotFoundError:
             return SettingsDocument()
+        # A stored document from before capture scheduling is not a fresh installation.
+        # Retain explicit choices and do not start new unattended reads on an upgrade.
+        core = document.core
+        if "collection_auto" not in core.model_fields_set:
+            updates: dict[str, object] = {"collection_auto": False}
+            if "collection_coverage" not in core.model_fields_set:
+                selected = core.preview_ratings
+                updates["collection_coverage"] = (
+                    "all"
+                    if {"X", "XXX"}.intersection(selected)
+                    else "mature"
+                    if "R" in selected
+                    else "safe"
+                )
+            return document.model_copy(update={"core": core.model_copy(update=updates)})
+        return document
 
     def update_core(self, update: CoreSettingsUpdate) -> SettingsDocument:
         with self.lock:
             settings = self._check_revision(update.revision)
-            return self._save(settings.model_copy(update={"core": update.values}))
+            incoming = update.values
+            retained = {
+                field: getattr(settings.core, field)
+                for field in ("collection_auto", "collection_minute")
+                if field not in incoming.model_fields_set
+            }
+            return self._save(
+                settings.model_copy(update={"core": incoming.model_copy(update=retained)})
+            )
+
+    def update_capture(self, update: CaptureUpdate) -> SettingsDocument:
+        with self.lock:
+            settings = self._check_revision(update.revision)
+            values = update.values
+            core = settings.core.model_copy(
+                update={
+                    "collection_auto": values.enabled,
+                    "collection_hours": values.hours,
+                    "collection_coverage": values.coverage,
+                    "collection_minute": values.minute,
+                }
+            )
+            return self._save(settings.model_copy(update={"core": core}))
 
     def update_module(
         self, module_id: str, revision: int, body: dict[str, object]

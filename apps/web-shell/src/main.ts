@@ -7,6 +7,11 @@ import {
   type AccountContentStatus,
 } from "../../../packages/sdk/src/account-content-summary";
 import {
+  addCapturePanel,
+  captureFields,
+  type CaptureState,
+} from "../../../packages/sdk/src/capture-schedule";
+import {
   configureDetailVideoSound,
   loadArtworkAppearance,
 } from "../../../packages/sdk/src/artwork-appearance";
@@ -18,6 +23,8 @@ type Preferences = {
   preview_ratings: string[];
   collection_hours: 12 | 24;
   collection_coverage: "safe" | "mature" | "all";
+  collection_auto: boolean;
+  collection_minute: number | null;
   detail_video_sound: boolean;
   apply_account_filters: boolean;
   apply_artwork_filters: boolean;
@@ -96,8 +103,8 @@ const reload = element<HTMLButtonElement>("reload-settings");
 const settingsMessage = element("settings-message");
 const theme = element<HTMLSelectElement>("theme");
 const port = element<HTMLInputElement>("port");
-const interval = element<HTMLSelectElement>("collection-interval");
-const collectionCoverage = element<HTMLSelectElement>("collection-coverage");
+const capture = captureFields();
+element("collection-controls").append(capture.root);
 const playbackSound = element<HTMLInputElement>("detail-video-sound");
 const portError = element("port-error");
 const safe = element<HTMLButtonElement>("safe-mode");
@@ -167,8 +174,12 @@ async function loadSettings(): Promise<void> {
     settings = await request<Settings>("/api/settings");
     theme.value = settings.values.theme;
     port.value = String(settings.values.port);
-    interval.value = String(settings.values.collection_hours);
-    collectionCoverage.value = settings.values.collection_coverage;
+    capture.apply({
+      enabled: settings.values.collection_auto,
+      hours: settings.values.collection_hours,
+      coverage: settings.values.collection_coverage,
+      minute: settings.values.collection_minute,
+    });
     playbackSound.checked = settings.values.detail_video_sound;
     for (const input of levelInputs)
       input.checked = settings.values.preview_ratings.includes(input.value);
@@ -202,14 +213,17 @@ async function saveSettings(snapshot: Settings): Promise<void> {
     .filter((input) => input.checked)
     .map((input) => input.value);
   try {
+    const collection = capture.values();
     settings = await request<Settings>("/api/settings", {
       revision: snapshot.revision,
       values: {
         theme: theme.value,
         port: port.valueAsNumber,
         preview_ratings: selected,
-        collection_hours: Number(interval.value),
-        collection_coverage: collectionCoverage.value,
+        collection_hours: collection.hours,
+        collection_coverage: collection.coverage,
+        collection_auto: collection.enabled,
+        collection_minute: collection.minute,
         detail_video_sound: playbackSound.checked,
         apply_account_filters: accountFilter.checked,
         apply_artwork_filters: artworkFilter.checked,
@@ -560,6 +574,27 @@ function mountWorkspace(): void {
     },
     announceContentChange,
     contentSummary.addProfilePanel,
+    (section) =>
+      addCapturePanel(section, {
+        load: () => request<CaptureState>("/api/capture"),
+        save: (revision, values) =>
+          request<CaptureState>("/api/capture", { revision, values }),
+        run: async () => {
+          await request("/api/data", { action: "refresh" });
+        },
+        updated: () => {
+          try {
+            localStorage.setItem(
+              "discovery-preferences-revision",
+              String(Date.now()),
+            );
+          } catch {
+            // The same installation has saved the settings even without browser storage.
+          }
+        },
+        storage: () => open("data", true),
+        diagnostics: () => open("diagnostics", true),
+      }),
   );
   function open(active: PageId, focus: boolean, app?: string): void {
     apps.capture();

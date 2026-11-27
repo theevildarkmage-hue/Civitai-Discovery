@@ -74,6 +74,17 @@ def test_profile_and_settings_share_account_content_refresh() -> None:
     assert examine(sdk, (ROOT / sdk).read_text(encoding="utf-8"), []) == []
 
 
+def test_settings_and_profile_use_one_capture_field_definition() -> None:
+    main = (ROOT / "apps/web-shell/src/main.ts").read_text(encoding="utf-8")
+    profile = (ROOT / "apps/web-shell/src/profile.ts").read_text(encoding="utf-8")
+    sdk = "packages/sdk/src/capture-schedule.ts"
+    shared = (ROOT / sdk).read_text(encoding="utf-8")
+    assert "captureFields()" in main and "addCapturePanel(section" in main
+    assert "platform?.addCaptureControls(section)" in profile
+    assert 'captureFields("profile-collection")' in shared
+    assert '"/api/capture"' not in profile and examine(sdk, shared, []) == []
+
+
 def test_runtime_video_is_created_by_shared_sdk_only() -> None:
     player = 'document.createElement("video");'
     assert examine("packages/sdk/src/video-playback.ts", player, []) == []

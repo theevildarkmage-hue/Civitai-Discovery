@@ -17,49 +17,75 @@ class Collection:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         ratings: Callable[[], tuple[int, ...]] = lambda: ALL_RATINGS,
+        on_retry: Callable[[], None] = lambda: None,
     ) -> None:
         self.archive = archive
         self.fetch = fetch
         self.clock = clock
         self.ratings = ratings
+        self.on_retry = on_retry
         self.active = threading.Lock()
         self.cancel = threading.Event()
 
-    def trigger(self, *, day: date | None = None, interval: int = 24, manual: bool = False) -> int:
+    def windows(self, day: date | None = None) -> tuple[Window, ...]:
+        now = self.clock()
+        if day is None:
+            return tuple(finished_windows(now))
+        windows = Window.on(day, "morning"), Window.on(day, "evening")
+        if windows[-1].end_ms > int(now.timestamp() * 1000):
+            raise ValueError("Choose a finished calendar day.")
+        return windows
+
+    def trigger(
+        self,
+        *,
+        day: date | None = None,
+        interval: int = 24,
+        manual: bool = False,
+        slot: int | None = None,
+        targets: tuple[Window, ...] | None = None,
+    ) -> int:
         if interval not in (12, 24):
             raise ValueError("Choose 12 or 24 hours.")
         now = self.clock()
         stamp = int(now.timestamp())
-        if day is None:
-            if not manual and not self.archive.scheduled(stamp, interval):
-                return 0
-            windows = finished_windows(now)
-        else:
-            windows = [Window.on(day, "morning"), Window.on(day, "evening")]
-            if windows[-1].end_ms > stamp * 1000:
-                raise ValueError("Choose a finished calendar day.")
-        count = self.archive.queue(windows, explicit=manual, ratings=self.ratings())
-        if manual:
+        if (
+            day is None
+            and slot is None
+            and not manual
+            and not self.archive.scheduled(stamp, interval)
+        ):
+            return 0
+        windows = self.windows(day) if targets is None else targets
+        receipt = (stamp if slot is None else slot) if day is None and not manual else None
+        count = self.archive.queue(
+            windows, explicit=manual, ratings=self.ratings(), receipt=receipt
+        )
+        if manual and self.cancel.is_set():
             self.cancel = threading.Event()
-        if day is None:
-            self.archive.mark_trigger(stamp)
         return count
 
     def pause(self) -> int:
         self.cancel.set()
         return self.archive.pause()
 
-    def tick(self, pages: int = 3) -> int:
+    def tick(
+        self,
+        pages: int = 3,
+        *,
+        windows: tuple[Window, ...] | None = None,
+        allowed: Callable[[], bool] = lambda: True,
+    ) -> int:
         if not 1 <= pages <= 20 or not self.active.acquire(blocking=False):
             return 0
         performed = 0
         cancel = self.cancel
         try:
             for _ in range(pages):
-                if cancel.is_set():
+                if cancel.is_set() or not allowed():
                     break
                 now = int(self.clock().timestamp())
-                feed = self.archive.due(now, ratings=self.ratings())
+                feed = self.archive.due(now, ratings=self.ratings(), windows=windows)
                 if feed is None:
                     break
                 if feed.pages >= 1000:
@@ -67,7 +93,7 @@ class Collection:
                     continue
                 try:
                     page = self.fetch(feed.rating, feed.cursor, cancel)
-                    if cancel.is_set():
+                    if cancel.is_set() or not allowed() or feed.rating not in self.ratings():
                         break
                     self.archive.commit_page(
                         feed,
@@ -86,6 +112,7 @@ class Collection:
                     self.archive.retry(
                         feed, now + math.ceil(max(floor, error.retry_in)), error.label
                     )
+                    self.on_retry()
                     break
                 performed += 1
         finally:

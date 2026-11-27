@@ -12,12 +12,14 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .archive import ALL_RATINGS, Archive, ArchiveError
+from .archive import ALL_RATINGS, Archive, ArchiveError, Window
+from .capture_schedule import capture_slots, stored_seed
 from .civitai_gateway import ListingGateway, Page
 from .collection import Collection
+from .diagnostics import Diagnostics, Event
 from .snapshots import Snapshots
 from .social_gateway import SocialError
-from .state import SettingsStore
+from .state import CapturePreferences, CaptureUpdate, SettingsConflict, SettingsStore
 
 COLLECTION_RATINGS = {"safe": ALL_RATINGS[:2], "mature": ALL_RATINGS[:3], "all": ALL_RATINGS}
 
@@ -37,22 +39,44 @@ class DataServices:
         settings: SettingsStore,
         credential: Callable[[], tuple[int, str] | None],
         fetch: Callable[[int, str | None, threading.Event], Page] | None = None,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ):
         self.archive = Archive(root / "archive.sqlite")
         self.snapshots = Snapshots(self.archive, root / "backups")
         self.settings = settings
         self.credential = credential
+        self.clock = clock
+        self.diagnostics: Diagnostics | None = None
+        try:
+            self.capture_seed: int | None = stored_seed(root / "capture-schedule.seed")
+        except OSError, ValueError:
+            self.capture_seed = None
         self.gateway = ListingGateway(credential)
         self.collection = Collection(
-            self.archive, fetch or self.gateway.fetch, ratings=self.collection_ratings
+            self.archive,
+            fetch or self.gateway.fetch,
+            clock=clock,
+            ratings=self.collection_ratings,
+            on_retry=lambda: self.capture_event("capture_retry_wait"),
         )
         self.wake = threading.Event()
         self.shutdown = threading.Event()
         self.module_tick: Callable[[int], object] | None = None
         self.idle_tick: Callable[[], None] | None = None
+        self.manual_lock = threading.Lock()
+        self.manual_windows: tuple[Window, ...] = ()
 
     def collection_ratings(self) -> tuple[int, ...]:
         return COLLECTION_RATINGS[self.settings.read().core.collection_coverage]
+
+    def capture_event(self, code: Event) -> None:
+        if self.diagnostics is not None:
+            try:
+                self.diagnostics.append(code)
+            except OSError:
+                # A failed diagnostic write cannot invalidate the completed local command.
+                pass
 
     def overview(self) -> dict[str, object]:
         return {
@@ -62,22 +86,62 @@ class DataServices:
             "retentionPolicy": "unlimited",
         }
 
+    def capture_status(self) -> dict[str, object]:
+        now = int(self.clock().timestamp())
+        saved = self.settings.read()
+        preferences = CapturePreferences.from_core(saved.core)
+        progress = self.archive.collection_progress(now, COLLECTION_RATINGS[preferences.coverage])
+        next_run = None
+        paused = self.collection.cancel.is_set()
+        last = self.archive.last_trigger()
+        if preferences.enabled and not paused and self.capture_seed is not None:
+            previous, scheduled = capture_slots(
+                now, preferences.hours, preferences.minute, self.capture_seed
+            )
+            retry = progress["retryAt"]
+            next_run = now if last is None or previous > last else scheduled
+            if isinstance(retry, int):
+                next_run = min(next_run, retry)
+        return {
+            "available": True,
+            "revision": saved.revision,
+            "values": preferences.model_dump(),
+            "nextRunAt": next_run,
+            "lastScheduledAt": last,
+            "active": self.collection.active.locked(),
+            "sessionPaused": paused,
+            "scheduleAvailable": self.capture_seed is not None,
+            **progress,
+        }
+
+    def update_capture(self, update: CaptureUpdate) -> dict[str, object]:
+        self.settings.update_capture(update)
+        self.wake.set()
+        return self.capture_status()
+
     def perform(self, action: DataAction, *, manual_worker: bool) -> dict[str, object]:
         from datetime import date
 
         if action.action == "refresh":
             day = date.fromisoformat(action.day) if action.day is not None else None
+            targets = self.collection.windows(day)
             added = self.collection.trigger(
                 day=day,
                 interval=self.settings.read().core.collection_hours,
                 manual=True,
+                targets=targets,
             )
+            with self.manual_lock:
+                self.manual_windows = targets
+            self.capture_event("capture_requested")
             if manual_worker:
-                self.collection.tick()
+                self.collection.tick(windows=targets)
             else:
                 self.wake.set()
             return {"queued": added}
         if action.action == "pause":
+            with self.manual_lock:
+                self.manual_windows = ()
             return {"paused": self.collection.pause()}
         if action.action == "backup":
             return {"backup": self.snapshots.create()}
@@ -116,7 +180,7 @@ class DataServices:
 
     def _loop(self) -> None:
         while not self.shutdown.is_set():
-            now = int(datetime.now(UTC).timestamp())
+            now = int(self.clock().timestamp())
             if self.module_tick is not None:
                 try:
                     self.module_tick(now)
@@ -124,20 +188,8 @@ class DataServices:
                     # A module receipt failure must not interrupt core collection.
                     pass
             try:
-                interval = self.settings.read().core.collection_hours
-                needs_work = (
-                    self.archive.scheduled(now, interval)
-                    or self.archive.due(now, ratings=self.collection_ratings()) is not None
-                )
-                if (
-                    needs_work
-                    and not self.collection.cancel.is_set()
-                    and self.credential() is not None
-                ):
-                    self.collection.trigger(interval=interval)
-                    performed = self.collection.tick()
-                    if performed:
-                        continue
+                if self.capture_step(now):
+                    continue
                 if self.idle_tick is not None and not self.collection.active.locked():
                     self.idle_tick()
             except ArchiveError, sqlite3.Error, ValueError, OSError, SocialError:
@@ -146,6 +198,42 @@ class DataServices:
             self.wake.wait(5)
             self.wake.clear()
 
+    def capture_step(self, now: int) -> int:
+        if self.collection.cancel.is_set():
+            return 0
+        settings = self.settings.read().core
+        automatic = settings.collection_auto and self.capture_seed is not None
+        slot = None
+        if automatic and self.capture_seed is not None:
+            last = self.archive.last_trigger()
+            previous, _ = capture_slots(
+                now, settings.collection_hours, settings.collection_minute, self.capture_seed
+            )
+            if last is None or previous > last:
+                slot = previous
+        with self.manual_lock:
+            manual = self.manual_windows
+        manual_due = self.archive.due(now, ratings=self.collection_ratings(), windows=manual)
+        windows = manual if manual_due is not None or not automatic else None
+        if (
+            slot is None
+            and self.archive.due(now, ratings=self.collection_ratings(), windows=windows) is None
+        ):
+            return 0
+        if self.credential() is None:
+            return 0
+        if slot is not None:
+            self.collection.trigger(interval=settings.collection_hours, slot=slot)
+            self.capture_event("capture_scheduled")
+
+        def still_enabled() -> bool:
+            if windows is None:
+                return self.settings.read().core.collection_auto
+            with self.manual_lock:
+                return bool(windows) and self.manual_windows == windows
+
+        return self.collection.tick(windows=windows, allowed=still_enabled)
+
 
 def register_data(
     app: FastAPI,
@@ -153,13 +241,40 @@ def register_data(
     bounded_json: Callable[[Request], Awaitable[bytes]],
     *,
     manual_worker: bool = False,
+    diagnostics: Diagnostics | None = None,
 ) -> None:
+    services.diagnostics = diagnostics
+
     @app.get("/api/data")
     def overview() -> dict[str, object]:
         try:
             return services.overview()
         except ArchiveError, sqlite3.Error:
             raise HTTPException(status_code=503, detail="Local archive is unavailable.") from None
+
+    @app.get("/api/capture")
+    def capture_status() -> dict[str, object]:
+        try:
+            return services.capture_status()
+        except ArchiveError, sqlite3.Error, OSError, ValueError:
+            raise HTTPException(status_code=503, detail="Capture status is unavailable.") from None
+
+    @app.put("/api/capture")
+    async def capture_settings(request: Request) -> dict[str, object]:
+        try:
+            update = CaptureUpdate.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Choose valid capture settings.") from None
+        try:
+            state = await run_in_threadpool(services.update_capture, update)
+            await run_in_threadpool(services.capture_event, "settings_saved")
+            return state
+        except SettingsConflict as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except ArchiveError, sqlite3.Error, OSError, ValueError:
+            raise HTTPException(
+                status_code=503, detail="Could not save the capture settings."
+            ) from None
 
     @app.put("/api/data")
     async def action(request: Request) -> dict[str, object]:

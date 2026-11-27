@@ -162,23 +162,7 @@
           </fieldset>
           <fieldset>
             <legend>Metadata collection</legend>
-            <div class="fields">
-              <label for="collection-interval"
-                >Collection interval
-                <select name="collection-interval" id="collection-interval">
-                  <option value="12">Every 12 hours</option>
-                  <option value="24">Every 24 hours</option>
-                </select>
-              </label>
-              <label for="collection-coverage"
-                >Collection ratings
-                <select id="collection-coverage">
-                  <option value="safe">PG + PG-13</option>
-                  <option value="mature">Through R</option>
-                  <option value="all">All ratings</option>
-                </select>
-              </label>
-            </div>
+            <div id="collection-controls"></div>
             <p class="hint">
               Applies to future collection. Saved metadata is kept.
             </p>

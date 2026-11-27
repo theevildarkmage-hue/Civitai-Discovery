@@ -255,6 +255,7 @@ class Archive:
         *,
         explicit: bool = False,
         ratings: tuple[int, ...] = ALL_RATINGS,
+        receipt: int | None = None,
     ) -> int:
         selected = checked_ratings(ratings)
         rows = [
@@ -273,16 +274,33 @@ class Archive:
                     WHERE day=? AND segment=? AND rating=? AND status IN ('partial','paused')""",
                     {(w.day, w.segment, level) for w in windows for level in selected},
                 )
+            if receipt is not None:
+                db.execute("INSERT OR REPLACE INTO scheduler VALUES (1,?)", (receipt,))
             return added
 
-    def due(self, now: int, *, ratings: tuple[int, ...] = ALL_RATINGS) -> Feed | None:
+    def due(
+        self,
+        now: int,
+        *,
+        ratings: tuple[int, ...] = ALL_RATINGS,
+        windows: tuple[Window, ...] | None = None,
+    ) -> Feed | None:
         selected = checked_ratings(ratings)
         rating_params = ",".join("?" for _ in selected)
+        if windows is not None and not windows:
+            return None
+        target = ""
+        keys = []
+        if windows:
+            if len(windows) > 8:
+                raise ValueError("Too many manual collection windows.")
+            target = " AND (day,segment) IN (" + ",".join("(?,?)" for _ in windows) + ")"
+            keys = [value for window in windows for value in (window.day, window.segment)]
         with self.connection() as db:
             row = db.execute(
                 f"""SELECT * FROM feeds WHERE status IN ('queued','partial') AND due<=?
-                AND rating IN ({rating_params}) ORDER BY start_ms,rating LIMIT 1""",  # noqa: S608
-                (now, *selected),
+                AND rating IN ({rating_params}) {target} ORDER BY start_ms,rating LIMIT 1""",  # noqa: S608
+                (now, *selected, *keys),
             ).fetchone()
         if row is None:
             return None
@@ -298,9 +316,34 @@ class Archive:
         )
 
     def scheduled(self, now: int, interval_hours: int) -> bool:
+        last = self.last_trigger()
+        return last is None or now - last >= interval_hours * 3600
+
+    def last_trigger(self) -> int | None:
         with self.connection() as db:
             row = db.execute("SELECT last_trigger FROM scheduler WHERE singleton=1").fetchone()
-            return row is None or now - row[0] >= interval_hours * 3600
+            return int(row[0]) if row else None
+
+    def collection_progress(self, now: int, ratings: tuple[int, ...]) -> dict[str, object]:
+        selected = frozenset(checked_ratings(ratings))
+        with self.connection() as db:
+            db.create_function("chosen", 1, lambda level: level in selected, deterministic=True)
+            row = db.execute(
+                """SELECT
+                COALESCE(SUM(status IN ('queued','partial')),0) AS pending,
+                COALESCE(SUM(status='paused'),0) AS paused,
+                COALESCE(SUM(CASE WHEN status IN ('queued','partial') THEN pages ELSE 0 END),0)
+                    AS pages,
+                MIN(CASE WHEN status='partial' AND attempts>0 AND due>? THEN due END) AS retry
+                FROM feeds WHERE chosen(rating)""",
+                (now,),
+            ).fetchone()
+        return {
+            "pending": int(row["pending"]),
+            "paused": int(row["paused"]),
+            "pages": int(row["pages"]),
+            "retryAt": row["retry"],
+        }
 
     def mark_trigger(self, now: int) -> None:
         with self.write() as db:

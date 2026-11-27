@@ -1,0 +1,36 @@
+.capture-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem 0.9rem;
+}
+
+.capture-fields label {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.capture-fields .capture-opt-in {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+}
+
+.capture-fields :is(input[type="time"], select) {
+  width: 100%;
+  min-height: 44px;
+}
+
+.capture-fields input[type="time"] {
+  padding-inline: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+
+.profile-capture-panel {
+  margin-block-start: 0.85rem;
+}

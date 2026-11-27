@@ -72,12 +72,12 @@ def test_storage_workflow(tmp_path: Path, width: int, height: int) -> None:
         page.get_by_role("button", name="Account menu").click()
         page.get_by_role("button", name="Settings", exact=True).click()
         interval = page.get_by_label("Collection interval")
-        expect(interval).to_have_value("24")
-        interval.select_option("12")
+        expect(interval).to_have_value("12")
+        interval.select_option("24")
         page.get_by_role("button", name="Save settings").click()
         expect(page.get_by_text("Settings saved.")).to_be_visible()
         page.reload()
-        expect(interval).to_have_value("12")
+        expect(interval).to_have_value("24")
         page.get_by_role("button", name="Account menu").click()
         page.get_by_role("button", name="Storage", exact=True).click()
         expect(page.get_by_text("No collection periods yet.")).to_be_visible()
@@ -116,4 +116,4 @@ def test_storage_workflow(tmp_path: Path, width: int, height: int) -> None:
         assert not failures, failures
         browser.close()
     assert len(services.snapshots.names()) == 1
-    assert services.settings.read().core.collection_hours == 12
+    assert services.settings.read().core.collection_hours == 24

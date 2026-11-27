@@ -13,6 +13,9 @@ Event = Literal[
     "safe_mode_disabled",
     "shutdown",
     "civitai_provider_verified",
+    "capture_requested",
+    "capture_scheduled",
+    "capture_retry_wait",
 ]
 EVENTS = frozenset(
     {
@@ -22,6 +25,9 @@ EVENTS = frozenset(
         "safe_mode_disabled",
         "shutdown",
         "civitai_provider_verified",
+        "capture_requested",
+        "capture_scheduled",
+        "capture_retry_wait",
     }
 )
 

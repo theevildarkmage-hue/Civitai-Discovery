@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 34 |
-| Partial | 46 |
+| Passed | 36 |
+| Partial | 44 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -113,6 +113,8 @@ The creative fingerprint now saves normalized public upload history in core and 
 
 My Profile's reacted tag summary now matches the pinned v3 205-work corpus. Five older works produced the same 2.4% share and 2.4× comparison signal, even though the recent sample is 150 works. The browser resumes at a saved opaque cursor, retains exact membership across page overlap, distinguishes a missing tag list from a confirmed empty one and requests only the newly introduced artwork's tags on a later refresh. Evidence is under `artifacts/foundation/profile-reacted-tags`.
 
+My Profile and Settings share archive capture fields. The built browser changed the Chicago time and independent coverage, disabled automatic capture, ran an explicit collection, observed a provider retry and opened its local Diagnostics report. The retry succeeded while the unrelated queued period stayed untouched. The configured spread, defaults and DST boundaries are verified separately. Desktop and tablet captures are in `artifacts/foundation/profile-capture`.
+
 ## Continuation point
 
-Continue P04 and S03 using the pinned v3 `capture.py`, `settings.py`, `auto_capture_ui.py`, `capture_upgrade_defaults.py`, and `capture_recovery.py`. Use trusted core scheduling and one shared control across My Profile and Settings. Preserve independent capture coverage, Chicago scheduling with reliable DST and restart behavior, configured spread and custom time, manual collection and diagnostics. Keep D07 normalization/backfill and D16 migration tracked separately. Hosted Supabase remains deferred.
+Continue D01 and D02 using pinned `app.js`, `static/ui/calendar.js` and `archive_calendar.py`. Add a coverage-aware calendar through the SDK using indexed core dates, restore a valid selected window, and compare fresh, covered, partial and missing starts. Build the D04 collection and rebuild workflow on top without dropping the last served archive. Keep D07 normalization/backfill and D16 migration tracked separately. Hosted Supabase remains deferred.

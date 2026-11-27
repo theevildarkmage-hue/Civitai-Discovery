@@ -153,6 +153,7 @@ export function createAppPanel(
   active: (id?: string) => void,
   onContentChanged: () => void,
   addContentSummary: (section: HTMLElement) => void,
+  addCaptureControls: (section: HTMLElement) => void,
 ): {
   load: () => void;
   open: (id: string) => Promise<void>;
@@ -591,6 +592,7 @@ export function createAppPanel(
                   },
                   refreshWorkspace: onContentChanged,
                   addContentSummary,
+                  addCaptureControls,
                 }
               : undefined,
           );

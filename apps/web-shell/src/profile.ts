@@ -114,6 +114,7 @@ export function renderProfile(
     remove: () => Promise<void>;
     refreshWorkspace: () => void;
     addContentSummary: (parent: HTMLElement) => void;
+    addCaptureControls: (parent: HTMLElement) => void;
   },
 ): void {
   const status = node("p");
@@ -136,6 +137,7 @@ export function renderProfile(
   body.className = "profile-body";
   section.append(welcome, status, savedAt, lastReset, actions, autoHelp);
   platform?.addContentSummary(section);
+  platform?.addCaptureControls(section);
   section.append(body);
   let generation = 0;
   let timer: number | undefined;
