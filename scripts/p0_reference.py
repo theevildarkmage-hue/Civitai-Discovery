@@ -20,8 +20,8 @@ TABS = {
 }
 
 
-def profile_fingerprint(source: Path) -> dict[str, object]:
-    """Ask the pinned summary/SQL code to render the shared 15-upload corpus."""
+def profile_fingerprint(source: Path, *, reacted_history: bool = False) -> dict[str, object]:
+    """Ask the pinned summary/SQL code to render one of the shared profile corpora."""
     with tempfile.TemporaryDirectory(prefix="discovery-v3-profile-") as scratch:
         previous = os.environ.get("CIVITAI_HISTORY_DATA_DIR")
         os.environ["CIVITAI_HISTORY_DATA_DIR"] = scratch
@@ -31,6 +31,32 @@ def profile_fingerprint(source: Path) -> dict[str, object]:
             store = legacy.TasteStore(Path(scratch) / "taste")
             stamp = "2026-08-15T00:00:00Z"
             with store.connect() as db:
+                if reacted_history:
+                    db.executemany(
+                        "INSERT INTO reacted_images (image_id,creator_id,creator_username,"
+                        "first_observed_at,last_observed_at) VALUES(?,336,'Legacy Alias',?,?)",
+                        [(ident, stamp, stamp) for ident in range(1, 206)],
+                    )
+                    db.executemany(
+                        "INSERT INTO reacted_reactions VALUES(?,'Heart')",
+                        [(ident,) for ident in range(1, 206)],
+                    )
+                    db.executemany(
+                        "INSERT INTO reacted_tags VALUES(?,?,?,'fixture')",
+                        [
+                            *((ident, 1, "common") for ident in range(1, 181)),
+                            *((ident, 2, "rare") for ident in range(200, 205)),
+                        ],
+                    )
+                    db.executemany(
+                        "INSERT INTO tag_baseline VALUES(?,?,?)",
+                        [(1, "common", 99), (2, "rare", 1)],
+                    )
+                    store._set_state(db, "baseline_images", 100)
+                    store._set_state(db, "last_sync_at", stamp)
+                    db.commit()
+                    reacted: dict[str, object] = store.summary()
+                    return reacted
                 db.execute(
                     "INSERT INTO reacted_images "
                     "(image_id,creator_id,creator_username,first_observed_at,last_observed_at) "
@@ -77,7 +103,13 @@ def profile_fingerprint(source: Path) -> dict[str, object]:
                 os.environ["CIVITAI_HISTORY_DATA_DIR"] = previous
 
 
-def capture(source: Path, output: Path, *, include_fingerprint: bool = False) -> None:
+def capture(
+    source: Path,
+    output: Path,
+    *,
+    include_fingerprint: bool = False,
+    include_reacted_history: bool = False,
+) -> None:
     if source.resolve() != (Path.cwd() / "artifacts/p0/reference/source").resolve():
         raise ValueError("Run from repository root using the isolated reference export")
     output.mkdir(parents=True, exist_ok=True)
@@ -87,7 +119,11 @@ def capture(source: Path, output: Path, *, include_fingerprint: bool = False) ->
     os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     harness = importlib.import_module("community_harness")
     fixtures = importlib.import_module("v2_visual_baseline")
-    profile = profile_fingerprint(source) if include_fingerprint else None
+    profile = (
+        profile_fingerprint(source, reacted_history=include_reacted_history)
+        if include_fingerprint or include_reacted_history
+        else None
+    )
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -149,11 +185,17 @@ def capture(source: Path, output: Path, *, include_fingerprint: bool = False) ->
                         page.keyboard.press("Escape")
                         expect(page.locator("#filterPanel")).to_be_hidden()
                     page.screenshot(path=output / f"{scene}-{width}.png")
-                    if scene == "profile" and profile is not None:
+                    if scene == "profile" and include_fingerprint:
                         fingerprint = page.locator("#creativeFingerprint")
                         expect(fingerprint).to_contain_text("Built from 15 images")
                         expect(fingerprint).to_contain_text("Model 99")
                         fingerprint.screenshot(path=output / f"fingerprint-{width}.png")
+                    if scene == "profile" and include_reacted_history:
+                        expect(page.locator("#summaryRow")).to_contain_text("205")
+                        tags = page.locator("#topTags")
+                        expect(tags).to_contain_text("5 · 2.4%")
+                        expect(page.locator("#distinctiveTags")).to_contain_text("×2.4")
+                        tags.locator("..").screenshot(path=output / f"reacted-tags-{width}.png")
                     assert page.evaluate(
                         "document.documentElement.scrollWidth <= innerWidth + 1"
                     ), (scene, width)
@@ -203,9 +245,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile-fingerprint", action="store_true")
+    profile_modes = parser.add_mutually_exclusive_group()
+    profile_modes.add_argument("--profile-fingerprint", action="store_true")
+    profile_modes.add_argument("--profile-reacted-tags", action="store_true")
     args = parser.parse_args()
     inventory(args.source.resolve(), args.output.resolve())
     capture(
-        args.source.resolve(), args.output.resolve(), include_fingerprint=args.profile_fingerprint
+        args.source.resolve(),
+        args.output.resolve(),
+        include_fingerprint=args.profile_fingerprint,
+        include_reacted_history=args.profile_reacted_tags,
     )

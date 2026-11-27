@@ -20,6 +20,11 @@ type Insights = {
   recentWorks: number;
   recentReactedWorks: number;
   recentReactionMix: ReactionMixEntry[];
+  reactionHistory?: {
+    scanned: number;
+    tagged: number;
+    complete: boolean;
+  } | null;
   distinctTags: number;
   topTags: { name: string; images: number; percent: number }[];
   distinctiveTags: { name: string; lift: number; images: number }[];
@@ -610,6 +615,18 @@ export function renderProfile(
                 "Some signals could not be matched. Results are partial.",
               ),
             );
+          if (evidence.reactionHistory) {
+            const history = evidence.reactionHistory;
+            const coverage = history.complete
+              ? "The reacted-work listing reached its end."
+              : "Reacted-work history is incomplete. Run analysis again to resume.";
+            analysis.append(
+              node(
+                "p",
+                `${coverage} Tags were verified for ${history.tagged.toLocaleString()} of ${history.scanned.toLocaleString()} scanned works. Unavailable tags are not counted as empty.`,
+              ),
+            );
+          }
           analysis.append(
             list(
               `Recent reactions · ${evidence.recentReactedWorks.toLocaleString()} sampled ${evidence.recentReactedWorks === 1 ? "work" : "works"}`,
@@ -625,7 +642,7 @@ export function renderProfile(
               `Reaction tags · ${evidence.distinctTags.toLocaleString()} distinct`,
               evidence.topTags.map(
                 (tag) =>
-                  `${tag.name} · ${tag.images} ${tag.images === 1 ? "work" : "works"} · ${tag.percent}% of tagged sample`,
+                  `${tag.name} · ${tag.images} ${tag.images === 1 ? "work" : "works"} · ${tag.percent}% of ${evidence.reactionHistory ? "scanned reacted works" : "tagged sample"}`,
               ),
             ),
             list(

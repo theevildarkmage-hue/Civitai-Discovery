@@ -60,11 +60,18 @@ class UploadHistory(ProfileModel):
     signals: list[CreativePoint] = Field(max_length=16)
 
 
+class ReactionHistory(ProfileModel):
+    scanned: Count
+    tagged: Count
+    complete: bool
+
+
 class SavedReport(ProfileModel):
     reactionSample: Count
     baselineSample: Count
     recentWorks: Count
     uploadHistory: UploadHistory | None
+    reactionHistory: ReactionHistory | None = None
     recentReactedWorks: Count
     recentReactionMix: list[ReactionPoint] = Field(max_length=5)
     distinctTags: Count

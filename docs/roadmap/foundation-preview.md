@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 33 |
-| Partial | 47 |
+| Passed | 34 |
+| Partial | 46 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -111,6 +111,8 @@ My Profile now shows exact saved reaction records with an accessible legend, a s
 
 The creative fingerprint now saves normalized public upload history in core and resumes at its committed cursor. The built app replay used the pinned v3 fixture's 15 uploads and 100-work comparison sample. It matched the 6.7× tag signal and both model shares and fetched only one page when two new uploads arrived. A real browser reload over a new profile-service instance displayed the saved partial report without another provider read. The fixed public model-label request does not carry the Civitai grant. A missing label leaves the model version visible. Confirmed follow changes update both metrics immediately and survive an overlapping import. See `artifacts/foundation/profile-fingerprint` and ADR-0020.
 
+My Profile's reacted tag summary now matches the pinned v3 205-work corpus. Five older works produced the same 2.4% share and 2.4× comparison signal, even though the recent sample is 150 works. The browser resumes at a saved opaque cursor, retains exact membership across page overlap, distinguishes a missing tag list from a confirmed empty one and requests only the newly introduced artwork's tags on a later refresh. Evidence is under `artifacts/foundation/profile-reacted-tags`.
+
 ## Continuation point
 
-Continue P01 with historical reacted tags rather than treating the three-page tag sample as full history. The pinned v3 `taste.py:_store_page,_fetch_reacted_tags,summary,signal_tags` defines distinct-work counting, incremental known-tag reuse and the complete comparison behavior. Keep reacted-tag analysis distinct from the upload corpus and the opted-in follows/reactions summary. Preserve the approved positive-affinity decision in ADR-0013. Reuse the new profile report and prove opaque cursor resume, known-vs-missing tags, aged evidence, scope gates and full coverage through the built browser. Continue P04 and the still-partial D07 normalization/backfill separately. Hosted Supabase remains deferred.
+Continue P04 and S03 using the pinned v3 `capture.py`, `settings.py`, `auto_capture_ui.py`, `capture_upgrade_defaults.py`, and `capture_recovery.py`. Use trusted core scheduling and one shared control across My Profile and Settings. Preserve independent capture coverage, Chicago scheduling with reliable DST and restart behavior, configured spread and custom time, manual collection and diagnostics. Keep D07 normalization/backfill and D16 migration tracked separately. Hosted Supabase remains deferred.

@@ -12,6 +12,7 @@ from pathlib import Path
 from .archive import LEVELS
 from .civitai_gateway import bounded_int
 from .profile_evidence import SavedReport
+from .profile_reacted_tags import ProfileReactionTags, ReactionEvidence
 from .profile_summary import reaction_mix
 from .profile_uploads import (
     ModelLabel,
@@ -20,6 +21,7 @@ from .profile_uploads import (
     normalize_label,
     normalize_upload,
 )
+from .reaction_tag_job import collect_reaction_tags
 from .recommendations import (
     SAMPLE_SIZE,
     Context,
@@ -48,6 +50,7 @@ class AnalysisCheckpoint:
     reactions: Sample | None = None
     recent: Sample | None = None
     uploads: UploadSummary | None = None
+    reaction_history: ReactionEvidence | None = None
 
 
 def resumable_sample(sample: Sample, owner: int, *, recent: bool) -> Sample:
@@ -99,6 +102,11 @@ class ProfileFeatures:
     def __init__(self, gateway: SocialGateway, uploads: Path | None = None):
         self.gateway = gateway
         self.uploads = ProfileUploads(uploads) if uploads is not None else None
+        self.reacted_tags = (
+            ProfileReactionTags(uploads.with_name("profile-reaction-tags.sqlite"))
+            if uploads is not None
+            else None
+        )
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.job_cancel: threading.Event | None = None
@@ -141,7 +149,9 @@ class ProfileFeatures:
                     and checkpoint.owner == owner
                     and checkpoint.scope == scope
                     and checkpoint.expires > time.monotonic()
-                    and checkpoint.reactions is not None
+                    and (
+                        checkpoint.reactions is not None or checkpoint.reaction_history is not None
+                    )
                 ),
                 "draining": active and self.stopped == owner,
                 "data": existing.data
@@ -156,6 +166,8 @@ class ProfileFeatures:
         ratings: tuple[str, ...],
         omitted_tags: frozenset[str],
         allowed: Callable[[], bool],
+        *,
+        activity_generation: str | None = None,
     ) -> None:
         with self.lock:
             if self.stop.is_set() or self.running is not None or time.monotonic() < self.retry_at:
@@ -177,14 +189,23 @@ class ProfileFeatures:
                 "baseline"
                 if checkpoint.recent is not None or checkpoint.uploads is not None
                 else "recent"
-                if checkpoint.reactions is not None
+                if checkpoint.reactions is not None or checkpoint.reaction_history is not None
                 else "reactions"
             )
             cancel = threading.Event()
             self.job_cancel = cancel
             self.worker = threading.Thread(
                 target=self._analyze,
-                args=(owner, scope, ratings, omitted_tags, allowed, cancel, checkpoint),
+                args=(
+                    owner,
+                    scope,
+                    ratings,
+                    omitted_tags,
+                    allowed,
+                    cancel,
+                    checkpoint,
+                    activity_generation,
+                ),
                 daemon=True,
                 name="profile-insights",
             )
@@ -216,6 +237,8 @@ class ProfileFeatures:
                 self.checkpoint = None
             if self.uploads is not None:
                 self.uploads.erase(owner)
+            if self.reacted_tags is not None:
+                self.reacted_tags.erase(owner)
 
     def _archive_uploads(
         self, archive: ProfileUploads, context: Context, mask: int, checkpoint: AnalysisCheckpoint
@@ -321,6 +344,7 @@ class ProfileFeatures:
         allowed: Callable[[], bool],
         cancel: threading.Event,
         checkpoint: AnalysisCheckpoint,
+        activity_generation: str | None,
     ) -> None:
         delay = 0.0
         try:
@@ -340,9 +364,28 @@ class ProfileFeatures:
             context = Context(self.gateway, owner, cancel, allowed)
             mask = sum(LEVELS[level] for level in ratings)
             reacted = checkpoint.reactions
+            reaction_history = checkpoint.reaction_history
             recent = checkpoint.recent
             uploads = checkpoint.uploads
-            if reacted is None:
+
+            @contextmanager
+            def admitted() -> Iterator[None]:
+                if not allowed():
+                    raise SocialError("account-unavailable")
+                with self.lock:
+                    if cancel.is_set() or self.checkpoint is not checkpoint:
+                        raise SocialError("account-unavailable")
+                    yield
+
+            if reaction_history is None and self.reacted_tags is not None and activity_generation:
+                context.deadline = time.monotonic() + 170
+                reaction_history = collect_reaction_tags(
+                    self.reacted_tags, context, mask, activity_generation, admitted
+                )
+                with admitted():
+                    checkpoint.reaction_history = reaction_history
+                    self.phase = "recent"
+            if reacted is None and reaction_history is None:
                 reacted = resumable_sample(
                     context.sample(reactions=REACTIONS, browsingLevel=mask), owner, recent=False
                 )
@@ -372,7 +415,8 @@ class ProfileFeatures:
                 else:
                     observed += 1
                     baseline.update(names - omitted_tags)
-            for row in reacted.rows:
+            reacted_rows = reacted.rows if reacted else ()
+            for row in reacted_rows:
                 reactions = row.get("reactions")
                 if not isinstance(reactions, list) or len(reactions) > 32:
                     raise SocialError("reaction-shape")
@@ -394,6 +438,31 @@ class ProfileFeatures:
                     else:
                         eligible += 1
                         tags.update(names - omitted_tags)
+            history_facts = None
+            reacted_count = len(reacted_rows)
+            denominator = eligible
+            if reaction_history is not None:
+                eligible = reaction_history.tagged
+                denominator = reaction_history.works
+                tags = Counter(
+                    {
+                        name: count
+                        for name, count in reaction_history.counts.items()
+                        if name not in omitted_tags
+                    }
+                )
+                recent_reactions = Counter(reaction_history.recent_reactions)
+                reacted_count = reaction_history.recent_works
+                history_facts = {
+                    "scanned": reaction_history.works,
+                    "tagged": reaction_history.tagged,
+                    "complete": reaction_history.complete,
+                }
+                unknown = unknown or bool(
+                    not reaction_history.complete
+                    or reaction_history.clipped
+                    or reaction_history.tagged != reaction_history.works
+                )
             recent_rows = recent.rows if recent else ()
             for row in recent_rows:
                 author = row.get("user")
@@ -452,13 +521,13 @@ class ProfileFeatures:
                 if self.uploads is not None:
                     labels = self._model_labels(self.uploads, context, tuple(uploads.models)[:8])
             lift = [
-                (name, round((count / eligible) / (baseline[name] / observed), 1), count)
+                (name, round((count / denominator) / (baseline[name] / observed), 1), count)
                 for name, count in tags.items()
-                if count >= max(5, round(eligible * 0.005))
+                if count >= max(5, round(denominator * 0.005))
                 and baseline[name]
-                and eligible
+                and denominator
                 and observed
-                and (count / eligible) / (baseline[name] / observed) > 1.2
+                and (count / denominator) / (baseline[name] / observed) > 1.2
             ]
             lift.sort(key=lambda row: (-row[1], -row[2], row[0]))
             data: dict[str, object] = {
@@ -466,15 +535,16 @@ class ProfileFeatures:
                 "baselineSample": observed,
                 "recentWorks": works,
                 "uploadHistory": history,
-                "recentReactedWorks": len(reacted.rows),
+                "reactionHistory": history_facts,
+                "recentReactedWorks": reacted_count,
                 "recentReactionMix": reaction_mix(recent_reactions),
                 "distinctTags": len(tags),
                 "partial": unknown
-                or reacted.clipped
+                or bool(reacted and reacted.clipped)
                 or bool(recent and recent.clipped)
                 or general.clipped,
                 "topTags": [
-                    {"name": name, "images": count, "percent": round(100 * count / eligible, 1)}
+                    {"name": name, "images": count, "percent": round(100 * count / denominator, 1)}
                     for name, count in sorted(
                         tags.items(), key=lambda entry: (-entry[1], entry[0])
                     )[:16]

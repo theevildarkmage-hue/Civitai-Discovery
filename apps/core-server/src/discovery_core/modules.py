@@ -749,7 +749,9 @@ class ModuleRegistry:
                     if audience and audience.rules and audience.switches.tags
                     else frozenset()
                 )
-                features.begin(owner, scope, ratings, omitted, current)
+                features.begin(
+                    owner, scope, ratings, omitted, current, activity_generation=snap.generation
+                )
 
             def is_visible(ident: int, name: str, checked: SessionState = viewer) -> bool:
                 current, _ = self._audience(checked)
