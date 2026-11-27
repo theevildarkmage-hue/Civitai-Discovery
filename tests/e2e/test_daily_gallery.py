@@ -68,10 +68,15 @@ def test_daily_gallery_popular_on_owned_browser(
         endpoint = app.url + "/api/app-gallery?app_id=daily-gallery"
         assert httpx.get(endpoint, trust_env=False).status_code == 401
         assert httpx.get(endpoint, headers=app.headers, trust_env=False).status_code == 404
-        # Force both software drawing and compositing for the exact pixel
-        # baseline. Software compositing alone still allows different edge blends
-        # around the translucent carousel controls on this desktop.
-        browser = playwright.chromium.launch(args=["--disable-gpu", "--disable-gpu-compositing"])
+        # Pin desktop raster scheduling and color management as well as software
+        # drawing. Leaving the color profile implicit changes the rounded edges
+        # of the translucent carousel controls without changing layout or CSS.
+        renderer = ["--disable-gpu", "--disable-gpu-compositing"]
+        if width == 1440:
+            renderer += ["--run-all-compositor-stages-before-draw", "--force-color-profile=srgb"]
+            if not dark:
+                renderer.append("--disable-checker-imaging")
+        browser = playwright.chromium.launch(args=renderer)
         page = browser.new_page(
             viewport={"width": width, "height": height},
             has_touch=width == 768,

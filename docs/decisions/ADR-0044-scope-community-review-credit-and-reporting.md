@@ -1,6 +1,6 @@
 # ADR-0044 — Scope Community review, credit and reporting
 
-Status: candidate pending full tracked acceptance.
+Status: local browser behavior verified. Deployed policy remains under M07.
 
 Community owns its recommendation draft, selected credit and report workflow. The shared SDK owns preview playback and loaded-state detection, the artwork card, and safe attribution rendering. Core owns verified media admission, immutable intent identity, current app/owner/policy and the established backend operations.
 

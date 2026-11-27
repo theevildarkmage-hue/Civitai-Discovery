@@ -102,9 +102,9 @@ These are row IDs in [the parity register](V3_FEATURE_PARITY.md), not playbook I
 
 | Primary layer | Behavioral row IDs |
 | --- | --- |
-| Core | A01, A02, A03, A06, A07, D03, D05, D06, D07, D09, D11, D14, R01, R02, R03, R04, R05, R06, R07, R08, R10, T03, P04, P05, P06, M06, M07, M08, S01, S03, S04, S05, S06, S07, A08, D16, R11, S08 |
+| Core | A01, A02, A03, A05, A06, A07, D03, D05, D06, D07, D09, D11, D14, R01, R02, R03, R04, R05, R06, R07, R08, R10, T03, P04, P05, P06, M06, M07, M08, S01, S03, S04, S05, S06, S07, A08, D16, R11, S08 |
 | SDK | D02, D10, D12, D13, R09, C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, C11, C12, C13, S02, C14, C15, S09 |
-| Modules | A04, A05, D01, D04, D08, T01, T02, T04, T05, P01, P02, P03, M01, M02, M03, M04, M05, M09, M10, D15, T06, M11 |
+| Modules | A04, D01, D04, D08, T01, T02, T04, T05, P01, P02, P03, M01, M02, M03, M04, M05, M09, M10, D15, T06, M11 |
 
 ## Enforcement and acceptance
 

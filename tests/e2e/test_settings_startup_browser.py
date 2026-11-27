@@ -54,7 +54,13 @@ def cli_server(root: Path, port: int, receipt: Path) -> Iterator[str]:
                         pass
                     time.sleep(0.05)
                 else:
-                    raise AssertionError("The isolated CLI did not start before its deadline.")
+                    phase = (
+                        "still running" if child.poll() is None else f"exited {child.returncode}"
+                    )
+                    raise AssertionError(
+                        f"The isolated CLI did not start before its deadline ({phase}, "
+                        f"{receipt.stat().st_size} startup bytes recorded)."
+                    )
             yield url
         finally:
             if child.poll() is None:

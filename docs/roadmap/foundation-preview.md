@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 68 |
-| Partial | 13 |
+| Passed | 75 |
+| Partial | 6 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -242,3 +242,9 @@ The updater candidate advanced to `d8cca35`. `run-ff3dm4ad` passed 14 cases, add
 The Profile reset fix and A05 browser/Windows lifecycle are promoted at `f8c0d07`. The bounded complete main rerun is `artifacts/verification/run-8az46k75`. Read its terminal `summary.json` before promoting any more executable changes. Compare the ordinary visual captures to the eight original references first. If only the controlled raster differences remain, preserve the failed receipt and repeat exact compositor diagnostics against that same build. No parity disposition changes were made on targeted reports alone.
 
 The isolated core updater is now `122622d`. `run-qcvr9llu` passed 39 tests in total for signed identity, cadence, bounded fixed-source transport and atomic digest-verified private staging. The staging tests reject invalid bytes, archive traversal, Windows devices, symbolic links, case-alias collisions and data-directory writes without changing the active runtime. A staged package is not yet an installed release. Build the owned launcher activation and rollback path next, keeping install files separate from application data, then connect the Settings controls and verify with two actual packaged versions. Do not import this unfinished path into the main runtime until it works through the application.
+
+At `f8c0d07` the main bounded gate finished 421 passed, one failed (`run-8az46k75`). Only the light tablet Settings Recovery subprocess exceeded its original startup deadline. Its last output was empty, so the cause was not established. Both original responsive cases and eight lifecycle/reset checks passed unchanged in the isolated `run-4qzqf26j`. A quiet main rerun is still required. The identical strict comparator `run-rc3mfo0e` again rejected four desktop and two light-tablet captures. Preserve that receipt and the eight references. Run one browser batch at a time and do not run competing native builds during the quiet gate.
+
+Independent row-level acceptance closed A05, R03, M03–M06 and M11 using their exact main-run browser and fault-handling evidence, the installed tray check, and the pinned v3 comparisons. Hosted Community operations remain with M07. This leaves six partial requirements: A07, D11, S02, S04, S06 and S08. The Foundation gate, including failing canonical screenshot comparisons, remains open.
+
+The isolated renderer experiment `run-c5fl2l24` exercised six unchanged workflow variants. Explicit sRGB with synchronous software compositing exactly matched both dark desktop references, while the corresponding mode without a pinned color profile retained the 141-pixel discrepancy. The light desktop requires checker imaging disabled as well. All four tablet captures from the quiet run matched. The tracked harness now selects those desktop renderer flags before launching the original test. No images, app styles, assertions, or comparison rules were changed. Repeat the full capture and exact check, preserving the earlier failing receipts. The Recovery acceptance keeps its original deadline and adds safe diagnostics if the child stalls again.

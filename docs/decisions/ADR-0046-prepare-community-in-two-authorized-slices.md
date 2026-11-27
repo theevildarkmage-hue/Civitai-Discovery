@@ -1,6 +1,6 @@
 # ADR-0046 — Prepare Community in two authorized slices
 
-Status: implemented as a candidate. M11 still owns the complete loading and request-budget gate.
+Status: local loading and request-budget acceptance passed. Overall Foundation Preview is separate.
 
 Pinned v3 `static/ui/community.js:fetchPage` separates accepted recommendation rows from progressive metadata preparation and gates media through the shared viewport loader. V4 already checks membership before contacting the feed and revalidates retained presentations. Speculatively fetching the list before the status admission breaks the first-open outage case, so the initial authorization sequence remains unchanged.
 
