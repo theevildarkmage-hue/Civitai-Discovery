@@ -196,10 +196,12 @@ export function openArtworkDialog(
   });
   dialog.className = "community-dialog";
   dialog.setAttribute("aria-label", title);
-  frame.className = "community-detail";
+  frame.className = "community-detail sdk-artwork-viewer";
   heading.textContent = title;
+  heading.setAttribute("data-viewer-title", "");
   close.type = "button";
   close.textContent = "Close";
+  close.setAttribute("data-viewer-close", "");
   close.addEventListener("click", () => dialog.close(), {
     signal: lifetime.signal,
   });

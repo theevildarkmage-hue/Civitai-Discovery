@@ -389,13 +389,19 @@
         <p>Unofficial companion · Development build</p>
       </footer>
     </main>
-    <dialog id="app-detail" aria-labelledby="app-detail-title">
-      <h2 id="app-detail-title">Artwork detail</h2>
+    <dialog
+      id="app-detail"
+      class="sdk-artwork-viewer"
+      aria-labelledby="app-detail-title"
+    >
+      <h2 id="app-detail-title" data-viewer-title>Artwork detail</h2>
       <p id="app-detail-body"></p>
       <div id="app-detail-media"></div>
       <div id="app-detail-navigation" class="actions"></div>
       <div id="app-account-actions"></div>
-      <button id="app-detail-close" type="button">Close detail</button>
+      <button id="app-detail-close" type="button" data-viewer-close>
+        Close detail
+      </button>
       <section id="app-detail-facts" hidden></section>
     </dialog>
   </body>

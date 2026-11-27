@@ -17,3 +17,35 @@
 .sdk-artwork-action-dialog [role="status"]:empty {
   display: none;
 }
+.sdk-artwork-viewer > [data-viewer-title] {
+  overflow-wrap: anywhere;
+}
+
+@media (max-height: 32rem) {
+  :is(dialog.sdk-artwork-viewer[open], .sdk-artwork-viewer:not(dialog)) {
+    --viewer-media-limit: 39dvh;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: 0.75rem;
+  }
+
+  .sdk-artwork-viewer > * {
+    grid-column: 1 / -1;
+    min-inline-size: 0;
+  }
+
+  .sdk-artwork-viewer > [data-viewer-title] {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .sdk-artwork-viewer > [data-viewer-close] {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 3;
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+}

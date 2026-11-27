@@ -176,7 +176,15 @@
 }
 
 .artist-stage > :is(.artist-prev, .artist-next) {
-  font-size: 1.55rem;
+  display: grid;
+  place-items: center;
+}
+
+.sdk-artwork-chevron {
+  display: block;
+  inline-size: 1.3rem;
+  block-size: 1.3rem;
+  pointer-events: none;
 }
 .artist-prev {
   left: 0.5rem;

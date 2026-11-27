@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 20 |
-| Partial | 58 |
+| Passed | 21 |
+| Partial | 57 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 3 |
@@ -89,6 +89,8 @@ The gallery gear now offers the three size choices without requests to reselect 
 
 The listing gateway now accepts optional first-party video still hints from its existing read. Core uses one bounded owner-, source- and rating-compatible cache without rewriting SQLite or expanding media authority. Playwright renders a hinted still, then a generated fallback after a synthetic gone response, starts the native video, and shows a different fixture owner receives no earlier owner's hint. Desktop and tablet captures are under `artifacts/foundation/listing-posters`. The pinned v3 hint replay passed. D07 stays partial for the remaining normalization and backfill cases.
 
+Responsive artwork controls now use centered shared SVG arrows and keep Close and carousel navigation on screen in short landscape. Playwright drove real touch controls and a native video at tablet and phone dimensions. Modified keys and keys on the video player did not navigate the gallery. A second browser tab saved new coverage, while the original tab removed its old artwork, held its scroll position during the delayed authorized read, and restored the gallery at the same pixel position. Captures are under `artifacts/foundation/artwork-interactions`.
+
 ## Continuation point
 
-Continue C12 with the shared responsive artwork controls. Compare v3's centered SVG arrows, focused native video keyboard behavior and scroll retention. Verify an interrupted coverage reload keeps viewport geometry without retaining the old artwork DOM. Exercise touch and portrait-to-landscape changes in the actual app. Then prioritize M10/C13 Community carousel grouping with exact per-work attribution and actions. Do not widen Community authority beyond the items currently presented by the approved feed. D07 remaining normalization and backfill cases are tracked in the register. Hosted Supabase remains deferred.
+Continue M10 and C13 with Community carousel grouping and exact per-work attribution and actions. Inspect pinned `static/ui/community.js:appendRecommendations` and the shared v3 card append code. Reconcile older and newer grouped items through the actual browser, including attribution, reports, last selection, and stale request rejection on close. Retain only a bounded active presentation and do not widen Community authority beyond those authorized items. D07 remaining normalization and backfill cases are tracked in the register. Hosted Supabase remains deferred.

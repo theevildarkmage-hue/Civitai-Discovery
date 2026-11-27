@@ -15,6 +15,7 @@ import {
 } from "../../../packages/sdk/src/artwork-card";
 import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
 import { artworkAppearanceMenu } from "../../../packages/sdk/src/artwork-appearance";
+import { holdArtworkLayout } from "../../../packages/sdk/src/artwork-layout";
 import {
   viewingPreference,
   watchSeen,
@@ -303,6 +304,7 @@ export function renderGallery(
   let generation = 0;
   let clearCovers: ReturnType<typeof watchArtworkCovers> | undefined;
   let stopSeen: (() => void) | undefined;
+  let releaseLayout: (() => void) | undefined;
   let displayedSignals: string | null = null;
   let poll: number | undefined;
   let recommendationPoll: number | undefined;
@@ -436,7 +438,15 @@ export function renderGallery(
 
   const refreshForPolicy = () => {
     if (section.isConnected && !section.closest("[hidden]")) {
-      void load(date.value, segment.value, 0);
+      const last = painted && { ...painted, scroll: window.scrollY };
+      void load(
+        last?.window.day ?? date.value,
+        last?.window.segment ?? segment.value,
+        last?.offset ?? 0,
+        undefined,
+        last?.window.selectedModels,
+        last,
+      );
     }
   };
   window.addEventListener("discovery-content-change", refreshForPolicy);
@@ -444,6 +454,8 @@ export function renderGallery(
     if (!section.isConnected) {
       window.removeEventListener("discovery-content-change", refreshForPolicy);
       stopSeen?.();
+      releaseLayout?.();
+      releaseLayout = undefined;
       policyLifecycle.disconnect();
     }
   });
@@ -554,12 +566,16 @@ export function renderGallery(
         view === "popular" ? previousHeading : viewLabels[view];
     const current = ++generation;
     painted = undefined;
+    releaseLayout?.();
+    releaseLayout = restore ? holdArtworkLayout(results) : undefined;
     clearCovers?.();
     stopSeen?.();
     releaseDeck?.();
     status.textContent = "Loading artists…";
     results.setAttribute("aria-busy", "true");
     results.replaceChildren();
+    if (restore && results.style.minBlockSize)
+      window.scrollTo({ top: restore.scroll, behavior: "instant" });
     const params = new URLSearchParams({
       app_id: app,
       segment: period,
@@ -811,7 +827,11 @@ export function renderGallery(
       );
       results.append(retry);
     } finally {
-      if (current === generation) results.removeAttribute("aria-busy");
+      if (current === generation) {
+        releaseLayout?.();
+        releaseLayout = undefined;
+        results.removeAttribute("aria-busy");
+      }
     }
   }
 

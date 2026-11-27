@@ -16,6 +16,7 @@ import {
   mediaWasConfirmedMissing,
 } from "./artwork-media";
 import { clearSeen, labelSeen } from "./viewing-observer";
+import { artworkChevron } from "./artwork-icons";
 import "./artwork-card.css";
 
 export type Artwork = {
@@ -398,6 +399,8 @@ export function renderArtworkCard(
     "artist-next",
     () => void move("newer"),
   );
+  older.replaceChildren(artworkChevron("left"));
+  newer.replaceChildren(artworkChevron("right"));
   const play = deckButton("Play video on card", "▶", "artist-play", () => {
     const video = videoSource();
     if (video) deck.toggle(video);
