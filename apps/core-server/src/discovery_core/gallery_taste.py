@@ -113,7 +113,18 @@ def distinctive_reaction_tags(
         counts.update(item.tags)
         for tag in item.tags:
             strengths[tag] += strength
-    if total == 0:
+    return distinctive_weights(total, strengths, counts, baseline, sampled)
+
+
+def distinctive_weights(
+    total: float,
+    strengths: Mapping[str, float],
+    counts: Mapping[str, int],
+    baseline: Mapping[str, int],
+    sampled: int,
+) -> dict[str, float]:
+    """Use one scoring equation for sampled and already committed historical evidence."""
+    if total <= 0:
         return {}
     result = {}
     for name, weighted in strengths.items():

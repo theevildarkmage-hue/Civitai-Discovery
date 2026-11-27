@@ -1,14 +1,20 @@
 """Collect owner-authorized reacted-work tags without rereading known labels."""
 
+from __future__ import annotations
+
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from typing import TYPE_CHECKING
 
 from .archive import LEVELS
 from .civitai_gateway import bounded_int
 from .profile_reacted_tags import Observation, ProfileReactionTags, ReactionEvidence
-from .recommendations import Context, tag_names
+from .provider_tags import tag_names
 from .social_gateway import MAX_PAGES, PAGE_SIZE, REACTIONS, SocialError, reaction_page
+
+if TYPE_CHECKING:
+    from .recommendations import Context
 
 
 def _tags(data: object) -> frozenset[str] | None:
@@ -20,6 +26,17 @@ def _tags(data: object) -> frozenset[str] | None:
 
 
 def collect_reaction_tags(
+    index: ProfileReactionTags,
+    context: Context,
+    ratings: int,
+    generation: str,
+    admitted: Callable[[], AbstractContextManager[None]],
+) -> ReactionEvidence:
+    with index.jobs.collecting():
+        return _collect(index, context, ratings, generation, admitted)
+
+
+def _collect(
     index: ProfileReactionTags,
     context: Context,
     ratings: int,

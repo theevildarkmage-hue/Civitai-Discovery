@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 60 |
-| Partial | 21 |
+| Passed | 61 |
+| Partial | 20 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -143,6 +143,10 @@ For You now renders a preliminary order without starting provider preparation. T
 
 The first full R06 run found a wrong locator for the new footer assertion and a transient browser cancellation in the unchanged selected build workflow. The footer assertion now looks in the full card and the build test logs the request method and route for any future failure without ignoring additional errors. Four focused build repeats and the final nine-stage gate passed. The final run `artifacts/verification/run-0t704rd_` passed 333 tests in 10 minutes 49 seconds of pytest time. An isolated desktop recapture, after inspection of a small artwork-edge raster difference, matched all eight unchanged visual references.
 
+The built Daily Gallery now collects long-run reaction and uploaded-work evidence without enabling My Profile. It can reuse the same committed indexes without relisting. The responsive browser and actual pinned v3 replay used 205 reactions and 205 uploads and agreed on the four reasons for artwork 3. The older positive evidence contributes 7/205, and tag and model support from 30/205 uploads produces the displayed 15% model explanation. The population sample deduplicates across requests and retries reuse the committed generation. Contended collection does not start a second provider listing, and a late canceled reply cannot repopulate the retired owner's evidence. Inspected captures and comparisons are under `artifacts/foundation/rank-history`. See [ADR-0036](../decisions/ADR-0036-share-ranking-evidence.md).
+
+The final nine-stage run `artifacts/verification/run-fol7_0lt` passed all 341 tests in 11 minutes 31 seconds of pytest time. The isolated dark recapture matched all eight unchanged references after inspecting a small artwork-edge raster difference. This evidence does not verify hosted authorization, automatic activity reconciliation, or all ranking lanes.
+
 ## Continuation point
 
-R04 is developed in the isolated `artifacts/foundation/rank-history` candidate. Its 14-case receipt `artifacts/verification/run-29i3e7pm` covers owner- and generation-scoped weighting, 205 reactions and uploads, standalone restartable gallery collection, bounded population deduplication, no duplicate reads for the same generation, two built-browser proofs of the actual 15% match, and the existing Profile regressions. See `artifacts/foundation/rank-history/NEXT.md` for the exact files and promotion checks. The candidate is not yet in the local checkpoint. R05 still needs the complete comparable lane order and R09 needs the separate creator marker and full label trace. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+Promote the R09 candidate from `artifacts/foundation/creator-marker` following its `NEXT.md`. Eight focused checks and the pinned response agree on all four labels and the unknown case, and the built UI keeps the separate creator-size marker from leaking into artwork reasons. Run the complete built gate after promotion. The isolated S05 fault-injection fix has two responsive browser passes and a handoff in `artifacts/foundation/settings-recovery`; the damaged-settings startup and interrupted restore scenarios remain open. R05 still needs the complete comparable lane order. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.

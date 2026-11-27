@@ -2,18 +2,27 @@
 
 import json
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from .evidence_gate import EvidenceGate
+from .gallery_taste import reaction_strength
 from .social_gateway import MAX_PAGES, PAGE_SIZE, REACTIONS, Cursor, SocialError
 
 APPLICATION_ID = 0x43445254
 MAX_DB_PAGES = 16_384
 MAX_TAGS = 25_000
 RECENT_WORKS = 150
+STRENGTH = {
+    bits: reaction_strength(
+        frozenset(name for pos, name in enumerate(REACTIONS) if bits & (1 << pos))
+    )
+    for bits in range(1 << len(REACTIONS))
+}
 
 
 @dataclass(frozen=True)
@@ -45,9 +54,18 @@ class ReactionEvidence:
     clipped: bool
 
 
+@dataclass(frozen=True)
+class TasteTally:
+    total: float
+    weights: dict[str, float]
+    support: dict[str, int]
+    partial: bool
+
+
 class ProfileReactionTags:
     def __init__(self, path: Path):
         self.path = path
+        self.jobs = EvidenceGate()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -300,6 +318,47 @@ class ProfileReactionTags:
             dict(reactions),
             scan.complete,
             len(raw) > MAX_TAGS,
+        )
+
+    def ranking_tally(
+        self, owner: int, ratings: int, generation: str, *, include_partial: bool = False
+    ) -> TasteTally | None:
+        """Read a current matching activity scan, without exporting work identifiers."""
+        if not self.path.is_file():
+            return None
+        with self.connect() as db:
+            deadline = time.monotonic() + 3
+            db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10_000)
+            if not db.in_transaction:
+                db.execute("BEGIN")
+            state = self._state(db, owner)
+            if (
+                state is None
+                or (not state[0].complete and not include_partial)
+                or (state[0].ratings, state[0].generation) != (ratings, generation)
+            ):
+                return None
+            db.create_function(
+                "ranking_strength", 1, lambda bits: STRENGTH.get(bits, 0.0), deterministic=True
+            )
+            total, missing = db.execute(
+                "SELECT COALESCE(SUM(ranking_strength(reactions)),0.0), "
+                "COUNT(*) FILTER (WHERE known=0 AND ranking_strength(reactions)>0) "
+                "FROM members JOIN works USING(owner,id) WHERE members.owner=? AND generation=?",
+                (owner, generation),
+            ).fetchone()
+            rows = db.execute(
+                "SELECT name, SUM(ranking_strength(reactions)) weighted, COUNT(*) support "
+                "FROM members JOIN labels USING(owner,id) WHERE members.owner=? AND generation=? "
+                "AND ranking_strength(reactions)>0 GROUP BY name HAVING support>=3 "
+                "ORDER BY weighted DESC,name LIMIT ?",
+                (owner, generation, MAX_TAGS + 1),
+            ).fetchall()
+        return TasteTally(
+            float(total),
+            {name: float(weight) for name, weight, _ in rows[:MAX_TAGS]},
+            {name: int(n) for name, _, n in rows[:MAX_TAGS]},
+            not state[0].complete or missing > 0 or len(rows) > MAX_TAGS,
         )
 
     def erase(self, owner: int) -> None:

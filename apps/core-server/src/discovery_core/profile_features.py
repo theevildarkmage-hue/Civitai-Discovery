@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from .archive import LEVELS
@@ -19,7 +19,6 @@ from .profile_uploads import (
     ProfileUploads,
     UploadSummary,
     normalize_label,
-    normalize_upload,
 )
 from .reaction_tag_job import collect_reaction_tags
 from .recommendations import (
@@ -31,7 +30,8 @@ from .recommendations import (
     recent_weights,
     tag_names,
 )
-from .social_gateway import MAX_PAGES, POSITIVE_REACTIONS, REACTIONS, SocialError, SocialGateway
+from .social_gateway import POSITIVE_REACTIONS, REACTIONS, SocialError, SocialGateway
+from .upload_history_job import collect_upload_history
 
 
 @dataclass(frozen=True)
@@ -240,68 +240,6 @@ class ProfileFeatures:
             if self.reacted_tags is not None:
                 self.reacted_tags.erase(owner)
 
-    def _archive_uploads(
-        self, archive: ProfileUploads, context: Context, mask: int, checkpoint: AnalysisCheckpoint
-    ) -> UploadSummary:
-        owner = context.owner
-
-        def authorize() -> None:
-            if not context.allowed() or context.stop.is_set():
-                raise SocialError("account-unavailable")
-
-        authorize()
-        with self.lock:
-            if context.stop.is_set() or self.checkpoint is not checkpoint:
-                raise SocialError("account-unavailable")
-            state = archive.begin(owner, mask)
-        finished = False
-        upload_deadline = min(context.deadline - 14, time.monotonic() + 75)
-        for _ in range(MAX_PAGES - state.pages):
-            query: dict[str, object] = {
-                "limit": SAMPLE_SIZE,
-                "period": "AllTime",
-                "sort": "Newest",
-                "include": ["tags"],
-                "userId": owner,
-                "publishedOnly": True,
-                "includeBaseModel": True,
-                "browsingLevel": mask,
-            }
-            if state.cursor is not None:
-                query["cursor"] = state.cursor
-            try:
-                rows, cursor = listing_page(
-                    self.gateway.taste_listing(
-                        query, owner, context.stop, upload_deadline, context.allowed
-                    )
-                )
-                normalized = [normalize_upload(row, owner, mask) for row in rows]
-                authorize()
-                with self.lock:
-                    if context.stop.is_set() or self.checkpoint is not checkpoint:
-                        raise SocialError("account-unavailable")
-                    state = archive.append(state, normalized, cursor)
-            except SocialError as error:
-                if str(error) in {"account-unavailable", "provider-busy"}:
-                    raise
-                authorize()
-                break
-            if state.cursor is None:
-                finished = True
-                break
-        authorize()
-        with self.lock:
-            if context.stop.is_set() or self.checkpoint is not checkpoint:
-                raise SocialError("account-unavailable")
-            result = archive.summary(owner, mask)
-            if result is None:
-                raise SocialError("snapshot-shape")
-            if not finished:
-                result = replace(result, covered=False)
-            checkpoint.uploads = result
-            self.phase = "baseline"
-            return result
-
     def _model_labels(
         self, archive: ProfileUploads, context: Context, versions: tuple[int, ...]
     ) -> dict[int, ModelLabel]:
@@ -391,7 +329,12 @@ class ProfileFeatures:
                 )
                 advance("recent", reacted)
             if uploads is None and self.uploads is not None:
-                uploads = self._archive_uploads(self.uploads, context, mask, checkpoint)
+                uploads = collect_upload_history(
+                    self.uploads, context, mask, admitted, page_size=SAMPLE_SIZE, parse=listing_page
+                )
+                with admitted():
+                    checkpoint.uploads = uploads
+                    self.phase = "baseline"
             if recent is None and uploads is None:
                 recent = resumable_sample(
                     context.sample(

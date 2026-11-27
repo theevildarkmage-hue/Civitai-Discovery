@@ -693,10 +693,10 @@ class ModuleRegistry:
                 or self.social is None
             ):
                 raise ModuleUnavailable("Local discovery data is unavailable.")
-            if self.profile_features is not None:
-                self.profile_features.erase(owner)
             if self.recommendations is not None:
                 self.recommendations.erase(owner)
+            if self.profile_features is not None:
+                self.profile_features.erase(owner)
             if self.time_machine is not None:
                 self.time_machine.stop_for_owner(owner)
             self.social.erase(owner)

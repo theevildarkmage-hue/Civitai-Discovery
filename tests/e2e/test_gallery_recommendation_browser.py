@@ -6,6 +6,7 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
+from typing import Literal
 
 import httpx
 import pytest
@@ -13,25 +14,41 @@ from action_fixture import ActionProvider
 from conftest import serve
 from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
+from discovery_core.archive import LEVELS
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.card_metadata import CardMetadata
+from discovery_core.comparison_baseline import ComparisonBaseline
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.follower_counts import FollowerCounts
 from discovery_core.gallery_actions import GalleryActions
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
+from discovery_core.profile_reacted_tags import Observation, ProfileReactionTags
+from discovery_core.profile_uploads import ProfileUploads, normalize_upload
 from discovery_core.recommendations import Recommendations
-from discovery_core.social_gateway import SocialGateway
+from discovery_core.social_gateway import PAGE_SIZE, SocialGateway
 from discovery_core.social_snapshots import SocialSnapshots
 from gallery_fixture import CDN, sample_image
 from playwright.sync_api import expect, sync_playwright
 from recommendation_fixture import archive_with_recommendations, recommendation_provider
-from social_fixture import OWNER, credentials, envelope
+from social_fixture import OWNER, credentials, envelope, reacted_work
 
 
-@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024), (390, 844)])
-def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, height: int) -> None:
+@pytest.mark.parametrize(
+    ("width", "height", "history_mode"),
+    [
+        pytest.param(1440, 900, "sample", id="1440-900"),
+        pytest.param(768, 1024, "sample", id="768-1024"),
+        pytest.param(390, 844, "sample", id="390-844"),
+        pytest.param(1440, 900, "saved", id="desktop-saved-history"),
+        pytest.param(768, 1024, "saved", id="tablet-saved-history"),
+        pytest.param(1440, 900, "cold", id="desktop-collect-history"),
+    ],
+)
+def test_prepare_recommendations_and_open_emerging(
+    tmp_path: Path, width: int, height: int, history_mode: Literal["sample", "saved", "cold"]
+) -> None:
     archive = ArchiveGallery(archive_with_recommendations(tmp_path))
     with archive.archive.write() as database:
         database.execute("UPDATE metadata SET thumbnail=? WHERE id IN (3, 12)", (CDN,))
@@ -45,9 +62,41 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
     calls: list[httpx.Request] = []
     decoration_reads: list[str] = []
     release = Event()
+    preparation_started = False
+    history_requests: list[tuple[str, int]] = []
+    raw_reactions = [
+        {**reacted_work(1000 + i), "tags": [{"name": "luminous"}] if i >= 198 else []}
+        for i in range(205)
+    ]
+    raw_uploads: list[dict[str, object]] = [
+        {
+            "id": 2000 + i,
+            "user": {"id": OWNER},
+            "tags": [{"name": "luminous"}] if i < 30 else [],
+            "modelVersionIds": [555] if i < 30 else [557],
+        }
+        for i in range(205)
+    ]
 
     def transport(request: httpx.Request) -> httpx.Response:
         calls.append(request)
+        if (
+            preparation_started
+            and history_mode != "sample"
+            and request.url.path.endswith("image.getInfinite")
+        ):
+            listing = json.loads(request.url.params["input"])["json"]
+            if "reactions" in listing or "userId" in listing:
+                assert history_mode == "cold", "A completed local collection was read again."
+                activity = "reactions" in listing
+                rows = raw_reactions if activity else raw_uploads
+                start = listing.get("cursor", 0)
+                assert type(start) is int and listing["limit"] == (100 if activity else 50)
+                end = start + listing["limit"]
+                history_requests.append(("activity" if activity else "uploads", start))
+                return envelope(
+                    {"items": rows[start:end], "nextCursor": end if end < 205 else None}
+                )
         if "user.getCreator" in request.url.path:
             assert release.wait(timeout=6)
         return recommendation_provider(request)
@@ -75,7 +124,17 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
     wire = SocialGateway(credentials, httpx.MockTransport(transport))
     personal = SocialSnapshots(tmp_path / "social-signals.json", wire)
     counts = FollowerCounts(tmp_path / "counts.sqlite")
-    recommend = Recommendations(archive, wire, counts)
+    history = ProfileReactionTags(tmp_path / "rank-history.sqlite")
+    uploads = ProfileUploads(tmp_path / "upload-history.sqlite")
+    baseline = ComparisonBaseline(tmp_path / "comparison.sqlite")
+    recommend = Recommendations(
+        archive,
+        wire,
+        counts,
+        history=history if history_mode != "sample" else None,
+        uploads=uploads if history_mode != "sample" else None,
+        baseline=baseline if history_mode != "sample" else None,
+    )
     metadata = CardMetadata(SocialGateway(credentials, httpx.MockTransport(decorations)), counts)
     content = ContentMirror(tmp_path, wire)
     content.accept_rating(OWNER, 7, 16)
@@ -150,8 +209,33 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
         first_visible = preliminary.first.get_attribute("aria-label")
         preliminary.first.evaluate("node => node.dataset.acceptanceMount = 'preliminary'")
         assert len(calls) == 2
+        snapshot, _ = personal.read(OWNER)
+        assert snapshot is not None
+        active_ratings = app.services.settings.read().core.preview_ratings
+        mask = sum(LEVELS[rating] for rating in active_ratings)
+        if history_mode == "saved":
+            reaction_scan = history.begin(OWNER, mask, snapshot.generation)
+            upload_scan = uploads.begin(OWNER, mask)
+            reactions = [
+                Observation(
+                    1000 + i,
+                    frozenset({"Heart"}),
+                    frozenset({"luminous"}) if i >= 198 else frozenset(),
+                )
+                for i in range(205)
+            ]
+            publications = [normalize_upload(row, OWNER, mask) for row in raw_uploads]
+            for start in range(0, 205, PAGE_SIZE):
+                end = start + PAGE_SIZE
+                cursor = end if end < 205 else None
+                reaction_scan = history.append(reaction_scan, reactions[start:end], cursor)
+                upload_scan = uploads.append(upload_scan, publications[start:end], cursor)
 
-        target = Path("artifacts/foundation/rank-stability")
+        target = (
+            Path("artifacts/foundation/rank-stability")
+            if history_mode == "sample"
+            else (Path("artifacts/foundation/rank-history") / history_mode)
+        )
         target.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=target / f"pending-{width}.png", full_page=True)
         endpoint = "/api/app-gallery-recommendation?app_id=daily-gallery&view=for-you"
@@ -163,6 +247,7 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
             ).status_code
             == 403
         )
+        preparation_started = True
         page.get_by_role("button", name="Prepare recommendations").click()
         expect(
             page.get_by_text("Preparing recommendations for this archive window.")
@@ -201,6 +286,21 @@ def test_prepare_recommendations_and_open_emerging(tmp_path: Path, width: int, h
         expect(footer.get_by_text("1 of 1 · image", exact=True)).to_be_visible()
         badge = first.get_by_text("Similar to your work")
         expect(badge).to_have_attribute("title", re.compile("Shared creative signals: luminous"))
+        if history_mode != "sample":
+            expect(badge).to_have_attribute(
+                "title", re.compile("Uses a model found in 15% of your uploaded work")
+            )
+            owner_taste = history.ranking_tally(OWNER, mask, snapshot.generation)
+            assert owner_taste is not None and owner_taste.support["luminous"] == 7
+            own_work = uploads.ranking_tally(OWNER, mask)
+            assert own_work is not None and own_work.total == 205
+            expect(badge).to_have_attribute("title", re.compile("Matches your taste: luminous"))
+        assert history_requests == (
+            [("activity", i) for i in (0, 100, 200)]
+            + [("uploads", i) for i in (0, 50, 100, 150, 200)]
+            if history_mode == "cold"
+            else []
+        )
         action = first.locator("..").get_by_role("button", name="Follow or react")
         expect(action).to_be_visible()
         badge_bounds, action_bounds = badge.bounding_box(), action.bounding_box()

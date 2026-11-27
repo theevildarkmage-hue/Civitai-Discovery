@@ -221,6 +221,8 @@ Replay recommendation preparation after a typed missing target, known-empty resu
 
 Exercise the preliminary For You view before any preparation request. While a provider read is held, verify that scoped status polling does not rebuild the cards or reread their decoration. When progress completes, confirm the exact representative, position, explanation and no repeat across the next page. Current authorization must still be checked at each read. See ADR-0035 and parity row R06.
 
+Replay scoring with more than 150 reactions and uploaded works. Use shared core collectors with explicit owner and rating scope, verify which requests occur with and without committed evidence, and restart from a missing activity cursor. Compare the model share and explanation with the pinned legacy calculation. Do not mark independent refresh and population coverage based on a seeded score alone. See ADR-0036 and parity row R04.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

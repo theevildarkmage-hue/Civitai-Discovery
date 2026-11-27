@@ -1,5 +1,7 @@
 """Bounded, owner-requested provider enrichment and pinned recommendation pages."""
 
+from __future__ import annotations
+
 import math
 import sqlite3
 import threading
@@ -7,22 +9,27 @@ import time
 import uuid
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from .archive import LEVELS
 from .archive_gallery import MAX_OFFSET, PAGE_SIZE, ArchiveGallery, Cover, GalleryWindow
 from .civitai_gateway import bounded_int, bounded_text
+from .comparison_baseline import ComparisonBaseline
 from .follower_counts import FollowerCounts, follower_count
 from .gallery_counts import GalleryCounts
 from .gallery_taste import (
     Candidate,
     TasteObservation,
     distinctive_reaction_tags,
+    distinctive_weights,
     order_for_you,
     recommendation_indicator,
 )
+from .profile_reacted_tags import ProfileReactionTags
+from .provider_tags import tag_names as tag_names
+from .reaction_tag_job import collect_reaction_tags
 from .recommendation_tags import RecommendationTags
 from .social_gateway import (
     POSITIVE_REACTIONS,
@@ -33,6 +40,10 @@ from .social_gateway import (
     SocialGateway,
 )
 from .social_snapshots import SocialSnapshot
+from .upload_history_job import collect_upload_history
+
+if TYPE_CHECKING:
+    from .profile_uploads import ProfileUploads
 
 MAX_WIRE_COVERS = 96
 SAMPLE_SIZE = 50
@@ -65,20 +76,6 @@ class RecommendationOutdated(ValueError):
     pass
 
 
-def tag_names(data: object) -> Labels | None:
-    if data is None:
-        return None
-    if not isinstance(data, list) or len(data) > 512:
-        raise SocialError("tag-shape")
-    tags: set[str] = set()
-    for row in data:
-        if not isinstance(row, dict) or (name := bounded_text(row.get("name"), 160)) is None:
-            raise SocialError("tag-shape")
-        if clean := name.strip().casefold():
-            tags.add(clean)
-    return frozenset(tags)
-
-
 def model_versions(data: object, artwork: int) -> tuple[int, ...] | None:
     if data is None:
         return None
@@ -95,12 +92,13 @@ def model_versions(data: object, artwork: int) -> tuple[int, ...] | None:
 
 def listing_page(
     data: object,
+    limit: int = SAMPLE_SIZE,
 ) -> tuple[list[dict[str, object]], Cursor | None]:
     if (
         not isinstance(data, dict)
         or "nextCursor" not in data
         or not isinstance(items := data.get("items"), list)
-        or len(items) > SAMPLE_SIZE
+        or len(items) > limit
         or any(not isinstance(item, dict) or bounded_int(item.get("id")) is None for item in items)
     ):
         raise SocialError("listing-shape")
@@ -158,13 +156,15 @@ class Context:
         self.allowed = allowed
         self.deadline = time.monotonic() + 110
 
-    def sample(self, **query: object) -> Sample:
+    def sample(
+        self, *, pages_limit: int = SAMPLE_PAGES, page_limit: int = SAMPLE_SIZE, **query: object
+    ) -> Sample:
         rows: dict[int, dict[str, object]] = {}
         cursors: set[str] = set()
         cursor: Cursor | None = None
-        for _ in range(SAMPLE_PAGES):
+        for _ in range(pages_limit):
             payload: dict[str, object] = {
-                "limit": SAMPLE_SIZE,
+                "limit": page_limit,
                 "period": "AllTime",
                 "sort": "Newest",
                 "include": ["tags"],
@@ -176,7 +176,8 @@ class Context:
             batch, cursor = listing_page(
                 self.gateway.taste_listing(
                     payload, self.owner, self.stop, self.deadline, self.allowed
-                )
+                ),
+                page_limit,
             )
             for item in batch:
                 ident = bounded_int(item["id"])
@@ -349,6 +350,86 @@ def recent_weights(
     )
 
 
+def sampled_taste(
+    context: Context,
+    ratings: int,
+    base: Mapping[str, int],
+    observed_baseline: int,
+) -> tuple[dict[str, float], bool]:
+    reacted = context.sample(reactions=REACTIONS, browsingLevel=ratings)
+    observations = []
+    partial = reacted.clipped
+    for work in reacted.rows:
+        reactions = work.get("reactions")
+        if not isinstance(reactions, list) or len(reactions) > 32:
+            raise SocialError("reaction-shape")
+        owner_reactions = frozenset(
+            value
+            for row in reactions
+            if isinstance(row, dict)
+            and type(row.get("userId")) is int
+            and row["userId"] == context.owner
+            and isinstance(value := row.get("reaction"), str)
+            and value in REACTIONS
+        )
+        if not owner_reactions:
+            raise SocialError("reaction-shape")
+        tags = tag_names(work.get("tags"))
+        if tags is None:
+            partial = True
+        if not owner_reactions.isdisjoint(POSITIVE_REACTIONS):
+            observations.append(TasteObservation(tags or frozenset(), owner_reactions))
+    return distinctive_reaction_tags(observations, base, observed_baseline), partial
+
+
+def comparison_evidence(
+    context: Context,
+    ratings: int,
+    store: ComparisonBaseline | None,
+    admitted: Callable[[], AbstractContextManager[None]],
+    generation: str | None = None,
+) -> tuple[Counter[str], int, bool]:
+    if store is not None and generation is not None:
+        try:
+            with admitted():
+                cached = store.read(context.owner, ratings, generation)
+        except OSError, sqlite3.Error:
+            cached = None
+        if cached is not None:
+            return Counter(cached.counts), cached.sampled, cached.clipped
+    try:
+        comparison = (
+            context.sample(pages_limit=10, page_limit=100, browsingLevel=ratings)
+            if store is not None
+            else context.sample()
+        )
+    except SocialError as issue:
+        if store is None or str(issue) == "account-unavailable":
+            raise
+        with admitted():
+            previous = store.read(context.owner, ratings)
+        if previous is None:
+            raise
+        return Counter(previous.counts), previous.sampled, True
+
+    known: dict[int, Labels] = {}
+    counts: Counter[str] = Counter()
+    for work in comparison.rows:
+        ident, tags = bounded_int(work.get("id")), tag_names(work.get("tags"))
+        if ident is not None and tags is not None and len(tags) <= 128:
+            known[ident] = tags
+            counts.update(tags)
+    partial = len(known) != len(comparison.rows)
+    if store is not None:
+        try:
+            with admitted():
+                saved = store.record(context.owner, ratings, known, None if partial else generation)
+        except OSError, sqlite3.Error:
+            return counts, len(known), True
+        return Counter(saved.counts), saved.sampled, partial or saved.clipped
+    return counts, len(known), partial or comparison.clipped
+
+
 def prepare_candidates(
     covers: Sequence[Cover],
     archive: ArchiveGallery,
@@ -360,53 +441,68 @@ def prepare_candidates(
     seen: frozenset[str],
     *,
     tag_store: RecommendationTags | None = None,
+    history: ProfileReactionTags | None = None,
+    uploads: ProfileUploads | None = None,
+    baseline_store: ComparisonBaseline | None = None,
+    admitted: Callable[[], AbstractContextManager[None]] = nullcontext,
     progress: Callable[[TagCoverage], None] = lambda _: None,
 ) -> tuple[list[Candidate], bool]:
-    reacted = context.sample(reactions=REACTIONS)
-    recent = context.sample(userId=scope.owner, publishedOnly=True, includeBaseModel=True)
-    comparison = context.sample()
-    base: Counter[str] = Counter()
-    observed_baseline = 0
-    for work in comparison.rows:
-        tags = tag_names(work.get("tags"))
-        if tags is not None:
-            base.update(tags)
-            observed_baseline += 1
-    observations = []
-    partial = (
-        reacted.clipped
-        or recent.clipped
-        or comparison.clipped
-        or observed_baseline != len(comparison.rows)
+    ratings = sum(LEVELS[name] for name in scope.ratings)
+    base, observed_baseline, incomplete_baseline = comparison_evidence(
+        context, ratings, baseline_store, admitted, scope.signal
     )
-    for work in reacted.rows:
-        reactions = work.get("reactions")
-        if not isinstance(reactions, list) or len(reactions) > 32:
-            raise SocialError("reaction-shape")
-        owner_reactions = frozenset(
-            value
-            for row in reactions
-            if isinstance(row, dict)
-            and type(row.get("userId")) is int
-            and row["userId"] == scope.owner
-            and isinstance(value := row.get("reaction"), str)
-            and value in REACTIONS
+    tally = None
+    if history is not None:
+        try:
+            tally = history.ranking_tally(scope.owner, ratings, scope.signal, include_partial=True)
+        except OSError, sqlite3.Error, ValueError:
+            pass
+    if tally is not None:
+        taste = distinctive_weights(
+            tally.total, tally.weights, tally.support, base, observed_baseline
         )
-        if not owner_reactions:
-            raise SocialError("reaction-shape")
-        tags = tag_names(work.get("tags"))
-        if tags is None:
-            partial = True
-        if not owner_reactions.isdisjoint(POSITIVE_REACTIONS):
-            observations.append(TasteObservation(tags or frozenset(), owner_reactions))
-    for work in recent.rows:
-        creator = work.get("user")
-        if not isinstance(creator, dict) or bounded_int(creator.get("id")) != scope.owner:
-            raise SocialError("account-unavailable")
-        if work.get("tags") is None:
-            partial = True
-    taste = distinctive_reaction_tags(observations, base, observed_baseline)
-    style, familiar_models = recent_weights(recent.rows, base, observed_baseline)
+        incomplete = tally.partial
+    elif history is None:
+        taste, incomplete = sampled_taste(context, ratings, base, observed_baseline)
+    else:
+        taste, incomplete = {}, True
+    partial = incomplete or incomplete_baseline
+    own_tally = None
+    if uploads is not None:
+        try:
+            own_tally = uploads.ranking_tally(scope.owner, ratings, include_partial=True)
+        except OSError, sqlite3.Error, ValueError:
+            pass
+    if own_tally is not None:
+        style = {
+            name: item.weight
+            for name, item in recent_signal_evidence(
+                own_tally.tags,
+                own_tally.total,
+                base,
+                observed_baseline,
+            ).items()
+        }
+        familiar_models = (
+            {version: count / own_tally.total for version, count in own_tally.models.items()}
+            if own_tally.total
+            else {}
+        )
+        partial = partial or own_tally.partial
+    elif uploads is None:
+        recent = context.sample(
+            userId=scope.owner, publishedOnly=True, includeBaseModel=True, browsingLevel=ratings
+        )
+        partial = partial or recent.clipped
+        for work in recent.rows:
+            creator = work.get("user")
+            if not isinstance(creator, dict) or bounded_int(creator.get("id")) != scope.owner:
+                raise SocialError("account-unavailable")
+            if work.get("tags") is None:
+                partial = True
+        style, familiar_models = recent_weights(recent.rows, base, observed_baseline)
+    else:
+        style, familiar_models, partial = {}, {}, True
     features, profiles = context.cover_features(
         covers[:MAX_WIRE_COVERS], counts, read_tags=tag_store is None
     )
@@ -479,12 +575,18 @@ class Recommendations:
         clock: Callable[[], float] = time.monotonic,
         *,
         tags: RecommendationTags | None = None,
+        history: ProfileReactionTags | None = None,
+        uploads: ProfileUploads | None = None,
+        baseline: ComparisonBaseline | None = None,
     ):
         self.archive = archive
         self.gateway = gateway
         self.counts = counts
         self.clock = clock
         self.tags = tags
+        self.history = history
+        self.uploads = uploads
+        self.baseline = baseline
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.job_cancel: threading.Event | None = None
@@ -532,6 +634,8 @@ class Recommendations:
                 self.tag_progress = None
         if self.tags is not None:
             self.tags.erase(owner)
+        if self.baseline is not None:
+            self.baseline.erase(owner)
 
     def prepare_preview(
         self,
@@ -648,22 +752,68 @@ class Recommendations:
                 if not cancel.is_set() and self.in_progress == scope:
                     self.tag_progress = scope, value
 
+        @contextmanager
+        def admitted() -> Iterator[None]:
+            if not allowed():
+                raise SocialError("account-unavailable")
+            with self.lock:
+                if self.in_progress != scope or cancel.is_set():
+                    raise SocialError("account-unavailable")
+                yield
+
         try:
             if not allowed() or cancel.is_set():
                 raise SocialError("account-unavailable")
             rows = self.archive.covers(scope.window, scope.ratings)
+            context = Context(self.gateway, scope.owner, cancel, allowed)
+            if rows and self.history is not None:
+                history = self.history
+                mask = sum(LEVELS[level] for level in scope.ratings)
+                try:
+                    tally = history.ranking_tally(scope.owner, mask, scope.signal)
+                    if tally is None or tally.partial:
+                        collect_reaction_tags(history, context, mask, scope.signal, admitted)
+                except OSError, sqlite3.Error:
+                    # Fall back to explicitly partial ranking if local evidence cannot be saved.
+                    pass
+                except SocialError as issue:
+                    if str(issue) != "provider-busy":
+                        raise
+            if rows and self.uploads is not None:
+                mask = sum(LEVELS[level] for level in scope.ratings)
+                try:
+                    if self.uploads.ranking_tally(scope.owner, mask) is None:
+                        collect_upload_history(
+                            self.uploads,
+                            context,
+                            mask,
+                            admitted,
+                            page_size=SAMPLE_SIZE,
+                            parse=listing_page,
+                            reserve=35,
+                        )
+                except OSError, sqlite3.Error:
+                    # Keep ranking partial without opening a redundant provider listing.
+                    pass
+                except SocialError as issue:
+                    if str(issue) != "provider-busy":
+                        raise
             lookup = {row.artwork: row for row in rows}
             ranked, partial = (
                 prepare_candidates(
                     rows,
                     self.archive,
-                    Context(self.gateway, scope.owner, cancel, allowed),
+                    context,
                     self.counts,
                     scope,
                     signals,
                     owner_name,
                     seen,
                     tag_store=self.tags,
+                    history=self.history,
+                    uploads=self.uploads,
+                    baseline_store=self.baseline,
+                    admitted=admitted,
                     progress=progress,
                 )
                 if rows

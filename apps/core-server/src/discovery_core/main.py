@@ -38,6 +38,7 @@ from .card_metadata import MAX_ARTWORKS, CardMetadata
 from .catalog_wire import CatalogWire
 from .community import PRESENTATION_CAP, Community, CommunityCommand
 from .community_wire import CommunityArtwork, CommunityError, CommunityWire
+from .comparison_baseline import ComparisonBaseline
 from .content_mirror import ContentMirror
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
@@ -1873,9 +1874,17 @@ def main() -> None:
             ranking_tags = RecommendationTags(args.data_dir / "recommendation-tags.sqlite")
         except OSError, sqlite3.Error, ValueError:
             services.diagnostics.append("recommendation_tag_cache_unavailable")
-        recommendations = Recommendations(gallery, social_wire, followers, tags=ranking_tags)
-        content = ContentMirror(args.data_dir, social_wire)
         profile = ProfileFeatures(social_wire, args.data_dir / "profile-uploads.sqlite")
+        recommendations = Recommendations(
+            gallery,
+            social_wire,
+            followers,
+            tags=ranking_tags,
+            history=profile.reacted_tags,
+            uploads=profile.uploads,
+            baseline=ComparisonBaseline(args.data_dir / "recommendation-baseline.sqlite"),
+        )
+        content = ContentMirror(args.data_dir, social_wire)
         history = TimeMachineJobs(
             TimeMachine(args.data_dir / "creator-history.sqlite"),
             social_wire,

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -9,8 +10,9 @@ from pathlib import Path
 
 from .archive import LEVELS, CoverageError, unix_milliseconds
 from .civitai_gateway import bounded_int, bounded_text
+from .evidence_gate import EvidenceGate
 from .profile_evidence import SavedReport
-from .recommendations import tag_names
+from .provider_tags import tag_names
 from .social_gateway import MAX_PAGES, PAGE_SIZE, Cursor, SocialError
 
 MAX_UPLOADS = PAGE_SIZE * MAX_PAGES
@@ -81,6 +83,14 @@ class UploadSummary:
 
 
 @dataclass(frozen=True)
+class UploadTally:
+    total: int
+    tags: dict[str, int]
+    models: dict[int, int]
+    partial: bool
+
+
+@dataclass(frozen=True)
 class ModelLabel:
     model: int | None
     model_name: str | None
@@ -103,6 +113,7 @@ class ProfileUploads:
 
     def __init__(self, path: Path):
         self.path = path
+        self.jobs = EvidenceGate()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -270,6 +281,45 @@ class ProfileUploads:
         if self.path.exists() or self.path.is_symlink():
             with self.connect() as db:
                 db.execute("DELETE FROM scans WHERE owner=?", (owner,))
+
+    def ranking_tally(
+        self, owner: int, ratings: int, *, include_partial: bool = False
+    ) -> UploadTally | None:
+        if not self.path.is_file():
+            return None
+        with self.connect() as db:
+            deadline = time.monotonic() + 3
+            db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10_000)
+            if not db.in_transaction:
+                db.execute("BEGIN")
+            state = self._read(db, owner)
+            if state is None or state.ratings != ratings:
+                return None
+            pending = not state.covered or state.cursor is not None
+            if pending and not include_partial:
+                return None
+            total, known = db.execute(
+                "SELECT COUNT(*),COALESCE(SUM(tagged),0) FROM works WHERE owner=?", (owner,)
+            ).fetchone()
+            tags = db.execute(
+                "SELECT name, COUNT(*) n FROM tags WHERE owner=? GROUP BY name HAVING n>=3 "
+                "ORDER BY n DESC,name LIMIT ?",
+                (owner, MAX_SIGNAL_TAGS + 1),
+            ).fetchall()
+            models = db.execute(
+                "SELECT version, COUNT(*) n FROM models WHERE owner=? GROUP BY version "
+                "HAVING n*10>=? ORDER BY n DESC,version LIMIT ?",
+                (owner, total, MAX_SIGNAL_TAGS + 1),
+            ).fetchall()
+            return UploadTally(
+                total,
+                dict(tags[:MAX_SIGNAL_TAGS]),
+                dict(models[:MAX_SIGNAL_TAGS]),
+                pending
+                or known != total
+                or len(tags) > MAX_SIGNAL_TAGS
+                or len(models) > MAX_SIGNAL_TAGS,
+            )
 
     def labels(self, owner: int, versions: Sequence[int]) -> dict[int, ModelLabel]:
         if not versions:
