@@ -869,18 +869,37 @@ class ModuleRegistry:
     def gallery_action(
         self,
         app: str,
-        window: GalleryWindow | None,
+        window: CardDecorationView,
         artwork: int,
         viewer: SessionState,
         command: ActionCommand | None = None,
+        *,
+        fresh: Callable[[], SessionState],
+        confirm_totals: bool = False,
     ) -> dict[str, object]:
         owner, actions = viewer.owner_id, self.actions
         if not viewer.authenticated or not viewer.social_write or owner is None or actions is None:
             raise ModuleUnavailable("Account actions are unavailable.")
 
-        def target() -> Target:
+        def target(current: SessionState) -> Target:
+            if not current.authenticated or not current.social_write or current.owner_id != owner:
+                raise ModuleUnavailable("Account actions are unavailable.")
+            if window == "community":
+                try:
+                    scope = self._community_scope(app, current)
+                    package = self.packages[app]
+                    if "artwork.reactions.write" not in package.permissions or not any(
+                        block.kind == "community" and block.reaction_writes
+                        for block in package.screen
+                    ):
+                        raise ModuleUnavailable("Account actions are unavailable.")
+                    assert self.community is not None
+                    card = self.community.card_action_target(scope, artwork)
+                    return Target(card.id, card.creator, follow_allowed=False)
+                except CommunityError:
+                    raise ModuleUnavailable("Account actions are unavailable.") from None
             if window is None:
-                _, history, social, _ = self._history_for(app, viewer)
+                _, history, social, _ = self._history_for(app, current)
                 package = self.packages[app]
                 snap, _ = social.read(owner)
                 if (
@@ -891,7 +910,7 @@ class ModuleRegistry:
                     )
                 ):
                     raise ModuleUnavailable("Account actions are unavailable.")
-                audience, _ = self._audience(viewer)
+                audience, _ = self._audience(current)
                 historical = history.store.artwork(
                     owner,
                     snap.followed,
@@ -909,7 +928,7 @@ class ModuleRegistry:
             ):
                 raise ModuleUnavailable("Account actions are unavailable.")
             row = gallery.action_target(
-                self._scoped_window(window, viewer),
+                self._scoped_window(window, current),
                 self.settings.read().core.preview_ratings,
                 artwork,
             )
@@ -918,21 +937,28 @@ class ModuleRegistry:
             return Target(*row)
 
         with self.lock:
-            located = target()
+            located = target(viewer)
             approval = self._approval(self.packages[app])
 
         def allowed() -> bool:
+            current = fresh()
             with self.lock:
                 try:
-                    return target() == located and self._approval(self.packages[app]) == approval
+                    return (
+                        target(current) == located
+                        and self._approval(self.packages[app]) == approval
+                    )
                 except ModuleUnavailable:
                     return False
 
-        return (
-            actions.status(owner, located, allowed)
+        result = (
+            actions.status(owner, located, allowed, confirm_totals=confirm_totals)
             if command is None
-            else actions.apply(owner, located, command, allowed)
+            else actions.apply(owner, located, command, allowed, confirm_totals=confirm_totals)
         )
+        if not allowed():
+            raise ModuleUnavailable("Account actions are unavailable.")
+        return result
 
     def _scoped_card_menu(
         self,
@@ -1411,6 +1437,15 @@ class ModuleRegistry:
                         and viewer is not None
                         and viewer.authenticated
                         and viewer.social_write
+                    )
+                if block.kind == "community":
+                    rendered["reaction_writes"] = (
+                        block.reaction_writes
+                        and self.actions is not None
+                        and viewer is not None
+                        and viewer.authenticated
+                        and viewer.social_write
+                        and viewer.cloud == "online"
                     )
                 if block.kind == "archive":
                     # Do not pass media URLs or unknown classifications into an extension screen.

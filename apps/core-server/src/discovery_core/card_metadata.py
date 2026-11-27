@@ -44,17 +44,27 @@ def creator_metadata(value: object, name: str, expected: int | None) -> CreatorC
     return CreatorCardMetadata(ident, follower_count(value, ident), profile_picture(value, ident))
 
 
+def artwork_totals(value: object) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    totals = {
+        key: count
+        for key in COUNT_KEYS
+        if (count := bounded_int(value.get(key + "AllTime"), zero=True)) is not None
+    }
+    total = bounded_int(value.get("reactionCountAllTime", value.get("reactionCount")), zero=True)
+    if total is not None:
+        totals["reactionCount"] = total
+    return totals
+
+
 def artwork_metadata(value: object, artwork: int, owner: int) -> dict[str, object] | None:
     if not isinstance(value, dict) or bounded_int(value.get("id")) != artwork:
         return None
     out: dict[str, object] = {}
-    counts = value.get("stats")
-    if isinstance(counts, dict):
-        out["stats"] = {
-            key: number
-            for key in COUNT_KEYS
-            if (number := bounded_int(counts.get(key + "AllTime"), zero=True)) is not None
-        }
+    counts = artwork_totals(value.get("stats"))
+    if counts:
+        out["stats"] = counts
     reactions = value.get("reactions")
     if isinstance(reactions, list) and len(reactions) <= 32:
         selected: set[str] = set()

@@ -204,10 +204,34 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         like.click()
         expect(like).to_have_attribute("aria-pressed", "true")
         assert len(waiting) == 1
+        direct_like = card.get_by_role("button", name="Likes: 8, reacted", exact=True)
+        expect(direct_like).to_have_attribute("aria-pressed", "true")
+        direct_like.click()
+        expect(card.get_by_role("button", name="Likes: 7", exact=True)).to_have_attribute(
+            "aria-pressed", "false"
+        )
+        expect(card.get_by_text("Total 42", exact=True)).to_be_visible()
         route = waiting.pop()
         route.fulfill(response=route.fetch())
         expect(card.get_by_text("1,234 followers")).to_be_visible()
-        expect(card.locator(".reaction-active")).to_have_attribute("aria-label", "Likes, reacted")
+        expect(card.get_by_role("button", name="Hearts: 22", exact=True)).to_have_attribute(
+            "aria-pressed", "false"
+        )
+        expect(card.locator(".reaction-active")).to_have_count(0)
+        page.screenshot(path=shots / f"direct-reaction-{width}.png")
+        actions.interrupt = True
+        card.get_by_role("button", name="Likes: 7", exact=True).click()
+        expect(card.get_by_text("Could not confirm the reaction.", exact=False)).to_be_visible()
+        expect(card.get_by_role("button", name="Likes: 7", exact=True)).to_be_disabled()
+        assert actions.writes == ["reaction.toggle"] * 3
+        actions.interrupt = False
+        reload = card.get_by_role("button", name="Reload reaction state")
+        expect(reload).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(card.get_by_role("button", name="Likes: 8, reacted", exact=True)).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        assert actions.writes == ["reaction.toggle"] * 3
         with page.expect_request(re.compile(r"/api/app-gallery-decorations\?.*artwork=1$")):
             card.get_by_role("button", name="Browse older artwork").click()
         expect(card.get_by_text("2 of 2", exact=False)).to_be_visible()
@@ -216,7 +240,7 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         route = waiting.pop()
         route.fulfill(response=route.fetch())
         expect(card.get_by_label("Hearts: 16", exact=True)).to_be_visible()
-        assert actions.writes == ["reaction.toggle"]
+        assert actions.writes == ["reaction.toggle"] * 3
         page.unroute(pattern)
         unavailable[0] = True
         now[0] += CREATOR_TTL
@@ -229,7 +253,7 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         page.reload()
         expect(card.get_by_text("1,234 followers (cached)", exact=True)).to_be_visible()
         assert sum(method == "user.getCreator" for method, _ in batches) == attempted
-        assert actions.writes == ["reaction.toggle"]
+        assert actions.writes == ["reaction.toggle"] * 3
         # Simulate the old browser session being replaced while the provider
         # has already admitted its grouped response. The real core route must
         # revalidate the browser session before returning that earlier result.

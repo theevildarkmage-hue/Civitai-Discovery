@@ -2,6 +2,8 @@ import {
   ArtworkDeck,
   renderArtworkCard,
   watchArtworkCovers,
+  type ArtworkReactionAction,
+  type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import {
   viewingPreference,
@@ -78,8 +80,10 @@ export function renderHistory(
     card: HistoryCard,
     mark: () => Promise<void>,
     unavailable?: () => void,
+    update?: ReactionUpdate,
   ) => void,
   actions: CardMenuCapabilities,
+  react?: ArtworkReactionAction,
 ): void {
   const menu = cardMenu(
     app,
@@ -246,6 +250,7 @@ export function renderHistory(
                   ? `Open oldest unseen work by ${card.creator}`
                   : `Open artwork ${card.id} by ${card.creator}`,
               autoPlay: true,
+              react,
               media: (id, cover) =>
                 `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
               poster: (id) =>
@@ -263,7 +268,7 @@ export function renderHistory(
                     void load(offset, undefined, after);
                 });
               },
-              open: (_artwork, _trigger, _carousel, _update, unavailable) =>
+              open: (_artwork, _trigger, _carousel, update, unavailable) =>
                 open(
                   card,
                   async () => {
@@ -274,6 +279,7 @@ export function renderHistory(
                     await load();
                   },
                   unavailable,
+                  update,
                 ),
             },
             deck,

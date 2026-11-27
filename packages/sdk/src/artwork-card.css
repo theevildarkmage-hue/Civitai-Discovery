@@ -319,6 +319,35 @@
 .artist-reactions:empty {
   display: none;
 }
+.artist-reactions button {
+  min-height: 1.5rem;
+  min-width: 1.65rem;
+  padding: 0.14rem 0.22rem;
+  border: 1px solid #594168;
+  border-radius: 0.38rem;
+  background: #221a2d;
+  color: #f0dfff;
+  font: inherit;
+}
+.artist-reaction-total {
+  align-self: center;
+  color: #ffd28d;
+}
+.artist-reaction-status {
+  margin: 0.15rem 1.35rem 0.3rem 0;
+  color: #dac9eb;
+  font-size: 0.72rem;
+}
+.artist-reaction-reload {
+  display: block;
+  margin-block-start: 0.25rem;
+  min-height: 1.75rem;
+  padding: 0.16rem 0.38rem;
+  background: #352447;
+  border-color: #ae82ca;
+  color: #faf4ff;
+  font: inherit;
+}
 .artist-reactions .reaction-active {
   color: #fff0ff;
   background: #55227c;
@@ -329,6 +358,9 @@
   display: block;
   color: #ffd28d;
   padding-right: 1.6rem;
+}
+.artist-stats:has(.artist-reaction-total) .gallery-activity {
+  color: #cbbad9;
 }
 .artist-stats .artist-details {
   position: absolute;

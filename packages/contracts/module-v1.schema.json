@@ -75,6 +75,11 @@
           "default": false,
           "title": "Reaction State",
           "type": "boolean"
+        },
+        "reaction_writes": {
+          "default": false,
+          "title": "Reaction Writes",
+          "type": "boolean"
         }
       },
       "required": [
@@ -376,6 +381,7 @@
           "artwork.collections",
           "artwork.hide-creator",
           "artwork.reactions.read",
+          "artwork.reactions.write",
           "gallery.history",
           "history.walk",
           "profile.insights",

@@ -5,11 +5,35 @@ import time
 from collections.abc import Callable
 from threading import Event
 
+from .card_metadata import artwork_totals
+from .civitai_gateway import bounded_int
 from .gallery_actions import ActionCommand
 from .social_gateway import REACTIONS, SocialError, SocialGateway, following
 
 
 class ActionWire(SocialGateway):
+    def action_totals(
+        self,
+        owner: int,
+        artwork: int,
+        creator: int | None,
+        allowed: Callable[[], bool],
+    ) -> dict[str, int]:
+        raw = self.trait_batch(
+            "image.get", (artwork,), owner, Event(), time.monotonic() + 3, allowed
+        )[0]
+        if (
+            not isinstance(raw, dict)
+            or bounded_int(raw.get("id")) != artwork
+            or not isinstance(stats := raw.get("stats"), dict)
+        ):
+            return {}
+        if creator is not None:
+            user = raw.get("user")
+            if not isinstance(user, dict) or bounded_int(user.get("id")) != creator:
+                return {}
+        return artwork_totals(stats)
+
     def action_read(
         self,
         owner: int,

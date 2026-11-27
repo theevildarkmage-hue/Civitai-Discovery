@@ -20,6 +20,27 @@ class ActionProvider:
         operation = request.url.path.rsplit("/", 1)[-1]
         self.calls.append(operation)
         if request.method == "GET":
+            if operation == "image.get":
+                assert request.url.params["batch"] == "1"
+                assert json.loads(request.url.params["input"]) == {
+                    "0": {"json": {"id": self.artwork}}
+                }
+                return httpx.Response(
+                    200,
+                    json=[
+                        envelope(
+                            {
+                                "id": self.artwork,
+                                "user": {"id": self.creator},
+                                "stats": {
+                                    "reactionCountAllTime": 42,
+                                    "likeCountAllTime": 7 + int("Like" in self.reactions),
+                                    "heartCountAllTime": 22,
+                                },
+                            }
+                        ).json()
+                    ],
+                )
             if operation == "reaction.getMyImageReactions":
                 assert json.loads(request.url.params["input"]) == {
                     "json": {"imageIds": [self.artwork]}

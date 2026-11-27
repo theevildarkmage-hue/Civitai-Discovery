@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 15 |
-| Partial | 62 |
+| Passed | 16 |
+| Partial | 61 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 4 |
@@ -79,6 +79,8 @@ The shared inline video lane plays eligible Daily Gallery, Time Machine and Comm
 
 Inline and detail playback now use one recovery controller. The browser advances real media, holds the next range of a partly decoded synthetic clip, and verifies that the replacement resumes near the stall point with the same speed, volume and mute. It also exhausts the inline retry budget and confirms an explicit retry can still play. Inspect the local desktop-dark and tablet-light loading, retry and resumed captures under `artifacts/foundation/video-recovery`. The test uses virtual time for watchdog/backoff waits, not synthetic player errors or a separate media widget.
 
+Direct Like, Heart, Laugh and Cry controls now act on the current authorized artwork in Daily Gallery, Time Machine and Community. The same SDK strip paints grouped initial state and current-work totals. A provider-confirmed change preserves its totals and selection even when older hydration arrives later. If the write result is uncertain, a fresh state read is required and the app does not repeat the write. Community 0.4.0 requires its new explicit reaction-write grant and still has no follow grant. Desktop and tablet captures are under `artifacts/foundation/card-metadata`, `artifacts/p7/time-machine` and `artifacts/p7/community`.
+
 ## Continuation point
 
-Continue C08 by reprojection behind an open viewer after a verified content exclusion. Reuse the established policy mirror and never treat a denied former artwork as an authorized carousel anchor. Keep the status explanation visible while eligible neighboring artwork or cards are recomputed, and verify stale media, exact scope, focus and retained scroll with Playwright. Use pinned `static/app.js:showDetails` and `static/ui/artwork.js` for the remaining tag-chip and navigation behaviors. Continue shared direct reactions and follow controls for C05, C06 and M09 using pinned `cards.js:renderReactions` and `creator-actions.js`. Persisted detail-video sound remains D12 and listing-provided thumbnail hints remain D07. Hosted Supabase remains deferred.
+Continue C06 and M09 with the primary follow control and owner-scoped first-paint following state. Use pinned `creator-actions.js` and keep Community follow authority independent of reaction writes. C08 still needs reprojection behind an open viewer after a verified exclusion. Reuse the policy mirror and never treat a denied former artwork as an authorized carousel anchor. Keep the status explanation visible while eligible neighboring artwork or cards are recomputed, and verify stale media, exact scope, focus and retained scroll with Playwright. Use pinned `static/app.js:showDetails` and `static/ui/artwork.js` for the remaining tag-chip and navigation behaviors. Persisted detail-video sound remains D12 and listing-provided thumbnail hints remain D07. Hosted Supabase remains deferred.

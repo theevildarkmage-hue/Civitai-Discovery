@@ -8,7 +8,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from action_fixture import ActionProvider
 from conftest import serve
+from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.artist_hiding import ArtistHiding
@@ -18,6 +20,7 @@ from discovery_core.card_metadata import CardMetadata
 from discovery_core.civitai_gateway import ENDPOINT, ListingGateway
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.follower_counts import FollowerCounts
+from discovery_core.gallery_actions import GalleryActions
 from discovery_core.gallery_seen import SeenStore
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
@@ -65,6 +68,8 @@ def test_time_machine_primes_independently_and_reloads_progress(
     hide_writes: list[object] = []
     hidden_artist = False
     menus = width != 390 and not confirmed_missing
+    account_reactions = ActionProvider(creator=451, artwork=1)
+    account_reactions.reactions.add("Heart")
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_bytes())
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -143,7 +148,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
                             "nsfwLevel": 1,
                             "baseModel": "Historical sample",
                             "meta": {"prompt": f"Historic artwork {ident}"},
-                            "reactions": ["Heart"] if ident == 1 else [],
+                            "reactions": sorted(account_reactions.reactions) if ident == 1 else [],
                             "stats": {"heartCountAllTime": 16 if ident == 1 else 0},
                         }
                     ).json()
@@ -218,6 +223,9 @@ def test_time_machine_primes_independently_and_reloads_progress(
             ArchiveGallery(archive),
             social=personal,
             time_machine=history,
+            actions=GalleryActions(ActionWire(credentials, httpx.MockTransport(account_reactions)))
+            if menus
+            else None,
             seen=shared_views,
             card_metadata=CardMetadata(wire, counts),
             content=mirror if menus else None,
@@ -397,6 +405,16 @@ def test_time_machine_primes_independently_and_reloads_progress(
             },
         )
         assert invalid.status == 404
+        if menus:
+            scoped = f"{app.url}/api/app-gallery-actions?app_id=time-machine&history=true"
+            assert page.request.get(f"{scoped}&artwork=3").status == 404
+            assert not account_reactions.calls
+            shared_card.get_by_role("button", name="Hearts: 16, reacted", exact=True).click()
+            expect(
+                shared_card.get_by_role("button", name="Hearts: 22", exact=True)
+            ).to_have_attribute("aria-pressed", "false")
+            assert account_reactions.writes == ["reaction.toggle"]
+            page.screenshot(path=target / f"direct-reaction-{width}.png")
         if width != 390:
             shared_card.locator(".artist-preview img").evaluate("(img) => img.decode()")
             expect(aster).to_have_accessible_name("Open oldest unseen work by Aster, seen")

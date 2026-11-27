@@ -5,6 +5,7 @@ import {
 import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
 import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
 import { readArtworkFacts } from "./artwork-facts-request";
+import type { ArtworkReactionCommand } from "../../../packages/sdk/src/artwork-reactions";
 import {
   ArtworkDeck,
   renderArtworkCard,
@@ -28,7 +29,7 @@ import {
   type PersonalView,
 } from "./gallery";
 import { renderHistory, type HistoryCard } from "./history";
-import { accountActions } from "./gallery-actions";
+import { accountActions, reactToArtwork } from "./gallery-actions";
 import { renderProfile } from "./profile";
 import { renderCommunity } from "./community";
 import { createPackagePanel } from "./packages";
@@ -63,6 +64,7 @@ type ScreenBlock =
       kind: "community";
       title: string;
       media: boolean;
+      reaction_writes?: boolean;
       card_metadata?: boolean;
       artwork_details?: boolean;
       collection_actions?: boolean;
@@ -229,7 +231,7 @@ export function createAppPanel(
         window,
         request,
         false,
-        (state) => update?.(artwork, state),
+        (state, stats) => update?.(artwork, state, stats),
       );
     }
     if (carousel && "works" in card) {
@@ -261,6 +263,7 @@ export function createAppPanel(
     social: boolean,
     unavailable?: () => void,
     includeFacts = false,
+    update?: ReactionUpdate,
   ): void {
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
@@ -293,7 +296,16 @@ export function createAppPanel(
         });
     });
     detailNav.append(read, hint);
-    if (social) accountActions(actionPanel, app, card.id, undefined, request);
+    if (social)
+      accountActions(
+        actionPanel,
+        app,
+        card.id,
+        undefined,
+        request,
+        false,
+        (state, stats) => update?.(card.id, state, stats),
+      );
     details.showModal();
   }
 
@@ -513,11 +525,18 @@ export function createAppPanel(
                 window,
                 request,
                 true,
-                (state) => update(artwork, state),
+                (state, stats) => update(artwork, state, stats),
               ),
             remembersPosition ? galleryPositions.get(id) : undefined,
             block.collection_actions === true,
             block.hide_artist === true ? onContentChanged : undefined,
+            block.social_actions
+              ? (
+                  window: GalleryWindow,
+                  artwork: number,
+                  ...command: ArtworkReactionCommand
+                ) => reactToArtwork(id, artwork, window, request, ...command)
+              : undefined,
           );
           if (remembersPosition) captureGallery = { id, position };
         } else if (block.kind === "profile") {
@@ -535,6 +554,10 @@ export function createAppPanel(
             },
             block.card_metadata === true,
             block.artwork_details === true,
+            block.reaction_writes === true
+              ? (artwork, ...command) =>
+                  reactToArtwork(id, artwork, "community", request, ...command)
+              : undefined,
           );
         } else if (block.kind === "history") {
           renderHistory(
@@ -542,7 +565,7 @@ export function createAppPanel(
             id,
             block.card_metadata === true,
             request,
-            (card, mark, unavailable) =>
+            (card, mark, unavailable, update) =>
               openHistory(
                 id,
                 card,
@@ -550,12 +573,17 @@ export function createAppPanel(
                 block.social_actions,
                 unavailable,
                 block.artwork_details === true,
+                update,
               ),
             {
               collections: block.collection_actions === true,
               hideArtist:
                 block.hide_artist === true ? onContentChanged : undefined,
             },
+            block.social_actions
+              ? (artwork, ...command) =>
+                  reactToArtwork(id, artwork, undefined, request, ...command)
+              : undefined,
           );
         } else if (block.kind === "archive") {
           const cards = node("div");

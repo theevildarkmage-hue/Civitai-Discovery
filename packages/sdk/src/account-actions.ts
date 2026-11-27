@@ -4,6 +4,7 @@ export type AccountActionState = {
   following: boolean | null;
   reactions: Reaction[];
   changed: boolean;
+  stats?: Readonly<Record<string, number>>;
 };
 export type AccountActionCommand =
   | { kind: "follow"; desired: boolean }
@@ -21,7 +22,10 @@ export function accountActions(
   parent: HTMLElement,
   invoke: (command?: AccountActionCommand) => Promise<AccountActionState>,
   loadImmediately = false,
-  observed?: (state: readonly string[] | null) => void,
+  observed?: (
+    state: readonly string[] | null,
+    stats?: Readonly<Record<string, number>>,
+  ) => void,
 ): void {
   const area = document.createElement("section");
   area.className = "gallery-account-actions";
@@ -81,7 +85,7 @@ export function accountActions(
     try {
       const state = await invoke(command);
       if (!area.isConnected) return;
-      observed?.(state.reactions);
+      observed?.(state.reactions, state.stats);
       status.textContent = command
         ? state.changed
           ? "Saved to Civitai."

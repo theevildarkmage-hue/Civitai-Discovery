@@ -534,22 +534,15 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         artwork: int,
         day: date | None = None,
         history: bool = False,
+        community: bool = False,
         segment: Segment = "all",
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
+        confirm_totals: bool = False,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork <= 2**53 - 1:
             raise HTTPException(status_code=404, detail="Account actions are unavailable.")
-        if (history and (day is not None or model is not None or media_filter != "all")) or (
-            not history and day is None
-        ):
-            raise HTTPException(status_code=404, detail="Account actions are unavailable.")
-        window = (
-            None
-            if history
-            else GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
-        )
         command = None
         if request.method == "PUT":
             try:
@@ -560,10 +553,12 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             return await run_in_threadpool(
                 registry.gallery_action,
                 app_id,
-                window,
+                card_decoration_view(day, segment, model, media_filter, history, community),
                 artwork,
                 request.state.discovery_viewer,
                 command,
+                fresh=lambda: validated_session(request),
+                confirm_totals=confirm_totals,
             )
         except ModuleUnavailable:
             raise HTTPException(

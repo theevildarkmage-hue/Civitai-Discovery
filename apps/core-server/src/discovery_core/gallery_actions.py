@@ -34,9 +34,18 @@ class ActionCommand(BaseModel):
 class Target:
     artwork: int
     creator: int | None
+    follow_allowed: bool = True
 
 
 class ActionTransport(Protocol):
+    def action_totals(
+        self,
+        owner: int,
+        artwork: int,
+        creator: int | None,
+        allowed: Callable[[], bool],
+    ) -> dict[str, int]: ...
+
     def action_read(
         self,
         owner: int,
@@ -80,19 +89,46 @@ class GalleryActions:
     ) -> dict[str, object]:
         return {"following": values[0], "reactions": sorted(values[1]), "changed": changed}
 
+    def _confirmed(
+        self,
+        owner: int,
+        target: Target,
+        values: tuple[bool | None, frozenset[str]],
+        allowed: Callable[[], bool],
+        *,
+        changed: bool = False,
+        totals: bool = False,
+    ) -> dict[str, object]:
+        result = self._result(values, changed)
+        if totals:
+            try:
+                counts = self.wire.action_totals(owner, target.artwork, target.creator, allowed)
+                if counts:
+                    result["stats"] = counts
+            except SocialError:
+                # Selection is confirmed. Do not guess counts or replay a write.
+                pass
+        return result
+
     def status(
         self,
         owner: int,
         target: Target,
         allowed: Callable[[], bool],
+        *,
+        confirm_totals: bool = False,
     ) -> dict[str, object]:
         self._reserve(self.reads, 14)
         if not self.lock.acquire(blocking=False):
             raise ActionRejected("Another account action is in progress.")
         try:
-            return self._result(
-                self.wire.action_read(owner, target.artwork, target.creator, allowed)
+            state = self.wire.action_read(
+                owner,
+                target.artwork,
+                target.creator if target.follow_allowed else None,
+                allowed,
             )
+            return self._confirmed(owner, target, state, allowed, totals=confirm_totals)
         finally:
             self.lock.release()
 
@@ -102,9 +138,14 @@ class GalleryActions:
         target: Target,
         request: ActionCommand,
         allowed: Callable[[], bool],
+        *,
+        confirm_totals: bool = False,
     ) -> dict[str, object]:
         if request.kind == "follow" and (
-            request.reaction is not None or target.creator is None or target.creator == owner
+            not target.follow_allowed
+            or request.reaction is not None
+            or target.creator is None
+            or target.creator == owner
         ):
             raise ActionRejected("Following is unavailable for this creator.")
         if request.kind == "reaction" and request.reaction is None:
@@ -112,16 +153,19 @@ class GalleryActions:
         self._reserve(self.changes, 6)
         if not self.lock.acquire(blocking=False):
             raise ActionRejected("Another account action is in progress.")
+
         try:
-            state = self.wire.action_read(owner, target.artwork, target.creator, allowed)
+            totals = confirm_totals and request.kind == "reaction"
+            read_creator = target.creator if target.follow_allowed else None
+            state = self.wire.action_read(owner, target.artwork, read_creator, allowed)
             current = state[0] if request.kind == "follow" else request.reaction in state[1]
             if current is None or not allowed():
                 raise ActionRejected("Account action is no longer allowed.")
             if current == request.desired:
-                return self._result(state)
+                return self._confirmed(owner, target, state, allowed, totals=totals)
             try:
                 self.wire.action_toggle(owner, target.artwork, target.creator, request, allowed)
-                result = self.wire.action_read(owner, target.artwork, target.creator, allowed)
+                result = self.wire.action_read(owner, target.artwork, read_creator, allowed)
             except SocialError as error:
                 raise ActionUncertain(
                     "Could not confirm the result. Reload account actions."
@@ -129,6 +173,6 @@ class GalleryActions:
             current = result[0] if request.kind == "follow" else request.reaction in result[1]
             if current != request.desired:
                 raise ActionUncertain("Could not confirm the result. Reload account actions.")
-            return self._result(result, True)
+            return self._confirmed(owner, target, result, allowed, changed=True, totals=totals)
         finally:
             self.lock.release()

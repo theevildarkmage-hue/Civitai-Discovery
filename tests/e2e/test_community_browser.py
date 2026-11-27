@@ -11,7 +11,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from action_fixture import ActionProvider
 from conftest import serve
+from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
 from discovery_core.artist_hiding import ArtistHiding
 from discovery_core.artwork_collections import ArtworkCollections
@@ -21,6 +23,7 @@ from discovery_core.community import Community
 from discovery_core.community_wire import CommunityArtwork, CommunityWire
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.follower_counts import FollowerCounts
+from discovery_core.gallery_actions import GalleryActions
 from discovery_core.identity_models import CloudGrant, Renewal
 from discovery_core.identity_transport import DiscoveryEdge, Transport
 from discovery_core.main import LocalServices
@@ -29,7 +32,7 @@ from discovery_core.modules import ModuleRegistry
 from discovery_core.social_gateway import SocialGateway
 from gallery_fixture import sample_image
 from playwright.sync_api import expect, sync_playwright
-from social_fixture import envelope
+from social_fixture import credentials, envelope
 
 OWNER = 17
 EDGE = "https://fixture-community.supabase.co/functions/v1/community-v1"
@@ -52,6 +55,8 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     media: list[str] = []
     touched_videos: list[str] = []
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_text())
+    account_reactions = ActionProvider(creator=21, artwork=100)
+    account_reactions.reactions.add("Heart")
     avatars: list[str] = []
     decorated: list[tuple[str, ...]] = []
     reaction_batches: list[tuple[int, ...]] = []
@@ -278,6 +283,11 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             services.recovery,
             lambda _: [],
             community=features,
+            actions=GalleryActions(
+                ActionWire(
+                    lambda: (OWNER, credentials()[1]), httpx.MockTransport(account_reactions)
+                )
+            ),
             content=mirror,
             card_metadata=decoration,
             artwork_details=ArtworkDetailService(mirror.gateway),
@@ -346,6 +356,39 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         assert avatars == [AVATAR] and decorated == [("Aster", "Juniper")]
         expect(rendered.get_by_label("Hearts: 18, reacted", exact=True)).to_be_visible()
         assert reaction_batches == [(100, 103)]
+        reaction_route = (
+            f"{app.url}/api/app-gallery-actions?app_id=community&community=true&artwork=100"
+        )
+        refused = page.request.put(
+            reaction_route,
+            headers={"Origin": app.url},
+            data={"kind": "follow", "desired": True},
+        )
+        assert refused.status == 409 and not account_reactions.calls
+        rendered.get_by_role("button", name="Hearts: 18, reacted", exact=True).click()
+        expect(rendered.get_by_role("button", name="Hearts: 22", exact=True)).to_have_attribute(
+            "aria-pressed", "false"
+        )
+        assert account_reactions.writes == ["reaction.toggle"]
+        assert account_reactions.calls == [
+            "reaction.getMyImageReactions",
+            "reaction.toggle",
+            "reaction.getMyImageReactions",
+            "image.get",
+        ]
+        page.screenshot(path=artifact / f"direct-reaction-{width}.png")
+        if width == 768:
+            account_reactions.interrupt = True
+            rendered.get_by_role("button", name="Hearts: 22", exact=True).click()
+            reload_reactions = rendered.get_by_role("button", name="Reload reaction state")
+            expect(reload_reactions).to_be_visible()
+            assert account_reactions.writes == ["reaction.toggle"] * 2
+            account_reactions.interrupt = False
+            reload_reactions.click()
+            expect(
+                rendered.get_by_role("button", name="Hearts: 22, reacted", exact=True)
+            ).to_have_attribute("aria-pressed", "true")
+            assert account_reactions.writes == ["reaction.toggle"] * 2
         other = page.locator(
             ".artist-card", has=page.get_by_role("button", name="Open artwork by Juniper")
         )
@@ -403,6 +446,9 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         page.get_by_role("button", name="Next recommendations").click()
         second = page.get_by_role("button", name="Open artwork by Second Page")
         expect(second).to_be_visible()
+        before_old_reaction = list(account_reactions.calls)
+        assert page.request.get(reaction_route).status == 404
+        assert account_reactions.calls == before_old_reaction
         retired_video = page.request.get(
             f"{app.url}/api/app-media?app_id=community&community=true&artwork=103&poster=true"
         )

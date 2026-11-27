@@ -9,6 +9,7 @@ import {
   watchArtworkCovers,
   type ArtistArtwork,
   type ArtworkCarousel,
+  type ArtworkReactionAction,
   type ArtworkSelection,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
@@ -154,6 +155,10 @@ export function renderGallery(
   position?: GalleryPosition,
   collections = false,
   hideArtist?: () => void,
+  react?: (
+    window: GalleryWindow,
+    ...command: Parameters<ArtworkReactionAction>
+  ) => ReturnType<ArtworkReactionAction>,
 ): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
@@ -632,6 +637,9 @@ export function renderGallery(
             element: "li",
             autoPlay: true,
             archiveDay: data.day,
+            react: react
+              ? (...command) => react(selected, ...command)
+              : undefined,
             readDecoration: decorations
               ? async (id) => (await readDecorations([id]))[String(id)]
               : undefined,

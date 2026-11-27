@@ -2,6 +2,7 @@ import {
   ArtworkDeck,
   renderArtworkCard,
   watchArtworkCovers,
+  type ArtworkReactionAction,
 } from "../../../packages/sdk/src/artwork-card";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
 import { decorateCardPage, readCardDecorations } from "./card-decorations";
@@ -104,6 +105,7 @@ export function renderCommunity(
   actions: CardMenuCapabilities,
   decorations: boolean,
   facts: boolean,
+  react?: ArtworkReactionAction,
 ) {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -368,6 +370,7 @@ export function renderCommunity(
           {
             density: "compact",
             autoPlay: inlineVideo,
+            react,
             media: inlineVideo ? () => mediaSource(card) : undefined,
             poster: inlineVideo
               ? () => mediaSource(card, undefined, true)

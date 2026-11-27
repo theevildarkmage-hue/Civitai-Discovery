@@ -2,7 +2,7 @@
   "sdk": 1,
   "id": "community",
   "name": "Community",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "summary": "Discover artwork recommended by verified Discovery members.",
   "theme": "mint",
   "permissions": [
@@ -11,7 +11,8 @@
     "archive.media",
     "artwork.collections",
     "artwork.hide-creator",
-    "artwork.reactions.read"
+    "artwork.reactions.read",
+    "artwork.reactions.write"
   ],
   "screen": [
     {
@@ -21,7 +22,8 @@
       "contribute": true,
       "collection_actions": true,
       "hide_artist": true,
-      "reaction_state": true
+      "reaction_state": true,
+      "reaction_writes": true
     }
   ]
 }

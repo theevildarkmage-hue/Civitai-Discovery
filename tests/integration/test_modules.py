@@ -38,11 +38,17 @@ def test_public_schema_matches_runtime() -> None:
 def test_community_reaction_state_cannot_claim_ambient_social_authority() -> None:
     spec = ModulePackage.model_validate_json(Path("modules/community/app.json").read_bytes())
     assert "artwork.reactions.read" in spec.permissions
+    assert "artwork.reactions.write" in spec.permissions
     assert "gallery.actions" not in spec.permissions
     document = spec.model_dump(mode="json")
     document["permissions"].remove("artwork.reactions.read")
     document["permissions"].append("gallery.actions")
     with pytest.raises(ValidationError, match="Reaction state requires explicit read permission"):
+        ModulePackage.model_validate_json(json.dumps(document))
+    document = spec.model_dump(mode="json")
+    document["permissions"].remove("artwork.reactions.write")
+    document["permissions"].append("gallery.actions")
+    with pytest.raises(ValidationError, match="Reaction controls require explicit read and write"):
         ModulePackage.model_validate_json(json.dumps(document))
 
 

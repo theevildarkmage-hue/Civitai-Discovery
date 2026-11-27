@@ -1,4 +1,9 @@
 import { ArtworkVideoDeck as ArtworkDeck } from "./artwork-video-deck";
+import {
+  paintArtworkReactions,
+  type ArtworkReaction,
+  type ArtworkReactionCommand,
+} from "./artwork-reactions";
 export { ArtworkDeck };
 import {
   generatedCoverWasServed,
@@ -47,7 +52,15 @@ export type CardDecoration = {
 export type ReactionUpdate = (
   artwork: number,
   state: readonly string[] | null,
+  stats?: Readonly<Record<string, number>>,
 ) => void;
+export type ArtworkReactionAction = (
+  artwork: number,
+  ...command: ArtworkReactionCommand
+) => Promise<{
+  reactions: readonly string[];
+  stats?: Readonly<Record<string, number>>;
+}>;
 export type ArtworkMenuItem = {
   label: string;
   run: (artwork: Artwork, trigger: HTMLElement, host: HTMLElement) => void;
@@ -60,6 +73,7 @@ type CardOptions = {
   archiveDay?: string;
   avatar?: string;
   readDecoration?: (id: number) => Promise<CardDecoration | undefined>;
+  react?: ArtworkReactionAction;
   openLabel?: string;
   accountActions?: (
     mount: HTMLElement,
@@ -290,6 +304,10 @@ export function renderArtworkCard(
   stats.className = "artist-stats";
   const breakdown = element("div");
   breakdown.className = "artist-reactions";
+  const reactionStatus = element("p");
+  reactionStatus.className = "artist-reaction-status";
+  reactionStatus.hidden = true;
+  reactionStatus.setAttribute("role", "status");
   const progress = element("div");
   progress.className = "artist-progress";
   progress.setAttribute("role", "group");
@@ -317,8 +335,11 @@ export function renderArtworkCard(
   };
   const observed = new Map<number, CardDecoration>();
   const direct = new Map<number, readonly string[] | null>();
-  const updateReactions: ReactionUpdate = (id, state) => {
+  const confirmedCounts = new Map<number, Readonly<Record<string, number>>>();
+  const pendingReactions = new Set<number>();
+  const updateReactions: ReactionUpdate = (id, state, totals) => {
     direct.set(id, state);
+    if (totals) confirmedCounts.set(id, totals);
     if (id === displayed.id) paintReactions();
   };
   const openCurrent = () => {
@@ -615,31 +636,78 @@ export function renderArtworkCard(
       else loadMovedPreview(src, !!poster);
     }
   }
-  function paintReactions() {
+  function paintReactions(focus?: ArtworkReaction) {
     const read = observed.get(displayed.id);
     const active = direct.has(displayed.id)
       ? direct.get(displayed.id)
       : read?.reactions;
-    breakdown.replaceChildren();
-    for (const [key, symbol, label, reaction] of [
-      ["likeCount", "👍", "Likes", "Like"],
-      ["heartCount", "❤️", "Hearts", "Heart"],
-      ["laughCount", "😆", "Laughs", "Laugh"],
-      ["cryCount", "😢", "Cries", "Cry"],
-    ] as const) {
-      const count = read?.stats?.[key] ?? displayed.stats?.[key];
-      const selected = active?.includes(reaction) === true;
-      if (count === undefined && !selected) continue;
-      const measure = element(
-        "span",
-        `${symbol}${count === undefined ? "" : ` ${count.toLocaleString()}`}`,
-      );
-      measure.setAttribute(
-        "aria-label",
-        `${label}${count === undefined ? "" : `: ${count}`}${selected ? ", reacted" : ""}`,
-      );
-      measure.classList.toggle("reaction-active", selected);
-      breakdown.append(measure);
+    paintArtworkReactions(
+      breakdown,
+      {
+        reactions: active,
+        stats: {
+          ...displayed.stats,
+          ...read?.stats,
+          ...confirmedCounts.get(displayed.id),
+        },
+      },
+      options.react
+        ? (reaction, desired) => void react(reaction, desired)
+        : undefined,
+      moving || pendingReactions.has(displayed.id),
+      focus,
+    );
+  }
+
+  async function react(...command: ArtworkReactionCommand): Promise<void> {
+    const artwork = displayed.id;
+    if (!options.react || pendingReactions.has(artwork) || moving) return;
+    const trigger = document.activeElement;
+    let reload: HTMLButtonElement | undefined;
+    pendingReactions.add(artwork);
+    closeAccountActions();
+    reactionStatus.hidden = false;
+    reactionStatus.textContent = command.length
+      ? "Saving reaction to Civitai."
+      : "Reading Civitai reaction state.";
+    paintReactions();
+    try {
+      const confirmed = await options.react(artwork, ...command);
+      if (!cell.isConnected) return;
+      confirmedCounts.delete(artwork);
+      updateReactions(artwork, confirmed.reactions, confirmed.stats);
+      if (displayed.id === artwork)
+        reactionStatus.textContent =
+          (command.length
+            ? "Reaction confirmed."
+            : "Reaction state refreshed.") +
+          (confirmed.stats ? "" : " Totals could not be refreshed.");
+    } catch {
+      if (!cell.isConnected) return;
+      updateReactions(artwork, null);
+      if (displayed.id === artwork) {
+        reactionStatus.textContent = command.length
+          ? "Could not confirm the reaction."
+          : "Could not read Civitai reaction state.";
+        reload = deckButton(
+          "Reload reaction state",
+          "Reload reaction state",
+          "artist-reaction-reload",
+          () => void react(),
+        );
+        reactionStatus.append(reload);
+      }
+    } finally {
+      pendingReactions.delete(artwork);
+      if (cell.isConnected && displayed.id === artwork) {
+        const ownsFocus =
+          document.activeElement === document.body ||
+          document.activeElement === trigger;
+        paintReactions(
+          ownsFocus && !reload ? (command[0] ?? "Like") : undefined,
+        );
+        if (ownsFocus) reload?.focus();
+      }
     }
   }
   async function move(
@@ -653,6 +721,8 @@ export function renderArtworkCard(
     )
       return null;
     moving = true;
+    reactionStatus.hidden = true;
+    paintReactions();
     closeAccountActions();
     error.textContent = "";
     try {
@@ -701,6 +771,7 @@ export function renderArtworkCard(
       return null;
     } finally {
       moving = false;
+      if (cell.isConnected) paintReactions();
       if (missingWhileMoving) {
         missingWhileMoving = false;
         queueMicrotask(skipMissing);
@@ -733,7 +804,7 @@ export function renderArtworkCard(
       );
     cell.append(menu);
   }
-  stats.append(breakdown, activity, info);
+  stats.append(breakdown, reactionStatus, activity, info);
   cell.dataset.seenDisplay = options.displaySeen ?? "show";
   if (card.seenArtwork || card.seen) labelSeen(action, !!card.seenArtwork);
   paint(true);
