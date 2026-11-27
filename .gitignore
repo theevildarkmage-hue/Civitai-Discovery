@@ -11,3 +11,25 @@ node_modules/
 .env
 .env.*
 /apps/core-server/src/discovery_core/web/
+# Local operator data and evidence, including custom data roots.
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.log
+*.har
+*.vault
+*.pem
+*.key
+*.pfx
+*.p12
+*.cadapp
+server.lock
+content-controls.json
+content-tags.json
+content-verified-ratings.json
+boot-state.json

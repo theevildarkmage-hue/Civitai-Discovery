@@ -26,3 +26,5 @@ Community read and contribution are separate capabilities. A Community block req
 ## Shared UI ownership
 
 The public declarative SDK mounts trusted shared components. Use a gallery block for creator carousels, a history block for chronological single works, a community block for recommendation artwork, or an archive block for previews. The host selects the component and supplies an authorized capability. See [the artwork, media and viewing contract](../../docs/CORE_MODULE_BOUNDARIES.md). The renderer is not authority and cannot call the provider directly.
+
+Start a change in the manifest schema and typed contract, then implement the core capability and its trusted shell adapter. Reuse the shared SDK renderer for card, media, and viewing behavior. Do not put transport, persistence, permission decisions, or private metadata into manifest code. Validate an independent install, enable, disable, and removal using [the package guide](../../docs/operations/app-packages.md) and [the bounded browser gate](../../docs/operations/verification.md).

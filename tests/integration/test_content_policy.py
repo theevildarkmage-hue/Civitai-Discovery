@@ -1,3 +1,5 @@
+import os
+import stat
 from pathlib import Path
 
 import httpx
@@ -124,6 +126,39 @@ def test_account_control_summary_distinguishes_stale_and_unavailable_rules(tmp_p
     assert saved.status(OWNER + 1)["importState"] == "unavailable"
     assert saved.status(OWNER + 1)["counts"] is None
     assert not saved.audience(OWNER, Switches(), 2)[0].allows(21, 130, "Safe")
+
+
+def test_mirror_reopens_three_independent_controls_without_provider_or_foreign_access(
+    tmp_path: Path,
+) -> None:
+    def offline(_request: httpx.Request) -> httpx.Response:
+        pytest.fail("Reading a saved mirror must not call a provider.")
+
+    wire = SocialGateway(credentials, httpx.MockTransport(offline))
+    mirror = ContentMirror(tmp_path, wire)
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    assert mirror.rules is not None
+    mirror.accept_tags(
+        OWNER,
+        mirror.rules.generation,
+        {30: ArtworkTags(), 31: ArtworkTags(ids=frozenset({88})), 21: ArtworkTags()},
+    )
+
+    reopened = ContentMirror(tmp_path, wire)
+    if os.name != "nt":
+        for path in (reopened.rules_path, reopened.tags_path):
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    samples = ((30, 111, "Hidden"), (21, 130, "Safe"), (31, 130, "Safe"))
+    for switches, expected in (
+        (Switches(), (False, False, False)),
+        (Switches(False, True, True), (True, False, False)),
+        (Switches(True, False, True), (False, True, False)),
+        (Switches(True, True, False), (False, False, True)),
+    ):
+        audience, _ = reopened.audience(OWNER, switches, 2)
+        assert tuple(audience.allows(*item) for item in samples) == expected
+        foreign, _ = reopened.audience(OWNER + 1, switches, 2)
+        assert foreign.rules is None and all(not foreign.allows(*item) for item in samples)
 
 
 def test_verified_rating_is_exact_owner_bound_and_cannot_be_paused(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 # Functional demonstration and implementation audit
 
-Status as of 26 November 2026. This is a development checkpoint, not release acceptance.
+Historical snapshot from 26 November 2026. Use the [current Foundation Preview handoff](foundation-preview-handoff.md) and [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) for current verification, migration, and distribution status. The implementation gaps below describe this earlier checkpoint.
 
 **The signed-in workspace exists and is usable in an isolated browser.** The normal 4.0 sign-in page also completed a real Civitai OAuth code exchange and UserInfo check using the stable v3 public registration. That live session reached the waiting-for-enrollment screen. No Supabase call, Discovery enrollment, private workspace session, or real account write occurred in that live test. To see the workspace without a hosted dependency, the acceptance runner uses the actual built shell, server, session middleware, SQLite, package installer, and app services with test-only provider and Edge fixtures.
 

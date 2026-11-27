@@ -1,17 +1,17 @@
 # Foundation Preview independent-review handoff
 
-This handoff documents the locally verified review candidate. Foundation Preview acceptance remains open for D11. See the [readiness tracker](foundation-preview.md) and the [parity register](../V3_FEATURE_PARITY.md) for requirement-level evidence.
+This handoff documents the locally verified baseline and the reproducible review procedure. D11 is now live-verified. The [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) is authoritative for final sign-off receipts, and the [parity register](../V3_FEATURE_PARITY.md) documents requirement-level evidence.
 
 ## Candidate and evidence
 
-The fully tested source commit is `b8af41a7b05b636828073b446c9a2c67228aa7dc`. Handoff-only commits after it do not change application or test code. It records **80 passed, one partial, no failed, one blocked, and no missing** requirements. D11 still needs a consented live Civitai content-controls read. M07, hosted Supabase, is the approved deferral. Production remained untouched and no remote was created or used.
+The prior local baseline `b8af41a7b05b636828073b446c9a2c67228aa7dc` passed all local gates before D11 live acceptance. The current register records **81 passed, zero partial, zero failed, one blocked, and zero unimplemented**. M07, hosted Supabase, is the only approved deferral. The final assembled suite result is recorded separately in the audit. Production remained untouched and no remote was created or used.
 
 | Gate | Evidence at this checkpoint |
 | --- | --- |
 | Full regression, architecture and security | `artifacts/verification/run-0_tg5kuo` passed all nine stages on `b8af41a`, with **486 tests passed** in 14 minutes 12 seconds of pytest time. The other stages covered the privacy and architecture guard, parity tracker, Python formatting, lint and types, browser formatting and types, and the production browser bundle. The watchdog and pointer-interruption regression cases passed in that same run. |
 | Exact visual regression | Bounded comparison `run-cuuzk3fy` passed all **8 original references** immediately after the full suite, without a recapture or tolerance adjustment. The canonical evidence is under `artifacts/foundation/visual-b8af41a`. It is byte-identical to the separately inspected dark/light desktop/tablet set. Prior rendering-drift receipts and their amplified images are retained. |
 | Responsive browser behavior | The integrated Storage and Daily Gallery migration drove the real signed-in shell and package on desktop dark and tablet light. Review captures are under `artifacts/foundation/legacy-personal/worktree/artifacts/foundation/legacy-viewing-browser`. The main Gallery cases use production build assets at both resolutions in both themes. |
-| Live boundaries | The actual application previously completed Civitai browser OAuth and displayed enrollment pending without contacting Supabase. Local signed-in behavior and service faults use synthetic identities and test-only transports. Neither proves hosted enrollment. The separate D11 helper was driven in Chromium against an intercepted provider redirect to check same-origin form submission, read-only PKCE parameters, no external referrer and callback cookie disposal. The consent window expired without a live provider receipt. Run the [isolated read-only identity check](../operations/identity.md) with the operator when a disposable account is available. |
+| Live boundaries | The actual application completed Civitai browser OAuth and displayed enrollment pending without contacting Supabase. D11 separately passed a consented minimal-grant provider read. The [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) records the redacted results and fixture persistence evidence. Neither verifies hosted enrollment or Community authority. |
 
 Verification receipts and screenshots are ignored local artifacts. Use the recorded cases to recreate them on a separate review installation. Do not share personal archive imports or screenshots from a real account.
 

@@ -17,7 +17,7 @@ PRIVACY = {
         r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[\w]{30,}|sb_secret_[\w-]{12,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,})\b"
     ),
     "private absolute path": re.compile(
-        r"(?i)(?:[a-z]:[\\/](?:users|documents and settings)[\\/]|/home/|/Users/)[\w.@-]+"
+        r"(?i)(?:[a-z]:[\\/]+(?:users|documents and settings)[\\/]+|/(?:home|users)/)[\w.@-]+"
     ),
     "non-pseudonymous email": re.compile(
         r"(?i)\b[A-Z0-9._%+-]+@(?!users\.noreply\.github\.com\b|example\.(?:org|com|net)\b)[A-Z0-9.-]+\.[A-Z]{2,}\b"
@@ -25,6 +25,17 @@ PRIVACY = {
 }
 LOCAL_LIST = "DISCOVERY_PRIVATE_DENYLIST"
 SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+PRIVATE_ARTIFACT = re.compile(
+    r"(?:\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?|\.(?:log|har|vault|pem|key|pfx|p12|cadapp))$"
+)
+PRIVATE_STATE = {
+    "server.lock",
+    "content-controls.json",
+    "content-tags.json",
+    "content-verified-ratings.json",
+    "boot-state.json",
+}
+PSEUDONYMOUS = re.compile(r"^[^<>\r\n]+ <[^<>@\s]+@users\.noreply\.github\.com>$")
 # Exact approved v3 artwork, inspected for PNG metadata. No other binary is exempt.
 REVIEWED_BINARY = {
     "apps/web-shell/src/discovery-header.png": "987d15db1efa6d3bf37a0150d0f57a35cb782134672c2fea0c9115ffd9eee0ec",
@@ -149,9 +160,24 @@ def candidates(staged: bool) -> list[str]:
 
 def examine(path: str, source: str, values: list[str]) -> list[str]:
     problems = privacy(path, source, values)
-    if PurePosixPath(path).name.lower().startswith(".env"):
+    name = PurePosixPath(path).name.lower()
+    if name.startswith(".env"):
         problems.append("environment file")
+    if name in PRIVATE_STATE or PRIVATE_ARTIFACT.search(name):
+        problems.append("local runtime or evidence artifact")
     return problems + architecture(path, source)
+
+
+def valid_staged_identity(name: str, email: str, identity: str, values: list[str]) -> bool:
+    """The commit must use the explicit repository identity, not a global fallback."""
+    expected = f"{name} <{email}>"
+    return (
+        name == name.strip()
+        and bool(name)
+        and PSEUDONYMOUS.fullmatch(expected) is not None
+        and identity == expected
+        and not privacy("", identity, values)
+    )
 
 
 def main() -> int:
@@ -178,17 +204,25 @@ def main() -> int:
             # Do not print the offending path or value because either can contain private data.
             count += 1
             print(f"Guard: {finding}", file=sys.stderr)
-    identifier_format = re.compile(r"^[^<>\n]+ <[^<>@\s]+@users\.noreply\.github\.com>$")
     for identity in git("log", "--format=%an <%ae>%n%cn <%ce>").decode("utf-8").splitlines():
-        if not identifier_format.fullmatch(identity) or privacy("", identity, values):
+        if not PSEUDONYMOUS.fullmatch(identity) or privacy("", identity, values):
             count += 1
             print("Guard: non-pseudonymous commit metadata", file=sys.stderr)
     if args.staged:
-        for role in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
-            actual = git("var", role).decode("utf-8").strip().rsplit(" ", 2)[0]
-            if not identifier_format.fullmatch(actual) or privacy("", actual, values):
-                count += 1
-                print("Guard: non-pseudonymous pending identity", file=sys.stderr)
+        try:
+            name = git("config", "--local", "--get", "user.name").decode("utf-8").rstrip("\r\n")
+            email = git("config", "--local", "--get", "user.email").decode("utf-8").rstrip("\r\n")
+            for role in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+                actual = git("var", role).decode("utf-8").strip().rsplit(" ", 2)[0]
+                if not valid_staged_identity(name, email, actual, values):
+                    count += 1
+                    print(
+                        "Guard: pending identity differs from the repository pseudonym",
+                        file=sys.stderr,
+                    )
+        except subprocess.CalledProcessError:
+            count += 1
+            print("Guard: explicit repository pseudonymous identity is required", file=sys.stderr)
     if not count:
         print("Guard: tracked privacy, identity and dependency boundaries OK")
     return int(count > 0)

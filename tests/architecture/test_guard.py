@@ -3,7 +3,7 @@ from collections import Counter
 
 import pytest
 
-from scripts.guard import ROOT, examine
+from scripts.guard import ROOT, examine, valid_staged_identity
 from scripts.parity_progress import summary
 
 
@@ -27,6 +27,42 @@ def test_private_denylist_and_path() -> None:
     assert examine("status.txt", "only SyntheticIdentifier", ["syntheticidentifier"]) == [
         "private denylist match"
     ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "archive.sqlite-wal",
+        "session.db-shm",
+        "capture.har",
+        "output.log",
+        "identity.vault",
+        "signing.key",
+        "credentials.pem",
+        "upload.cadapp",
+        "content-controls.json",
+        "content-tags.json",
+        "content-verified-ratings.json",
+        "boot-state.json",
+        "server.lock",
+    ],
+)
+def test_privacy_guard_rejects_local_artifacts_even_as_text(name: str) -> None:
+    assert examine(f"unused/{name}", "plain text", []) == ["local runtime or evidence artifact"]
+
+
+def test_privacy_guard_rejects_serialized_absolute_path() -> None:
+    encoded_path = "C:" + "\\" * 2 + "Users" + "\\" * 2 + "SyntheticOwner"
+    assert examine("status.txt", encoded_path, []) == ["private absolute path"]
+
+
+def test_privacy_guard_requires_the_configured_repository_pseudonym() -> None:
+    email = "synthetic@users.noreply.github.com"
+    identity = f"Synthetic Alias <{email}>"
+    assert valid_staged_identity("Synthetic Alias", email, identity, [])
+    assert not valid_staged_identity("", email, identity, [])
+    assert not valid_staged_identity("Another Alias", email, identity, [])
+    assert not valid_staged_identity("Synthetic Alias", email, identity, ["synthetic alias"])
 
 
 def test_sdk_cannot_call_transport_or_import_shell_or_core() -> None:

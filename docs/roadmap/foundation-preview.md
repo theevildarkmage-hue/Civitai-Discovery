@@ -1,6 +1,6 @@
 # Foundation Preview readiness
 
-Status: locally verified. Milestone acceptance remains open for the live D11 check.
+Status: D11 live-verified. Final assembled Foundation Preview and repository audit verification is in progress.
 
 ## Persistent goal
 
@@ -16,9 +16,9 @@ The review candidate must run as the actual built application. Keep test transpo
 | --- | --- | --- |
 | Architecture | Core owns authority and persistence. Shared SDK owns artwork/interaction primitives. Installed modules declare independent capabilities. Static negative controls and real runtime isolation tests pass. | Local architecture evidence in the layer map. Review remaining provider additions against it. |
 | Shell | Icon launcher, dynamic active tabs, account avatar and menu, no redundant routes in the primary tab row, full-width gallery. Desktop and tablet at both themes. | Implemented. Provider avatar protocol and delivery are exercised by the OAuth test with isolated transport. Not live-account verified here. |
-| Behavioral parity | Every applicable row in the parity register has disposition and reproducible evidence. Independent local behavior is implemented and verified even if a hosted test is deferred. | 80 passed. D11 still needs an actual provider receipt. M07 is the approved deferral. |
-| Security | No production auth bypass, module boundary and scope negatives, media revalidation, exactly scoped storage/history, account revocation behavior. | Automated local gate passed. Independent review and D11 live provider evidence are distinct. |
-| Functional review | Reproducible install, start, empty/failure/normal flows, desktop/tablet browser, expected telemetry and network, reviewable screenshots. | 486 local tests and all eight unchanged visual references passed. See the handoff. Milestone acceptance remains open. |
+| Behavioral parity | Every applicable row in the parity register has disposition and reproducible evidence. Independent local behavior is implemented and verified even if a hosted test is deferred. | 81 passed. D11's consented provider read passed. M07 remains the approved deferral. |
+| Security | No production auth bypass, module boundary and scope negatives, media revalidation, exactly scoped storage/history, account revocation behavior. | Audit and corrections are in the [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md). Independent review is distinct. |
+| Functional review | Reproducible install, start, empty/failure/normal flows, desktop/tablet browser, expected telemetry and network, reviewable screenshots. | The final committed candidate must pass the nine-stage and unchanged visual checks again. |
 
 ## Checkpoints and review artifacts
 
@@ -29,8 +29,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 80 |
-| Partial | 1 |
+| Passed | 81 |
+| Partial | 0 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -161,7 +161,7 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 ## Continuation point
 
-Verified candidate `b8af41a` passed all nine stages and 486 tests in `artifacts/verification/run-0_tg5kuo`. The immediate terminal visual gate `run-cuuzk3fy` matched all eight unchanged references from that same run. Both receipts are final and the verification process exited normally. The precise next action is D11's consented disposable-account read through the [local identity procedure](../operations/identity.md). The previous manual window expired and no consent listener is open. Preserve the 80/1/1 dispositions until real provider evidence exists. After a successful redacted receipt, update D11 and regenerate the counts, repeat the final acceptance commands and update the [handoff](foundation-preview-handoff.md). Do not contact hosted Supabase unless separately reauthorized.
+The owner authorized D11 and the live read passed. The normalized live contract, retained verified mirror and fixture-backed persistence and policy evidence are documented in the [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md). The final candidate includes the new privacy checks and D11 persistence regression. Read the complete bounded and unchanged reference receipts before sign-off. Do not contact hosted Supabase or configure publication without separate authorization.
 
 ### Historical acceptance plan
 
