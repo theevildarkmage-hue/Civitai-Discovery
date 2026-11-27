@@ -15,6 +15,8 @@ from typing import Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from .archive_volume import suspicious_count
+
 APP_ID = 0x43443430
 SCHEMA_VERSION = 1
 LEVELS = {"PG": 1, "PG-13": 2, "R": 4, "X": 8, "XXX": 16}
@@ -358,10 +360,21 @@ class Archive:
             )
             added = db.total_changes
             if explicit:
+                keys = {(w.day, w.segment, level) for w in windows for level in selected}
                 db.executemany(
-                    """UPDATE feeds SET status='queued',due=0,attempts=0,problem=NULL
+                    """DELETE FROM observed_cursor WHERE (day,segment,rating)=(?1,?2,?3)
+                    AND EXISTS(SELECT 1 FROM feeds WHERE (day,segment,rating)=(?1,?2,?3)
+                    AND status IN ('partial','paused') AND problem='retired-listing-cursor')""",
+                    keys,
+                )
+                db.executemany(
+                    """UPDATE feeds SET status='queued',due=0,attempts=0,
+                    cursor=CASE WHEN problem='retired-listing-cursor' THEN NULL ELSE cursor END,
+                    watermark=CASE WHEN problem='retired-listing-cursor' THEN NULL ELSE watermark END,
+                    empty_runs=CASE WHEN problem='retired-listing-cursor' THEN 0 ELSE empty_runs END,
+                    problem=NULL
                     WHERE day=? AND segment=? AND rating=? AND status IN ('partial','paused')""",
-                    {(w.day, w.segment, level) for w in windows for level in selected},
+                    keys,
                 )
             if receipt is not None:
                 db.execute("INSERT OR REPLACE INTO scheduler VALUES (1,?)", (receipt,))
@@ -446,16 +459,30 @@ class Archive:
                 """UPDATE feeds SET status='paused' WHERE status IN ('queued','partial')"""
             ).rowcount
 
-    def retry(self, feed: Feed, due: int, problem: str, *, paused: bool = False) -> None:
+    def retry(
+        self,
+        feed: Feed,
+        due: int,
+        problem: str,
+        *,
+        paused: bool = False,
+        restart: bool = False,
+    ) -> None:
         with self.write() as db:
-            db.execute(
-                """UPDATE feeds SET status=?,due=?,attempts=attempts+1,problem=?
+            updated = db.execute(
+                """UPDATE feeds SET status=?,due=?,attempts=attempts+1,problem=?,
+                   cursor=CASE WHEN ? THEN NULL ELSE cursor END,
+                   watermark=CASE WHEN ? THEN NULL ELSE watermark END,
+                   empty_runs=CASE WHEN ? THEN 0 ELSE empty_runs END
                 WHERE day=? AND segment=? AND rating=? AND status IN ('queued','partial')
                 AND cursor IS ? AND pages=? AND attempts=? AND start_ms=? AND end_ms=?""",
                 (
                     "paused" if paused else "partial",
                     due,
                     problem,
+                    restart,
+                    restart,
+                    restart,
                     *feed.key,
                     feed.cursor,
                     feed.pages,
@@ -464,6 +491,10 @@ class Archive:
                     feed.window.end_ms,
                 ),
             )
+            if updated.rowcount and restart:
+                db.execute(
+                    "DELETE FROM observed_cursor WHERE day=? AND segment=? AND rating=?", feed.key
+                )
 
     def commit_page(
         self,
@@ -475,6 +506,8 @@ class Archive:
         ordered: bool,
         covered: bool,
         still_authorized: Callable[[], bool] | None = None,
+        verify_volume: bool = False,
+        peer_archive: Archive | None = None,
     ) -> bool:
         if not canonical_receipt(
             feed.window.day, feed.window.segment, feed.window.start_ms, feed.window.end_ms
@@ -538,6 +571,29 @@ class Archive:
                     for ident in identifiers
                 ],
             )
+            if complete and verify_volume:
+                if peer_archive is not None and peer_archive is not self:
+                    with peer_archive.connection() as peer_db:
+                        bind_archive_coverage(peer_db)
+                        suspicious = suspicious_count(db, peer_db, feed.key)
+                else:
+                    bind_archive_coverage(db)
+                    suspicious = suspicious_count(db, db, feed.key)
+                if suspicious:
+                    db.execute(
+                        "DELETE FROM observed_cursor WHERE day=? AND segment=? AND rating=?",
+                        feed.key,
+                    )
+                    delay = min(6 * 3600, 30 * 60 * (2 ** min(5, feed.attempts)))
+                    db.execute(
+                        """UPDATE feeds SET status='partial',cursor=NULL,pages=pages+1,empty_runs=0,
+                        watermark=NULL,attempts=attempts+1,due=?,problem='capture-volume-unverified'
+                        WHERE day=? AND segment=? AND rating=?""",
+                        (observed_at + delay, *feed.key),
+                    )
+                    if still_authorized is not None and not still_authorized():
+                        raise CollectionRetired("Collection scope changed before checkpointing.")
+                    return False
             status = "complete" if complete else "partial"
             if not complete and cursor is None:
                 status = "paused"

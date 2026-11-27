@@ -24,6 +24,7 @@ class BuildProgress:
     records: int
     retry_at: int | None
     attempts: int
+    problem: str | None
 
 
 def _keys(windows: Sequence[Window], ratings: tuple[int, ...]) -> Iterator[tuple[Window, int]]:
@@ -55,7 +56,12 @@ def build_progress(
             f"""SELECT COUNT(*) FILTER (WHERE status='complete' AND archive_canonical(day,segment,start_ms,end_ms)),
                 COUNT(*) FILTER (WHERE status='paused'), COALESCE(SUM(pages),0),
                 MIN(due) FILTER (WHERE status='partial' AND attempts>0 AND due>?),
-                COALESCE(MAX(attempts),0)
+                COALESCE(MAX(attempts),0),
+                CASE WHEN COUNT(*) FILTER(WHERE problem='capture-volume-unverified') THEN 'capture-volume-unverified'
+                     WHEN COUNT(*) FILTER(WHERE problem='history-window') THEN 'history-window'
+                     WHEN COUNT(*) FILTER(WHERE problem='listing-rating-unverified') THEN 'listing-rating-unverified'
+                     WHEN COUNT(*) FILTER(WHERE problem='retired-listing-cursor') THEN 'retired-listing-cursor'
+                     ELSE NULL END
                 FROM feeds WHERE (day,segment,rating) IN ({holes})""",  # noqa: S608
             (now, *values),
         ).fetchone()
@@ -66,7 +72,7 @@ def build_progress(
             values,
         ).fetchone()[0]
     return BuildProgress(
-        len(keys), int(row[0]), int(row[1]), int(row[2]), int(records), row[3], int(row[4])
+        len(keys), int(row[0]), int(row[1]), int(row[2]), int(records), row[3], int(row[4]), row[5]
     )
 
 

@@ -12,12 +12,12 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .archive import ALL_RATINGS, Archive, ArchiveError, Window
+from .archive import ALL_RATINGS, Archive, ArchiveError, Feed, Window
 from .capture_schedule import capture_slots, stored_seed
 from .civitai_gateway import ListingGateway, Page
-from .collection import Collection
+from .collection import Collection, PeriodFetch
 from .diagnostics import Diagnostics, Event
-from .gallery_build import BuildScope, Fetch, GalleryBuilder
+from .gallery_build import BuildScope, GalleryBuilder
 from .legacy_migration import LegacyMigration
 from .snapshots import Snapshots
 from .social_gateway import SocialError
@@ -60,6 +60,7 @@ class DataServices:
         self.collection = Collection(
             self.archive,
             fetch or self.gateway.fetch,
+            period_fetch=self.gateway.fetch_period if fetch is None else None,
             clock=clock,
             ratings=self.collection_ratings,
             on_retry=lambda: self.capture_event("capture_retry_wait"),
@@ -82,11 +83,10 @@ class DataServices:
             grant = self.credential()
             return grant is not None and grant[0] == scope.owner and approved(scope)
 
-        def scope_fetch(scope: BuildScope) -> Fetch:
-            def fetch(rating: int, cursor: str | None, cancel: threading.Event) -> Page:
-                return self.gateway.fetch(
-                    rating,
-                    cursor,
+        def scope_fetch(scope: BuildScope) -> PeriodFetch:
+            def fetch(feed: Feed, cancel: threading.Event) -> Page:
+                return self.gateway.fetch_period(
+                    feed,
                     cancel,
                     expected_owner=scope.owner,
                     allowed=lambda: permitted(scope),
@@ -285,19 +285,24 @@ class DataServices:
             and self.archive.due(now, ratings=self.collection_ratings(), windows=windows) is None
         ):
             return 0
-        if self.credential() is None:
+        grant = self.credential()
+        if grant is None:
             return 0
+        owner = grant[0]
         if slot is not None:
             self.collection.trigger(interval=settings.collection_hours, slot=slot)
             self.capture_event("capture_scheduled")
 
         def still_enabled() -> bool:
+            current = self.credential()
+            if current is None or current[0] != owner:
+                return False
             if windows is None:
                 return self.settings.read().core.collection_auto
             with self.manual_lock:
                 return bool(windows) and self.manual_windows == windows
 
-        return self.collection.tick(windows=windows, allowed=still_enabled)
+        return self.collection.tick(windows=windows, allowed=still_enabled, review_commit=True)
 
 
 def register_data(

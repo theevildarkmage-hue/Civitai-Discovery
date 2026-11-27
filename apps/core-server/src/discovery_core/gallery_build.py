@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .archive import Archive, ArchiveError, Window
 from .civitai_gateway import Page
-from .collection import Collection
+from .collection import Collection, PeriodFetch
 from .gallery_build_archive import build_progress, pause_build, publish_rebuild
 from .gallery_build_plan import BuildCommand, BuildSelection, estimate
 from .state import atomic_write
@@ -66,7 +66,7 @@ class GalleryBuilder:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         on_retry: Callable[[], None] = lambda: None,
-        scope_fetch: Callable[[BuildScope], Fetch] | None = None,
+        scope_fetch: Callable[[BuildScope], PeriodFetch] | None = None,
     ) -> None:
         self.root = root / "gallery-build"
         self.archive = archive
@@ -230,7 +230,9 @@ class GalleryBuilder:
                 live,
                 Collection(
                     work,
-                    self.scope_fetch(scope) if self.scope_fetch else self.fetch,
+                    self.fetch,
+                    period_fetch=self.scope_fetch(scope) if self.scope_fetch else None,
+                    peer_archive=self.archive,
                     clock=self.clock,
                     ratings=lambda: ratings,
                     on_retry=self.on_retry,
@@ -270,7 +272,11 @@ class GalleryBuilder:
                 )
 
             performed = active.collector.tick(
-                pages=1, windows=active.windows, allowed=allowed, review_commit=True
+                pages=1,
+                windows=active.windows,
+                allowed=allowed,
+                review_commit=True,
+                stop_on_terminal=True,
             )
             with self.lock:
                 if self.active is not active:

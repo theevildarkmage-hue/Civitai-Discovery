@@ -222,15 +222,34 @@ export function renderGallery(
   let lastCoverage: GalleryPage["coverage"] | undefined;
   const build =
     buildTransport &&
-    galleryBuildPanel(section, buildTransport, (selected) => {
-      calendar.clearCoverage();
-      if (date.value !== selected.day) return;
-      const target =
-        lastCoverage === "complete"
-          ? (segment.value as Segment)
-          : selected.segment;
-      void load(selected.day, target, 0);
-    });
+    galleryBuildPanel(
+      section,
+      buildTransport,
+      (selected) => {
+        calendar.clearCoverage();
+        if (date.value !== selected.day) return;
+        const target =
+          lastCoverage === "complete"
+            ? (segment.value as Segment)
+            : selected.segment;
+        void load(selected.day, target, 0);
+      },
+      ({ selection, phase, workingElsewhere }) => {
+        if (
+          workingElsewhere ||
+          painted?.representatives ||
+          date.value !== selection.day ||
+          (segment.value !== selection.segment && selection.segment !== "all")
+        )
+          return;
+        if (phase === "working")
+          status.textContent =
+            "Gallery results will update when this archive period is verified.";
+        else if (phase === "failed" || phase === "paused")
+          status.textContent =
+            "This archive period is not verified yet. Any saved artwork has been kept.";
+      },
+    );
   const calendar = archiveCalendar(
     () => ({ day: date.value, segment: segment.value as Segment }),
     (selected, exact) => {

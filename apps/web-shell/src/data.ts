@@ -176,9 +176,15 @@ export function createDataPanel(request: RequestJson): () => void {
       notice.hidden = result.notices.length === 0;
       notice.textContent = result.notices.includes("coverage-bounds")
         ? "A saved period has incorrect Chicago boundaries. Use Archive integrity to check and repair it."
-        : result.notices.includes("provider-backoff")
-          ? "Civitai asked Discovery to slow down. Collection will retry from its checkpoint."
-          : "Some feeds did not cover the full period. Saved records are kept. Use Collect or resume to retry.";
+        : result.notices.includes("capture-volume-unverified")
+          ? "Civitai returned unusually few records for a saved period. Discovery will verify again without deleting artwork."
+          : result.notices.includes("history-window")
+            ? "Civitai did not return a dated listing for one or more saved periods. Try a newer date."
+            : result.notices.includes("retired-listing-cursor")
+              ? "Civitai retired a listing cursor. Use Collect or resume to reopen that period and retain saved artwork."
+              : result.notices.includes("provider-backoff")
+                ? "Civitai asked Discovery to slow down. Collection will retry from its checkpoint."
+                : "Some feeds did not cover the full period. Saved records are kept. Use Collect or resume to retry.";
       const text = `${result.records.toLocaleString()} metadata records · ${result.collectionActive ? "Collecting" : "Idle"}`;
       if (status.textContent !== text) status.textContent = text;
       coverage.replaceChildren();

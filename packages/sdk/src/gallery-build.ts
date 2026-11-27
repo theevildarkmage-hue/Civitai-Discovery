@@ -21,6 +21,7 @@ export type BuildStatus = {
   pages: number;
   records: number;
   retry_at: number | null;
+  problem: string | null;
   estimate: {
     benchmarkRecords: number;
     listingRequests: number;
@@ -81,6 +82,7 @@ export function galleryBuildPanel(
   host: HTMLElement,
   transport: BuildTransport,
   finished: (selection: BuildSelection) => void,
+  progressChanged?: (state: BuildStatus) => void,
 ) {
   const root = element("section");
   root.className = "sdk-gallery-build";
@@ -159,6 +161,14 @@ export function galleryBuildPanel(
     progress.max = Math.max(1, state.expected);
     progress.value = state.complete;
     const summary = `${state.complete} of ${state.expected} feeds complete · ${counted(state.pages, "saved page")} · ${counted(state.records, "artwork record")}.`;
+    const historyProblem =
+      state.problem === "history-window"
+        ? "Civitai did not return a dated listing for this window. Try a newer period. Saved data is kept."
+        : state.problem === "listing-rating-unverified"
+          ? "Civitai did not confirm the selected rating. Saved data is kept."
+          : state.problem === "retired-listing-cursor"
+            ? "The saved Civitai cursor was retired. Continue to reopen this period without removing saved artwork."
+            : "";
     const lead = state.workingElsewhere
       ? "Another gallery build is running."
       : state.phase === "complete"
@@ -166,10 +176,13 @@ export function galleryBuildPanel(
         : state.phase === "paused"
           ? "Build stopped. Continue from the saved checkpoint when ready."
           : state.phase === "failed"
-            ? "The provider did not prove complete coverage. Saved data is kept."
+            ? historyProblem ||
+              "The provider did not prove complete coverage. Saved data is kept."
             : state.phase === "working"
               ? state.retry_at !== null
-                ? "Waiting for Civitai to respond. The last checkpoint is saved."
+                ? state.problem === "capture-volume-unverified"
+                  ? "Civitai returned unusually few records for this period. Saved artwork is kept while Discovery waits to verify."
+                  : "Waiting for Civitai to respond. The last checkpoint is saved."
                 : state.rebuilding
                   ? "Rebuilding in the background. The saved gallery stays available."
                   : "Collecting the selected Chicago periods."
@@ -192,6 +205,7 @@ export function galleryBuildPanel(
   function accept(state: BuildStatus, refresh: boolean) {
     const wasCollecting = current?.phase === "working";
     paint(state);
+    progressChanged?.(state);
     if (state.phase === "working") {
       reported = false;
       timer = window.setTimeout(() => void lookup(true), 900);

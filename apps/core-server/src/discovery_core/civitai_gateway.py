@@ -13,7 +13,16 @@ from typing import Literal
 
 import httpx
 
-from .archive import LEVELS, MAX_PAGE, Artwork, CoverageError, approved_preview, unix_milliseconds
+from .archive import (
+    LEVELS,
+    MAX_PAGE,
+    Artwork,
+    CoverageError,
+    Feed,
+    approved_preview,
+    canonical_receipt,
+    unix_milliseconds,
+)
 from .listing_evidence import REACTION_KEYS, observed_counts, observed_hash, observed_model
 from .listing_posters import RATING_MASK, ListingPosterHints
 
@@ -22,10 +31,11 @@ MAX_BYTES = 2 * 1024 * 1024
 
 
 class GatewayError(RuntimeError):
-    def __init__(self, label: str, retry_in: float = 0) -> None:
+    def __init__(self, label: str, retry_in: float = 0, *, terminal: bool = False) -> None:
         super().__init__(label)
         self.label = label
         self.retry_in = retry_in
+        self.terminal = terminal
 
 
 def retry_after(value: str | None, now: float) -> float:
@@ -208,6 +218,65 @@ class ListingGateway:
                 self.inflight.remove(key)
                 self.condition.notify_all()
 
+    def fetch_period(
+        self,
+        feed: Feed,
+        cancel: threading.Event,
+        *,
+        expected_owner: int | None = None,
+        allowed: Callable[[], bool] | None = None,
+    ) -> Page:
+        """Open the exact half-day via the public, policy-enforcing listing route."""
+        window = feed.window
+        if not canonical_receipt(window.day, window.segment, window.start_ms, window.end_ms):
+            raise CoverageError("invalid-feed-window")
+        credential = self.credential()
+        if not credential or (expected_owner is not None and credential[0] != expected_owner):
+            raise GatewayError("civitai-sign-in-required", 60)
+        owner = credential[0]
+
+        def active() -> bool:
+            current = self.credential()
+            return (
+                current is not None
+                and current[0] == owner
+                and not cancel.is_set()
+                and (allowed is None or allowed())
+            )
+
+        if feed.cursor is not None:
+            try:
+                return self.fetch(
+                    feed.rating, feed.cursor, cancel, expected_owner=owner, allowed=active
+                )
+            except GatewayError as error:
+                if error.label != "listing-cursor-rejected":
+                    raise
+                raise GatewayError("retired-listing-cursor", terminal=True) from None
+
+        def anchored(cursor: str) -> Page | None:
+            try:
+                page = self.fetch(feed.rating, cursor, cancel, expected_owner=owner, allowed=active)
+            except GatewayError as error:
+                if error.label != "listing-cursor-rejected":
+                    raise
+                return None
+            if any(row.rating is not None and row.rating != feed.rating for row in page.rows):
+                # The public endpoint may narrow rating scope. Do not try another
+                # route to undo a provider restriction.
+                raise GatewayError("listing-rating-unverified", 0, terminal=True)
+            if not page.rows or any(row.created_ms > window.end_ms for row in page.rows):
+                return None
+            return page
+
+        # A rest keyset anchor at (exclusive end, id zero) avoids offset seeks
+        # through the current feed. Try the older public offset-at-time shape
+        # only if the current shape does not prove its position.
+        for cursor in (f"feed:{window.end_ms}:0", f"0|{window.end_ms}"):
+            if page := anchored(cursor):
+                return page
+        raise GatewayError("history-window", 0, terminal=True)
+
     def fetch_creator(
         self,
         owner: int,
@@ -309,6 +378,8 @@ class ListingGateway:
                         self.interval = min(5.0, self.interval * 2)
                         self.blocked_until = self.clock() + delay
                     raise GatewayError("provider-backoff", delay)
+                if status == 400 and "cursor" in params:
+                    raise GatewayError("listing-cursor-rejected")
                 if status in (401, 403):
                     raise GatewayError("civitai-access-denied", 60)
                 if (

@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 42 |
-| Partial | 39 |
+| Passed | 43 |
+| Partial | 38 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -123,6 +123,8 @@ The built Storage importer now previews a preselected v3 SQLite source without r
 
 Storage can check and repair a selected period's archive membership without a provider call. A malformed half never appears saved in the calendar. The browser first canceled repair without a write, then fixed one wrong link and restored the missing one. Both artwork records and the unaffected half stayed saved. Daily Gallery kept the selected artwork visible while showing partial coverage and a rebuild option. The read-only check, confirmation, result and partial gallery were inspected at desktop dark and tablet light in `artifacts/foundation/archive-integrity`. Core regression cases also check a late retry, reclassified artwork, Safe Mode and an occupied collection lane.
 
+Daily Gallery can now start at the selected dated window without paging from the newest feed. The built browser checked the single compatibility fallback, waited on an actual fixture-backed rate limit, opened the saved archive, reported an unreachable date, and deferred an unusually thin capture without discarding saved records. Core preserves equal-timestamp items, retires invalid cursors safely, and cannot widen ratings or bypass a denied request. Captures are under `artifacts/foundation/dated-collection`. Limited live public reads support the dated cursor as far back as the tested July 2023 boundary. They do not verify entire live periods or authenticated maturity coverage. See [ADR-0028](../decisions/ADR-0028-dated-archive-listings.md).
+
 ## Continuation point
 
-Continue D05 with the policy-enforcing public listing API, dated cursor, older cursor compatibility, bounded restart and suspicious-volume verification. Preserve already served data. D08's continuous pagination and exact eligible and hidden counts and D15's cross-tab/reload restoration remain subsequent Daily Gallery work. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.
+Continue D08 with continuous Daily Gallery paging and eligible artist, artwork and hidden-count summaries. Reuse the shared downward-continuation observer and preserve the active order without letting old requests or newly hidden items repopulate the browser. Add identical-corpus failure and repeated-demand cases. Then finish D15's cross-tab and reload restoration without falsely recording viewing history. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.

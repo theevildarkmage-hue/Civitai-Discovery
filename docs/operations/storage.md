@@ -4,6 +4,8 @@ The core stores authorized listing metadata in archive.sqlite inside the install
 
 Set Collection interval in Settings to 12 or 24 hours. With verified Civitai authorization, the server sweeps recent finished Chicago half-days even when optional apps are off. Use Storage → Collect or resume to retry unfinished periods, or enter a finished day for backfill. Page limits and listing availability mean an older date can remain incomplete after collection. Pause preserves checkpointed data.
 
+Discovery opens the exact selected period on Civitai's public listing API. If Civitai cannot locate it, try a newer period or retry later. A retired cursor can be reopened without discarding saved metadata. Unusually thin results stay partial until rechecked. A saved calendar date is not a guarantee that Civitai still offers that whole period.
+
 Storage → Create backup makes a verified local SQLite snapshot. There are no scheduled backups or automatic deletion. A backup does not contain credentials, browser sessions, or the separate settings document. To restore, select a local backup and explicitly confirm replacement. Pause collection first. To delete a backup, confirm permanent deletion separately. This deletes that one snapshot, not the current archive. Retention preview counts older records without changing any data.
 
 If Storage reports incorrect Chicago boundaries, select that date and the affected period under **Archive integrity**. Check it before confirming a repair. Repair fixes saved membership links without deleting artwork. A corrected receipt with unverified coverage remains partial until collection proves it. If the SQLite file itself is damaged, restore a verified backup. Safe Mode allows checks but not repair.
