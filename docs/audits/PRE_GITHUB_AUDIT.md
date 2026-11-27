@@ -96,4 +96,10 @@ The maintainer's private list is now configured in local Git metadata, including
 
 The local file access check passed. Focused privacy and architecture regressions passed, and direct hook runs rejected synthetic identifiers in messages and history without echoing the fixture. The clean pre-push history check passed. No real identifier finding was confirmed and no history rewrite was needed.
 
-The pending public redistribution decision for the inherited header is independent of privacy validation. A passing scan does not authorize publication while that decision is open.
+Artwork redistribution is independent of privacy validation. Both checks must pass before publication.
+
+### Initial source authorization
+
+On November 27, 2026, the owner confirmed the necessary rights to publicly redistribute the inherited header, including copies in Git history, and explicitly authorized the initial source-only publication of `main` to the designated public GitHub repository. The artwork remains unchanged. This closes the earlier artwork decision and supersedes the earlier publication holds, subject to the final source and history checks.
+
+The authorized transfer is the single `main` branch, with its existing history. It excludes other local refs, ignored review material, runtime data, private metadata, built packages, and releases. Hosted Supabase, actual remote-device acceptance and native release compliance remain outside this source publication.
