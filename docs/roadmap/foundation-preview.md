@@ -161,7 +161,7 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 ## Continuation point
 
-The latest application change corrects a My Profile interaction race and passed 12 focused acceptance tests. Run the complete bounded gate on the committed correction, then compare the eight unchanged visual references. The previous integrated `e55bfad` gate passed the eight non-pytest stages and 484 tests and had one tablet regression that the correction specifically exercises. D11 independently requires a consented read through the [local identity procedure](../operations/identity.md). Keep it partial until the actual provider returns a verified result. M07 remains the approved hosted deferral.
+The latest application change corrects a My Profile interaction race and passed 12 focused acceptance tests. The complete bounded gate for committed candidate `d97daf6` is `artifacts/verification/run-zx122wlv`. Its eight non-pytest stages passed and pytest is running. The same shell invokes the exact visual check on completion. Read both terminal receipts before launching another browser or native packaging run. D11 independently requires a consented read through the [local identity procedure](../operations/identity.md). Keep it partial until the actual provider returns a verified result. M07 remains the approved hosted deferral.
 
 ### Historical acceptance plan
 
@@ -278,3 +278,5 @@ Full `run-q42wopqd` ended at 484 passed and one failed, with the exact visual ch
 The D11 consent window expired without a provider receipt. The separately intercepted Chromium redirect confirmed the manual form, read-only scope and private callback path behave correctly. It did not read Civitai. No further manual listener is open. Resume with consent of a disposable test account using the [identity guide](../operations/identity.md). Do not treat this as an approved deferral or change the D11 disposition.
 
 Focused built-app verification `run-uym5gyji` passed all 12 cases, including the new controlled press and the unchanged desktop and tablet workflows. The refreshed dashboard and tag projection were inspected in both viewports. The local evidence sheet is `artifacts/foundation/profile-reacted-tags/review-profile-refresh.png`. A full repeat of the combined gate and canonical capture comparison is still required on the correction.
+
+The first attempt on the correction, `run-ohb0vlk8`, stopped at type analysis of the new diagnostic test helper. It ran no browser cases. The typed diagnostic correction is `d97daf6`. Its bounded replacement `run-zx122wlv` passed all stages through production bundle and entered pytest. Do not count the comparison of preexisting captures after `run-ohb0vlk8` as a new visual result.
