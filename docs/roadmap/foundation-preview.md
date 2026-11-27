@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 59 |
-| Partial | 22 |
+| Passed | 60 |
+| Partial | 21 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -139,6 +139,10 @@ Daily Gallery now commits known recommendation tags and typed unavailable outcom
 
 The optional public client is now covered in the built sign-in browser. It sends the approved client ID, exact callback and S256 challenge, without disclosing the verifier or persisting a first-time vault on an unavailable enrollment lane. Invalid IDs and callback routes, queries or origins are rejected. The live default Civitai proof remains the separate evidence in the [P3 report](p3-report.md). Fifteen focused v4 identity and browser cases and three pinned v3 OAuth cases passed. The inspected synthetic login capture is under `artifacts/foundation/operator-oauth`. This does not claim live approval for a custom client or hosted enrollment.
 
+For You now renders a preliminary order without starting provider preparation. The built browser held a provider response and verified that polling status left the same first card mounted. A completed preparation opened its exact ranked generation, and the next page did not repeat any creators. The core replay retained two scopes, preserved a known order through new evidence, and excluded a newly disallowed representative. Pinned v3 and v4 on the same 19 synthetic archive rows selected artwork 3 and gave the same four reasons, including a 100% model share. The source replay and inspected responsive comparisons are under `artifacts/foundation/rank-draft` and `artifacts/foundation/rank-stability`. V3 showed 2 of 2 including the suppressed record in its count. V4 reports 1 of 1 using only eligible works. The separate v3 creator-size marker remains R09 scope. See [ADR-0035](../decisions/ADR-0035-preliminary-and-pinned-recommendations.md).
+
+The first full R06 run found a wrong locator for the new footer assertion and a transient browser cancellation in the unchanged selected build workflow. The footer assertion now looks in the full card and the build test logs the request method and route for any future failure without ignoring additional errors. Four focused build repeats and the final nine-stage gate passed. The final run `artifacts/verification/run-0t704rd_` passed 333 tests in 10 minutes 49 seconds of pytest time. An isolated desktop recapture, after inspection of a small artwork-edge raster difference, matched all eight unchanged visual references.
+
 ## Continuation point
 
-Continue the preliminary and pinned reading orders in `artifacts/foundation/rank-draft` (three scoped browser scenarios and four recommendation integration cases pass against the isolated build). Review active reads against refreshed eligibility, add browser replay for independently scoped tabs, and compare the exact ranked representative and reason across both applications before changing R04–R06 or R09. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+R04 is developed in the isolated `artifacts/foundation/rank-history` candidate. Its 14-case receipt `artifacts/verification/run-29i3e7pm` covers owner- and generation-scoped weighting, 205 reactions and uploads, standalone restartable gallery collection, bounded population deduplication, no duplicate reads for the same generation, two built-browser proofs of the actual 15% match, and the existing Profile regressions. See `artifacts/foundation/rank-history/NEXT.md` for the exact files and promotion checks. The candidate is not yet in the local checkpoint. R05 still needs the complete comparable lane order and R09 needs the separate creator marker and full label trace. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.

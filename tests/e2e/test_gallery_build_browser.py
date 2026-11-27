@@ -159,7 +159,7 @@ def test_gallery_build_stop_resume_and_safe_rebuild(
         page.on(
             "requestfailed",
             lambda req: (
-                errors.append(req.failure or "request failed")
+                errors.append(f"{req.method} {httpx.URL(req.url).path}: {req.failure or 'failed'}")
                 if req.failure != "net::ERR_ABORTED" or endpoint not in req.url
                 else None
             ),

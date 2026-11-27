@@ -5,10 +5,10 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 from .archive import LEVELS
@@ -38,6 +38,7 @@ MAX_WIRE_COVERS = 96
 SAMPLE_SIZE = 50
 SAMPLE_PAGES = 3
 PAGE_TTL = 15 * 60
+MAX_PLANS = 4
 PlanView = Literal["for-you", "emerging"]
 Labels = frozenset[str]
 
@@ -127,6 +128,7 @@ class Scope:
     signal: str
     window: GalleryWindow
     ratings: tuple[str, ...]
+    projection: str = field(default="", compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,7 @@ class Plan:
     partial: bool
     indicators: dict[int, dict[str, object]]
     counts: dict[PlanView, GalleryCounts | None]
+    provisional: bool = False
 
 
 class Context:
@@ -487,7 +490,7 @@ class Recommendations:
         self.job_cancel: threading.Event | None = None
         self.in_progress: Scope | None = None
         self.failed: Scope | None = None
-        self.plan: Plan | None = None
+        self.plans: OrderedDict[str, Plan] = OrderedDict()
         self.retry_at = 0.0
         self.worker: threading.Thread | None = None
         self.tag_progress: tuple[Scope, TagCoverage] | None = None
@@ -520,14 +523,114 @@ class Recommendations:
         with self.lock:
             if self.in_progress and self.in_progress.owner == owner and self.job_cancel is not None:
                 self.job_cancel.set()
-            if self.plan is not None and self.plan.scope.owner == owner:
-                self.plan = None
+            for token, plan in tuple(self.plans.items()):
+                if plan.scope.owner == owner:
+                    del self.plans[token]
             if self.failed is not None and self.failed.owner == owner:
                 self.failed = None
             if self.tag_progress is not None and self.tag_progress[0].owner == owner:
                 self.tag_progress = None
         if self.tags is not None:
             self.tags.erase(owner)
+
+    def prepare_preview(
+        self,
+        scope: Scope,
+        snapshot: SocialSnapshot,
+        owner_name: str | None,
+        seen: frozenset[str],
+    ) -> None:
+        """Publish a stable local fallback without fetching any provider evidence."""
+        if snapshot.owner != scope.owner or snapshot.generation != scope.signal:
+            return
+        with self.lock:
+            if self._owned_plan(scope, "for-you", None) is not None:
+                return
+        covers = self.archive.covers(scope.window, scope.ratings)
+        if not covers:
+            return
+        profiles = {}
+        ids = tuple(dict.fromkeys(row.author for row in covers if row.author is not None))
+        for start in range(0, len(ids), MAX_WIRE_COVERS):
+            profiles.update(self.counts.lookup(scope.owner, ids[start : start + MAX_WIRE_COVERS]))
+        now = self.counts.clock()
+        by_id = {row.artwork: row for row in covers}
+        ordered = order_for_you(
+            [
+                Candidate(
+                    row.key,
+                    row.artwork,
+                    row.works,
+                    row.quality,
+                    followers=profile.count
+                    if row.author is not None
+                    and (profile := profiles.get(row.author)) is not None
+                    and profile.fresh(now)
+                    else None,
+                    reacted=snapshot.reaction_counts.get(
+                        row.author, int(row.author in snapshot.reacted)
+                    )
+                    if row.author is not None
+                    else int(row.key in snapshot.names),
+                    followed=row.author in snapshot.followed,
+                    own=row.author == scope.owner
+                    or (
+                        row.author is None
+                        and owner_name is not None
+                        and row.key == owner_name.casefold()
+                    ),
+                    seen=row.key in seen,
+                )
+                for row in covers
+            ],
+        )
+        preview = Plan(
+            scope,
+            uuid.uuid4().hex,
+            self.clock() + PAGE_TTL,
+            tuple(by_id[row.artwork] for row in ordered),
+            (),
+            True,
+            {},
+            {
+                "for-you": self.archive.summary(
+                    scope.window, scope.ratings, frozenset(row.key for row in ordered)
+                ),
+                "emerging": None,
+            },
+            provisional=True,
+        )
+        with self.lock:
+            if not self.stop.is_set() and self._owned_plan(scope, "for-you", None) is None:
+                self._publish(preview)
+
+    def _owned_plan(self, scope: Scope, view: PlanView, generation: str | None) -> Plan | None:
+        now = self.clock()
+        for token, row in tuple(self.plans.items()):
+            if row.expires <= now:
+                del self.plans[token]
+        selected = None
+        if generation is not None:
+            selected = self.plans.get(generation)
+        else:
+            rank = tuple(
+                row
+                for row in reversed(self.plans.values())
+                if row.scope == scope and (not row.provisional or view == "for-you")
+            )
+            selected = next((row for row in rank if not row.provisional), rank[0] if rank else None)
+        if (
+            selected is None
+            or selected.scope != scope
+            or (selected.provisional and view != "for-you")
+        ):
+            return None
+        return selected
+
+    def _publish(self, plan: Plan) -> None:
+        self.plans[plan.generation] = plan
+        while len(self.plans) > MAX_PLANS:
+            self.plans.popitem(last=False)
 
     def _prepare(
         self,
@@ -598,7 +701,7 @@ class Recommendations:
                 raise SocialError("account-unavailable")
             with self.lock:
                 if not cancel.is_set():
-                    self.plan = draft
+                    self._publish(draft)
                     if self.tag_progress is not None and self.tag_progress[1]["pending"]:
                         delay = 0.0
         except (SocialError, OSError, ValueError, sqlite3.Error) as error:
@@ -613,35 +716,46 @@ class Recommendations:
                 self.in_progress = None
                 self.job_cancel = None
 
+    def _status(self, scope: Scope, plan: Plan | None) -> dict[str, object]:
+        provisional = plan is not None and plan.provisional
+        failed = self.failed == scope
+        state: dict[str, object] = {
+            "generation": plan.generation if plan else None,
+            "ready": plan is not None and not provisional,
+            "provisional": provisional,
+            "refreshing": self.in_progress == scope,
+            "busy": self.in_progress is not None and self.in_progress != scope,
+            "failed": failed,
+            "partial": plan.partial if plan else False,
+            "retryAfter": max(0, math.ceil(self.retry_at - self.clock())) if failed else 0,
+        }
+        if self.tag_progress is not None and self.tag_progress[0] == scope:
+            state["tagCoverage"] = self.tag_progress[1]
+        return state
+
+    def status(self, scope: Scope, view: PlanView) -> dict[str, object]:
+        with self.lock:
+            return self._status(scope, self._owned_plan(scope, view, None))
+
     def read(
         self, scope: Scope, view: PlanView, offset: int, generation: str | None, media: bool
     ) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
         with self.lock:
-            plan = self.plan
-            if plan is not None and (plan.scope != scope or plan.expires <= self.clock()):
-                plan = None
-            token = plan.generation if plan else None
-            if (offset or generation is not None) and (token is None or generation != token):
+            plan = self._owned_plan(scope, view, generation)
+            if (offset or generation is not None) and (
+                plan is None or generation != plan.generation
+            ):
                 raise RecommendationOutdated("Recommendation selection expired.")
-            state: dict[str, object] = {
-                "generation": token,
-                "ready": plan is not None,
-                "refreshing": self.in_progress == scope,
-                "busy": self.in_progress is not None and self.in_progress != scope,
-                "failed": self.failed == scope,
-                "partial": plan.partial if plan else False,
-                "counts": plan.counts[view] if plan else None,
-                "retryAfter": max(0, math.ceil(self.retry_at - self.clock()))
-                if self.failed == scope
-                else 0,
-            }
-            if self.tag_progress is not None and self.tag_progress[0] == scope:
-                state["tagCoverage"] = self.tag_progress[1]
+            state = self._status(scope, plan)
+            state["counts"] = plan.counts[view] if plan else None
             if plan is None:
                 return [], False, state
             rows = plan.emerging if view == "emerging" else plan.for_you
             page = rows[offset : offset + PAGE_SIZE]
         visible = self.archive.visible_covers(scope.window, scope.ratings, page)
+        state["countsAtStart"] = scope.projection != plan.scope.projection or len(visible) != len(
+            page
+        )
         return (
             [
                 {

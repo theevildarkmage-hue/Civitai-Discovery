@@ -72,6 +72,7 @@ type GateStatus = {
 type RecommendationStatus = {
   generation: string | null;
   ready: boolean;
+  provisional?: boolean;
   refreshing: boolean;
   busy: boolean;
   failed: boolean;
@@ -422,6 +423,8 @@ export function renderGallery(
   let displayedSignals: string | null = null;
   let poll: number | undefined;
   let recommendationPoll: number | undefined;
+  let recommendationRead: AbortController | undefined;
+  let displayedRecommendation: string | null = null;
   let tagPoll: number | undefined;
   let activeWindow: GalleryWindow | undefined;
   let restoringSelection: AbortController | undefined;
@@ -604,6 +607,8 @@ export function renderGallery(
       build?.dispose();
       restoringSelection?.abort();
       initialPage?.abort();
+      recommendationRead?.abort();
+      window.clearTimeout(recommendationPoll);
       stopAppending?.();
       stopSeen?.(true);
       releaseLayout?.();
@@ -652,7 +657,9 @@ export function renderGallery(
             ? current.partial
               ? "Some signals could not be matched. Emerging includes only verified follower counts."
               : "Recommendations are ready for this window."
-            : "Prepare this window using your reactions, recent work, and public creator details.";
+            : current.provisional
+              ? "Showing a preliminary order based on your saved activity. Prepare recommendations to match artwork tags."
+              : "Prepare this window using your reactions, recent work, and public creator details.";
     if (wait)
       recommendationInfo.textContent += ` Retry will be available in about ${wait} seconds.`;
     if (current.refreshing || current.busy || wait) {
@@ -663,17 +670,71 @@ export function renderGallery(
             !section.closest("[hidden]") &&
             isRecommendation(openView())
           ) {
-            void load(
-              selected.day,
-              selected.segment,
-              0,
-              undefined,
-              selected.selectedModels,
-            );
+            void checkRecommendation(selected);
           }
         },
         wait ? 1000 * wait + 250 : 1400,
       );
+    }
+  }
+
+  async function checkRecommendation(selected: GalleryWindow): Promise<void> {
+    const view = openView();
+    if (
+      !isRecommendation(view) ||
+      activeWindow !== selected ||
+      !section.isConnected ||
+      section.closest("[hidden]")
+    )
+      return;
+    window.clearTimeout(recommendationPoll);
+    recommendationRead?.abort();
+    const read = new AbortController();
+    recommendationRead = read;
+    const version = generation;
+    const query = new URLSearchParams({ app_id: app, view });
+    appendGalleryWindow(query, selected);
+    try {
+      const next = await request<RecommendationStatus>(
+        `/api/app-gallery-recommendation?${query}`,
+        undefined,
+        { signal: read.signal },
+      );
+      if (
+        read.signal.aborted ||
+        version !== generation ||
+        activeWindow !== selected ||
+        !section.isConnected
+      )
+        return;
+      if (
+        next.ready &&
+        next.generation &&
+        next.generation !== displayedRecommendation
+      ) {
+        await load(
+          selected.day,
+          selected.segment,
+          0,
+          next.generation,
+          selected.selectedModels,
+        );
+      } else updateRecommendation(next, selected);
+    } catch {
+      if (
+        !read.signal.aborted &&
+        version === generation &&
+        section.isConnected
+      ) {
+        recommendationInfo.textContent =
+          "Preparation status is temporarily unavailable. The current gallery is unchanged.";
+        recommendationPoll = window.setTimeout(
+          () => void checkRecommendation(selected),
+          4_000,
+        );
+      }
+    } finally {
+      if (recommendationRead === read) recommendationRead = undefined;
     }
   }
 
@@ -695,13 +756,7 @@ export function renderGallery(
         isRecommendation(openView()) &&
         activeWindow === selected
       ) {
-        await load(
-          selected.day,
-          selected.segment,
-          0,
-          undefined,
-          selected.selectedModels,
-        );
+        await checkRecommendation(selected);
       }
     } catch {
       if (section.isConnected && activeWindow === selected) {
@@ -732,6 +787,7 @@ export function renderGallery(
     const previousWindow = activeWindow;
     window.clearTimeout(poll);
     window.clearTimeout(recommendationPoll);
+    recommendationRead?.abort();
     window.clearTimeout(tagPoll);
     contentControls.hidden = true;
     recommendations.hidden = true;
@@ -903,6 +959,7 @@ export function renderGallery(
         updatePersonal(data.personal);
       }
       if (data.content) updateContent(data.content, selected);
+      displayedRecommendation = data.recommendation?.generation ?? null;
       if (data.recommendation)
         updateRecommendation(data.recommendation, selected);
       const coverage = {
@@ -912,7 +969,9 @@ export function renderGallery(
       }[data.coverage];
       status.textContent =
         data.personal?.state === "missing" ||
-        (isRecommendation(view) && !data.recommendation?.ready)
+        (isRecommendation(view) &&
+          !data.recommendation?.ready &&
+          !data.recommendation?.provisional)
           ? ""
           : data.cards.length
             ? `Artists ${data.offset + 1}–${data.offset + data.cards.length}. ${coverage}`
@@ -933,7 +992,9 @@ export function renderGallery(
             !counts.pendingPolicy &&
             !counts.preferenceHidden) ||
           data.personal?.state === "missing" ||
-          (isRecommendation(view) && !data.recommendation?.ready)
+          (isRecommendation(view) &&
+            !data.recommendation?.ready &&
+            !data.recommendation?.provisional)
         )
           return;
         const showing = cards.children.length;

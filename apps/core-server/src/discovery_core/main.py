@@ -935,7 +935,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid gallery window.") from None
 
-    @app.put("/api/app-gallery-recommendation")
+    @app.api_route("/api/app-gallery-recommendation", methods=["GET", "PUT"])
     def prepare_app_gallery(
         request: Request,
         app_id: str,
@@ -944,14 +944,19 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         segment: Segment = "all",
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
-    ) -> dict[str, bool]:
+    ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Recommendations are unavailable.")
         try:
+            window = GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+            if request.method == "GET":
+                return registry.recommendation_status(
+                    app_id, window, view, request.state.discovery_viewer
+                )
             registry.prepare_gallery(
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                window,
                 view,
                 request.state.discovery_viewer,
             )

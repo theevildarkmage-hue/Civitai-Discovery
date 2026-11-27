@@ -219,6 +219,8 @@ Run the [bounded verifier](docs/operations/verification.md) for each gate. Recor
 
 Replay recommendation preparation after a typed missing target, known-empty result, service failure, and a local restart. Only committed, owner-scoped evidence should be reused. For HTTPS sharing, test copy and fallback selection, then reopen without sharing a sign-in session. Keep a real LAN deployment separate from the isolated browser case. See ADR-0034 and parity rows R08 and A06.
 
+Exercise the preliminary For You view before any preparation request. While a provider read is held, verify that scoped status polling does not rebuild the cards or reread their decoration. When progress completes, confirm the exact representative, position, explanation and no repeat across the next page. Current authorization must still be checked at each read. See ADR-0035 and parity row R06.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

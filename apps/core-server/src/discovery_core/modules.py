@@ -51,7 +51,7 @@ from .profile_summary import (
 )
 from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
 from .social_gateway import SocialError
-from .social_snapshots import SocialSnapshots
+from .social_snapshots import SocialSnapshot, SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
 from .time_machine import HistoryCreatorUnavailable
 from .time_machine_jobs import TimeMachineJobs
@@ -280,6 +280,16 @@ class ModuleRegistry:
     def _scoped_window(self, window: GalleryWindow, viewer: SessionState | None) -> GalleryWindow:
         audience, key = self._audience(viewer)
         return replace(window, audience=audience, policy_key=key)
+
+    @staticmethod
+    def _ranking_window(window: GalleryWindow) -> GalleryWindow:
+        audience = window.audience
+        if audience is None:
+            return window
+        # Pin the declared policy, not the incidental arrival of tag evidence.
+        # Every later read still uses the freshly verified audience.
+        revision = audience.rules.generation if audience.rules else None
+        return replace(window, policy_key=repr((revision, audience.switches, audience.required)))
 
     def _gallery_volume_limit(self) -> int | None:
         core = self.settings.read().core
@@ -1081,34 +1091,64 @@ class ModuleRegistry:
             social.begin(owner, allowed)
             return social.read(owner)[1]
 
-    def prepare_gallery(
-        self, app: str, window: GalleryWindow, view: PlanView, viewer: SessionState
-    ) -> None:
+    def _ranking_context(
+        self,
+        app: str,
+        window: GalleryWindow,
+        view: PlanView,
+        viewer: SessionState,
+        *,
+        preparing: bool = False,
+    ) -> tuple[Recommendations, SocialSnapshots, SocialSnapshot, Scope]:
+        gallery, _ = self._gallery_for(app)
+        social = self._personal_for(app, view)
+        service = self.recommendations
         owner = viewer.owner_id
-        if not viewer.authenticated or owner is None:
+        if (
+            owner is None
+            or not viewer.authenticated
+            or service is None
+            or "gallery.recommend" not in self.packages[app].permissions
+        ):
             raise ModuleUnavailable("Recommendations are unavailable.")
-        with self.lock:
-            gallery, _ = self._gallery_for(app)
-            social = self._personal_for(app, view)
-            service = self.recommendations
-            if service is None or "gallery.recommend" not in self.packages[app].permissions:
-                raise ModuleUnavailable("Recommendations are unavailable.")
-            snap, status = social.read(owner)
-            if snap is None or status["refreshing"]:
-                raise ModuleUnavailable("Finish importing your follows and reactions first.")
-            ratings = self.settings.read().core.preview_ratings
-            window = replace(
-                self._scoped_window(window, viewer), volume_limit=self._gallery_volume_limit()
-            )
-            resolved = gallery.popular(window, ratings, 0, False, metadata_only=True)
-            scope = Scope(
+        snap, status = social.read(owner)
+        if snap is None or (preparing and status["refreshing"]):
+            raise ModuleUnavailable("Finish importing your follows and reactions first.")
+        ratings = self.settings.read().core.preview_ratings
+        window = replace(
+            self._scoped_window(window, viewer), volume_limit=self._gallery_volume_limit()
+        )
+        resolved = window.resolved(gallery.popular(window, ratings, 0, False, metadata_only=True))
+        return (
+            service,
+            social,
+            snap,
+            Scope(
                 app,
                 self._approval(self.packages[app]),
                 owner,
                 snap.generation,
-                window.resolved(resolved),
+                self._ranking_window(resolved),
                 tuple(ratings),
+                projection=window.policy_key,
+            ),
+        )
+
+    def recommendation_status(
+        self, app: str, window: GalleryWindow, view: PlanView, viewer: SessionState
+    ) -> dict[str, object]:
+        with self.lock:
+            service, _, _, scope = self._ranking_context(app, window, view, viewer)
+            return service.status(scope, view)
+
+    def prepare_gallery(
+        self, app: str, window: GalleryWindow, view: PlanView, viewer: SessionState
+    ) -> None:
+        with self.lock:
+            service, social, snap, scope = self._ranking_context(
+                app, window, view, viewer, preparing=True
             )
+            owner = scope.owner
 
             def allowed() -> bool:
                 with self.lock:
@@ -1117,7 +1157,7 @@ class ModuleRegistry:
                             self._personal_for(app, view) is social
                             and self._approval(self.packages[app]) == scope.approval
                             and self.settings.read().core.preview_ratings == scope.ratings
-                            and self._audience(viewer)[1] == scope.window.policy_key
+                            and self._audience(viewer)[1] == scope.projection
                             and self._gallery_volume_limit() == scope.window.volume_limit
                             and social.read(owner)[1]["generation"] == scope.signal
                             and not social.read(owner)[1]["refreshing"]
@@ -1293,16 +1333,27 @@ class ModuleRegistry:
                     self._approval(self.packages[app]),
                     viewer.owner_id,
                     snap.generation,
-                    window.resolved(result),
+                    self._ranking_window(window.resolved(result)),
                     tuple(ratings),
+                    projection=window.policy_key,
                 )
                 try:
+                    if view == "for-you" and not offset and generation is None:
+                        service.prepare_preview(
+                            scope,
+                            snap,
+                            viewer.owner_name,
+                            self._seen_set(app, viewer, scope.window.day)
+                            if scope.window.day is not None
+                            else frozenset(),
+                        )
                     cards, has_next, recommendation = service.read(
                         scope, view, offset, generation, media
                     )
                 except RecommendationOutdated as error:
                     raise GalleryOutdated("Prepared recommendations changed.") from error
                 counts = recommendation.pop("counts")
+                counts_at_start = recommendation.pop("countsAtStart", False)
                 return self._decorate_gallery(
                     app,
                     viewer,
@@ -1316,6 +1367,7 @@ class ModuleRegistry:
                         "personal": status,
                         "recommendation": recommendation,
                         "counts": counts,
+                        "countsAtStart": counts_at_start,
                         "content": content,
                     },
                 )
