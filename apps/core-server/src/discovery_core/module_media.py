@@ -18,6 +18,11 @@ REQUEST_RANGE = re.compile(r"bytes=(\d{1,9})-(\d{0,9})", re.ASCII)
 CONTENT_RANGE = re.compile(r"bytes (\d{1,9})-(\d{1,9})/(\d{1,9})", re.ASCII)
 IMAGES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"}
 VIDEOS = {"video/mp4", "video/webm"}
+ORIGINAL_PHOTO = re.compile(
+    r"(https://image\.civitai\.com/[\w-]{1,160}/[\w-]{1,160})/original=true/"
+    r"([\w.-]{1,500}\.(?:jpg|jpeg|png|webp|avif|gif))",
+    re.ASCII | re.IGNORECASE,
+)
 
 
 class MediaError(RuntimeError):
@@ -32,6 +37,15 @@ class MediaResult:
     mime: str
     body: bytes
     range: str | None
+
+
+def generated_photo_cover(source: str) -> str | None:
+    """Derive the v3 photo variant only from a stored, validated original."""
+    if approved_preview(source) != source:
+        return None
+    if match := ORIGINAL_PHOTO.fullmatch(source):
+        return approved_preview(f"{match[1]}/width=768/{match[2]}")
+    return None
 
 
 def media_signature(mime: str, data: bytes) -> bool:

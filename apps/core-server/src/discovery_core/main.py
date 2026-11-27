@@ -41,7 +41,7 @@ from .identity_http import (
     make_offline_enrollment_preview,
 )
 from .module_contracts import ModuleCommand, PersonalView
-from .module_media import MediaError, MediaRelay
+from .module_media import MediaError, MediaRelay, MediaResult, generated_photo_cover
 from .modules import GalleryOutdated, ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
 from .package_format import PackageError
@@ -798,11 +798,32 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             ranges = request.headers.getlist("range")
             if len(ranges) > 1:
                 raise MediaError(416)
-            asset = await run_in_threadpool(
-                relay.read, app_id, *source, ranges[0] if ranges else None, cover
-            )
+
+            async def load_media(address: str) -> MediaResult:
+                return await run_in_threadpool(
+                    relay.read, app_id, address, source[1], ranges[0] if ranges else None, cover
+                )
+
+            preview = generated_photo_cover(source[0]) if cover and source[1] == "image" else None
+            try:
+                asset = await load_media(preview or source[0])
+            except MediaError as error:
+                if preview is None or error.status not in (404, 415):
+                    raise
+                fresh = await session(request)
+                if (
+                    not fresh.authenticated
+                    or fresh.owner_id != request.state.discovery_viewer.owner_id
+                    or await locate(fresh) != source
+                ):
+                    raise ModuleUnavailable("App media is unavailable.") from None
+                asset = await load_media(source[0])
             viewer = await session(request)
-            if not viewer.authenticated or await locate(viewer) != source:
+            if (
+                not viewer.authenticated
+                or viewer.owner_id != request.state.discovery_viewer.owner_id
+                or await locate(viewer) != source
+            ):
                 raise ModuleUnavailable("App media is unavailable.")
         except ModuleUnavailable, CommunityError:
             raise HTTPException(status_code=404, detail="App media is unavailable.") from None

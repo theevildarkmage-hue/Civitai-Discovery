@@ -7,11 +7,37 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.main import LocalServices
-from discovery_core.module_media import MAX_COVER, MAX_FULL, MAX_RANGE, MediaError, MediaRelay
+from discovery_core.module_media import (
+    MAX_COVER,
+    MAX_FULL,
+    MAX_RANGE,
+    MediaError,
+    MediaRelay,
+    generated_photo_cover,
+)
 from discovery_core.modules import ModuleRegistry
 
 URL = "https://image.civitai.com/synthetic/sample.webm"
 BODY = b"\x1a\x45\xdf\xa3" + b"fixture"
+
+
+def test_generated_photo_preserves_canonical_identity_and_never_reinterprets_ambiguous_paths() -> (
+    None
+):
+    root = "https://image.civitai.com/fixture/object_123"
+    assert generated_photo_cover(root + "/original=true/photo-name.PNG") == (
+        root + "/width=768/photo-name.PNG"
+    )
+    for source in (
+        root + "/width=450/photo.png",
+        root + "/original=true/video.webm",
+        root + "/original=true/photo.png?token=opaque",
+        root + "/original=true/%2e%2e%2Fimage.png",
+        root + "/./original=true/photo.png",
+        root.replace("image.civitai.com", "image.civitai.com.example.invalid")
+        + "/original=true/photo.png",
+    ):
+        assert generated_photo_cover(source) is None
 
 
 def test_media_range_checks_and_no_credentials() -> None:

@@ -199,6 +199,8 @@ export function watchArtworkCovers(
         "load",
         () => {
           image.dataset.loaded = "true";
+          if (image.isConnected)
+            frame.dispatchEvent(new Event("discovery-cover-loaded"));
           done();
         },
         { once: true },
@@ -206,7 +208,18 @@ export function watchArtworkCovers(
       image.addEventListener(
         "error",
         () => {
+          const failed = image.isConnected;
           image.remove();
+          if (failed && !disposed)
+            frame.dispatchEvent(
+              new CustomEvent("discovery-cover-failed", {
+                detail: () => {
+                  if (disposed || !frame.isConnected) return;
+                  sources.set(frame, url);
+                  observer.observe(frame);
+                },
+              }),
+            );
           done();
         },
         { once: true },
@@ -435,8 +448,69 @@ export function renderArtworkCard(
     if (Number.isInteger(index) && index >= 1 && index <= card.works)
       void move(index);
   });
+  let retryCover: (() => void) | undefined;
+  const retryPreview = deckButton(
+    "Retry preview",
+    "Retry preview",
+    "artist-cover-retry",
+    () => {
+      const again = retryCover;
+      if (!again) return;
+      retryCover = undefined;
+      retryPreview.setAttribute("aria-disabled", "true");
+      retryPreview.setAttribute("aria-label", "Retrying preview");
+      retryPreview.textContent = "Retrying preview…";
+      again();
+    },
+  );
+  retryPreview.hidden = true;
+  function offerRetry(again: () => void): void {
+    retryCover = again;
+    retryPreview.textContent = "Preview unavailable. Retry";
+    retryPreview.setAttribute("aria-label", "Retry preview");
+    retryPreview.removeAttribute("aria-disabled");
+    retryPreview.hidden = false;
+  }
+  function clearCoverRetry(restore = false): void {
+    if (restore && document.activeElement === retryPreview) action.focus();
+    retryCover = undefined;
+    retryPreview.hidden = true;
+  }
+  preview.addEventListener("discovery-cover-failed", (event) => {
+    if (event instanceof CustomEvent && typeof event.detail === "function")
+      offerRetry(event.detail);
+  });
+  preview.addEventListener("discovery-cover-loaded", () =>
+    clearCoverRetry(true),
+  );
+  function loadMovedPreview(src: string): void {
+    const image = element("img");
+    const artwork = displayed.id;
+    image.alt = "";
+    image.addEventListener(
+      "load",
+      () => {
+        if (!image.isConnected || displayed.id !== artwork) return;
+        image.dataset.loaded = "true";
+        clearCoverRetry(true);
+      },
+      { once: true },
+    );
+    image.addEventListener(
+      "error",
+      () => {
+        const current = image.isConnected && displayed.id === artwork;
+        image.remove();
+        if (current) offerRetry(() => loadMovedPreview(src));
+      },
+      { once: true },
+    );
+    preview.append(image);
+    image.src = src;
+  }
   let moving = false;
   function paint(initial = false) {
+    clearCoverRetry();
     const evidence = displayed.id === card.id ? card.indicator : undefined;
     kind.toggleAttribute("data-recommendation", !!evidence);
     kind.textContent =
@@ -481,22 +555,7 @@ export function renderArtworkCard(
       const src = localMedia(options.media?.(displayed.id, true));
       if (!src) return;
       if (initial) sources.set(preview, src);
-      else {
-        const image = element("img");
-        image.alt = "";
-        image.addEventListener(
-          "load",
-          () => {
-            image.dataset.loaded = "true";
-          },
-          { once: true },
-        );
-        image.addEventListener("error", () => image.remove(), {
-          once: true,
-        });
-        preview.append(image);
-        image.src = src;
-      }
+      else loadMovedPreview(src);
     }
   }
   function paintReactions() {
@@ -574,7 +633,7 @@ export function renderArtworkCard(
     }
   }
   action.addEventListener("click", openCurrent);
-  stage.append(action, older, newer, play, follow, error);
+  stage.append(action, older, newer, play, follow, error, retryPreview);
   if (options.menu?.length) {
     const menu = element("details");
     menu.className = "artist-menu";
