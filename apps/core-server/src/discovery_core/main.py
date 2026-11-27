@@ -42,6 +42,10 @@ from .community import PRESENTATION_CAP, Community, CommunityCommand, NoticeMedi
 from .community_wire import CommunityArtwork, CommunityError, CommunityWire
 from .comparison_baseline import ComparisonBaseline
 from .content_mirror import ContentMirror
+from .core_release import CoreReleaseError
+from .core_update_config import configured_updates
+from .core_update_stage import InstallIdentity
+from .core_updates import CoreUpdates
 from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
 from .follower_counts import FollowerCounts
@@ -62,6 +66,7 @@ from .identity_http import (
 )
 from .legacy_archive_source import LegacySourceError
 from .legacy_migration import LegacyCommand, LegacyConflict
+from .managed_readiness import ReadyServer, managed_build
 from .media_availability import MediaScope
 from .module_contracts import ModuleCommand, PersonalView
 from .module_media import (
@@ -100,6 +105,7 @@ from .vault import VaultError
 WEB = Path(__file__).with_name("web")
 PRIVATE_ROUTES = (
     "/api/local-shutdown",
+    "/api/core-update",
     "/api/network-sharing",
     "/api/account/avatar",
     "/api/settings",
@@ -222,6 +228,8 @@ class LocalServices:
     account_avatar: AccountAvatar | None = None
     settings_recovery: bool = False
     close_server: Callable[[], None] | None = None
+    managed_build: InstallIdentity | None = None
+    core_updates: CoreUpdates | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -392,6 +400,11 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         }
         if services.settings_recovery:
             result["settingsRecovery"] = True
+        if services.managed_build is not None:
+            result["build"] = {
+                "version": services.managed_build.version,
+                "channel": services.managed_build.channel,
+            }
         if current.authenticated and current.owner_id is not None:
             # Browser-local preference namespace, not an authentication capability.
             result["readingScope"] = session_reading_scope(current.owner_id)
@@ -405,6 +418,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 and not services.settings_recovery
             ):
                 result["canCloseLocalApp"] = True
+                result["canUpdateCore"] = services.core_updates is not None
         return result
 
     @app.put("/api/local-shutdown")
@@ -423,6 +437,62 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except ValidationError:
             raise HTTPException(status_code=422, detail="Confirm before closing.") from None
         return JSONResponse({"closing": True}, background=BackgroundTask(handler))
+
+    def installation_updates(request: Request) -> CoreUpdates:
+        viewer: SessionState = request.state.discovery_viewer
+        updater = services.core_updates
+        if (
+            updater is None
+            or services.close_server is None
+            or services.network.mode != "loopback"
+            or viewer.owner_id is None
+            or services.settings_recovery
+        ):
+            raise HTTPException(
+                status_code=404, detail="Managed application updates are unavailable."
+            )
+        return updater
+
+    @app.get("/api/core-update")
+    async def core_update_status(request: Request) -> dict[str, object]:
+        updater = installation_updates(request)
+        try:
+            return await run_in_threadpool(updater.status)
+        except CoreReleaseError:
+            raise HTTPException(
+                status_code=503, detail="The local release state is unavailable."
+            ) from None
+
+    @app.put("/api/core-update")
+    async def core_update_action(request: Request) -> Response:
+        updater = installation_updates(request)
+        try:
+            change = CoreUpdateAction.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(
+                status_code=422, detail="Choose an application update action."
+            ) from None
+        try:
+            if change.action == "apply":
+                if change.confirmation != "restart-and-apply" or services.close_server is None:
+                    raise CoreReleaseError("install-confirmation")
+                await run_in_threadpool(updater.apply)
+                return JSONResponse(
+                    {"restarting": True}, background=BackgroundTask(services.close_server)
+                )
+            if change.confirmation is not None:
+                raise CoreReleaseError("install-confirmation")
+            if change.action == "check":
+                started = await run_in_threadpool(updater.check, explicit=True)
+            else:
+                started = await run_in_threadpool(updater.stage)
+            if not started:
+                raise CoreReleaseError("install-unavailable")
+            return JSONResponse({"started": True}, status_code=202)
+        except OSError, CoreReleaseError:
+            raise HTTPException(
+                status_code=409, detail="That application update action is unavailable."
+            ) from None
 
     @app.get("/api/account/avatar")
     async def account_avatar(request: Request) -> Response:
@@ -1889,6 +1959,12 @@ class LocalShutdown(BaseModel):
     confirmation: Literal["close-local-app"]
 
 
+class CoreUpdateAction(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    action: Literal["check", "download", "apply"]
+    confirmation: Literal["restart-and-apply"] | None = None
+
+
 def build_local_server(
     services: LocalServices,
     port: int,
@@ -1913,18 +1989,19 @@ def build_local_server(
         ssl_certfile=cert,
         ssl_keyfile=key,
     )
-    server: uvicorn.Server
+    server: ReadyServer
     if windows_tray and sys.platform == "win32" and services.close_server is close:
         from .windows_tray import TrayServer
 
         server = TrayServer(config, f"http://127.0.0.1:{port}")
     else:
-        server = uvicorn.Server(config)
+        server = ReadyServer(config)
+    server.recovery_only = services.settings_recovery
     return server
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".civitai-discovery")
     parser.add_argument(
         "--legacy-archive",
@@ -2007,16 +2084,17 @@ def main() -> None:
         except ValueError as error:
             parser.error(str(error))
         services = LocalServices.from_root(args.data_dir, network)
+        build = managed_build()
+        updates = configured_updates(
+            args.data_dir,
+            services.settings,
+            build if network.mode == "loopback" and not startup.recovery else None,
+        )
+        services = replace(services, managed_build=build, core_updates=updates)
         if startup.recovery:
             # Do not initialize OAuth, archives, modules or background jobs when
             # there is no usable saved policy. The damaged file stays untouched.
-            uvicorn.run(
-                create_app(replace(services, settings_recovery=True)),
-                host=network.bind_host,
-                port=port,
-                proxy_headers=False,
-                access_log=False,
-            )
+            build_local_server(replace(services, settings_recovery=True), port).run()
             return
         browser = None
         if args.oauth_development_offline or args.discovery_edge:
@@ -2184,6 +2262,7 @@ def main() -> None:
             content.lifecycle(),
             history.lifecycle(),
             profile.lifecycle(),
+            updates.running() if updates is not None else nullcontext(),
         ):
             build_local_server(
                 services, port, cert=args.tls_cert, key=args.tls_key, windows_tray=args.windows_tray

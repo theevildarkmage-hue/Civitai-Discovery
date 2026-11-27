@@ -8,7 +8,8 @@ import tempfile
 import time
 import zipfile
 import zlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 
@@ -192,6 +193,26 @@ def _extract(
                 local.chmod(0o700 if executable else 0o600)
 
 
+def _copy_verified(
+    target: Path, asset: CoreAsset, blocks: Iterable[bytes], deadline: float
+) -> None:
+    digest = hashlib.sha256()
+    count = 0
+    with target.open("xb") as output:
+        for block in blocks:
+            if time.monotonic() >= deadline:
+                raise CoreReleaseError("package-time")
+            count += len(block)
+            if count > asset.size:
+                raise CoreReleaseError("package-size")
+            digest.update(block)
+            output.write(block)
+    if count != asset.size:
+        raise CoreReleaseError("package-size")
+    if digest.hexdigest() != asset.sha256:
+        raise CoreReleaseError("package-digest")
+
+
 def stage_release(
     directory: Path, release: CoreRelease, asset: CoreAsset, blocks: Iterable[bytes]
 ) -> Path:
@@ -209,23 +230,39 @@ def stage_release(
             work = Path(temporary) / "verified"
             work.mkdir(mode=0o700)
             downloaded = work / "release.zip"
-            digest = hashlib.sha256()
-            count = 0
-            with downloaded.open("xb") as output:
-                for block in blocks:
-                    if time.monotonic() >= deadline:
-                        raise CoreReleaseError("package-time")
-                    count += len(block)
-                    if count > asset.size:
-                        raise CoreReleaseError("package-size")
-                    digest.update(block)
-                    output.write(block)
-            if count != asset.size:
-                raise CoreReleaseError("package-size")
-            if digest.hexdigest() != asset.sha256:
-                raise CoreReleaseError("package-digest")
+            _copy_verified(downloaded, asset, blocks, deadline)
             _extract(downloaded, work / "tree", release, asset.platform, deadline)
             work.rename(ready)
         return ready
+    except OSError, zipfile.BadZipFile, RuntimeError, ValidationError, zlib.error:
+        raise CoreReleaseError("package-staging") from None
+
+
+@contextmanager
+def runtime_image(install: Path, release: CoreRelease, asset: CoreAsset) -> Iterator[Path]:
+    """Launch only from a fresh projection of the signed bytes, not an edited staged tree."""
+    versions = install / "versions"
+    approved = versions / asset.sha256
+    stored = approved / "release.zip"
+    scratch = install / "runtime-scratch"
+    if asset not in release.assets or any(
+        path.is_symlink() or path.is_junction() for path in (versions, approved, stored, scratch)
+    ):
+        raise CoreReleaseError("package-staging")
+    try:
+        if not stat.S_ISREG(stored.lstat().st_mode):
+            raise CoreReleaseError("package-staging")
+        scratch.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="boot-", dir=scratch) as temporary:
+            work = Path(temporary)
+            snapshot = work / "release.zip"
+            tree = work / "tree"
+            deadline = time.monotonic() + STAGE_SECONDS
+            with stored.open("rb") as source:
+                _copy_verified(snapshot, asset, iter(lambda: source.read(BLOCK), b""), deadline)
+            _extract(snapshot, tree, release, asset.platform, deadline)
+            snapshot.unlink()
+            executable = "discovery.exe" if asset.platform == "windows-x64" else "discovery"
+            yield tree / "runtime" / executable
     except OSError, zipfile.BadZipFile, RuntimeError, ValidationError, zlib.error:
         raise CoreReleaseError("package-staging") from None

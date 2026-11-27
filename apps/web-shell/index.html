@@ -19,7 +19,7 @@
             height="72"
             alt="Civitai Discovery"
           />
-          <span class="version">4.0</span>
+          <span id="app-version" class="version">4.0</span>
         </div>
         <div class="topbar-actions">
           <span class="environment"
@@ -182,6 +182,30 @@
               Play sound in artwork details
             </label>
             <p class="hint">Inline gallery videos always start muted.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Application updates</legend>
+            <label>
+              <input type="checkbox" id="check-for-updates" />
+              Check for application updates automatically
+            </label>
+            <details id="core-update-panel" class="settings-network">
+              <summary>Check and install updates</summary>
+              <p data-core-status role="status"></p>
+              <p data-core-result class="hint"></p>
+              <div class="actions">
+                <button type="button" data-core-check hidden>Check now</button>
+                <button type="button" data-core-download hidden>
+                  Download update
+                </button>
+                <button type="button" data-core-apply hidden>
+                  Install update
+                </button>
+                <button type="button" data-core-reopen hidden>
+                  Reload app
+                </button>
+              </div>
+            </details>
           </fieldset>
           <fieldset>
             <legend>Daily Gallery preferences</legend>
@@ -418,7 +442,7 @@
         <p id="service-status" role="status" aria-live="polite">
           Checking connection…
         </p>
-        <p>Unofficial companion · Development build</p>
+        <p id="build-caption">Unofficial companion · Development build</p>
       </footer>
     </main>
     <dialog

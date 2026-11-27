@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from discovery_core.core_release import CoreAsset, CoreRelease, CoreReleaseError
-from discovery_core.core_update_stage import stage_release
+from discovery_core.core_update_stage import runtime_image, stage_release
 
 
 def package(
@@ -82,6 +82,28 @@ def test_signed_package_stages_only_after_exact_stream_integrity(tmp_path: Path)
     with pytest.raises(CoreReleaseError, match="package-staging"):
         stage_release(path, release, asset, (body,))
     assert list(path.iterdir()) == [staged]
+
+
+def test_boot_revalidates_exact_signed_bytes_without_trusting_the_staged_tree(
+    tmp_path: Path,
+) -> None:
+    body = package()
+    release, asset = release_for(body)
+    install = tmp_path / "install"
+    ready = stage_release(install / "versions", release, asset, (body,))
+    (ready / "tree/runtime/discovery.exe").write_bytes(b"out-of-band edit")
+    with runtime_image(install, release, asset) as executable:
+        assert executable.read_bytes() == b"test executable marker"
+        disposable = executable.parents[2]
+        assert disposable.is_dir() and executable.is_relative_to(install / "runtime-scratch")
+    assert not disposable.exists()
+    (ready / "release.zip").write_bytes(b"z" + body[1:])
+    with (
+        pytest.raises(CoreReleaseError, match="package-digest"),
+        runtime_image(install, release, asset),
+    ):
+        raise AssertionError("altered staged bytes must not become executable")
+    assert not any((install / "runtime-scratch").iterdir())
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,8 @@ from typing import Protocol
 
 import uvicorn
 
+from .managed_readiness import ReadyServer
+
 LOG = logging.getLogger("uvicorn.error")
 
 
@@ -81,7 +83,7 @@ def start_icon(url: str, request_exit: Callable[[], None]) -> RunningTray:
     return tray
 
 
-class TrayServer(uvicorn.Server):
+class TrayServer(ReadyServer):
     def __init__(self, config: uvicorn.Config, url: str) -> None:
         super().__init__(config)
         self.tray_url = url

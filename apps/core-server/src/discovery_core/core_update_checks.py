@@ -73,14 +73,17 @@ class CoreUpdateChecks:
         atomic_write(self.receipt, receipt.model_dump_json())
 
     def available(self) -> tuple[CoreRelease, CoreAsset] | None:
+        verified = self.verified()
+        return verified[1] if verified else None
+
+    def verified(self) -> tuple[bytes, tuple[CoreRelease, CoreAsset] | None] | None:
         try:
             receipt = self._read().verified
             if receipt is None:
                 return None
-            doc = verify_release_document(
-                base64.b64decode(receipt, validate=True), self.key, int(self.clock())
-            )
-            return select_upgrade(doc, self.current, self.channel, self.platform)
+            raw = base64.b64decode(receipt, validate=True)
+            doc = verify_release_document(raw, self.key, int(self.clock()))
+            return raw, select_upgrade(doc, self.current, self.channel, self.platform)
         except OSError, ValidationError, CoreReleaseError, binascii.Error:
             return None
 
