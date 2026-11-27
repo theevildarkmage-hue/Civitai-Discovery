@@ -16,6 +16,8 @@ The owned loopback launcher handles process shutdown. Settings uses the shared c
 
 Core application updates use an independently signed release contract and owned launcher, not the module catalog. Settings renders the state and asks for explicit confirmation through the shared SDK. It has no access to trust configuration, signing material, archive paths or the running child. Installed modules cannot check, stage, schedule or activate a core update. See [ADR-0049](decisions/ADR-0049-activate-core-updates-outside-the-running-app.md).
 
+Core alone opens an explicitly selected v3 profile with the existing read-only SQLite snapshot guard. Storage can confirm per-store migration through the shared SDK confirmation UI. Installed modules get ordinary viewing, settings and policy projections, never the old source or a transfer command. A browser request cannot select a path, owner or cache freshness. See [ADR-0050](decisions/ADR-0050-transfer-owned-v3-state-with-source-provenance.md).
+
 ## Shared artwork contract
 
 - `renderArtworkCard` receives typed artwork, optional stats/recommendation/creator information, and callbacks for media, navigation and detail opening. The creator presentation accepts a scoped carousel callback. The single-work presentation does not get one and does not invent an artwork count or reaction total.

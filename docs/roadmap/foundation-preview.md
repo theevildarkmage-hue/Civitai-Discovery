@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 79 |
-| Partial | 2 |
+| Passed | 80 |
+| Partial | 1 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -258,3 +258,9 @@ The two remaining partial rows are D11 and S04. S04's isolated branch `foundatio
 The post-updater complete main run is `artifacts/verification/run-0vh_rp4q` on executable `45c861e` with the native proof and row-disposition documentation committed afterward. Its canonical `--visual` comparison runs after pytest. Do not overlap it with native packager or another browser run. The S04 branch advanced to `3d20b41`. Storage implements the trusted `--legacy-profile` selection, read-only same-owner preview, explicit import confirmation, retired observer exclusion and transactional addition to the shared seen store. Static checks and the production bundle passed, but the actual Storage browser and original archive-import regression are queued after main. Read the isolated receipts, inspect both captures and fix any failures. Only the viewing flow is wired. The allowlisted settings plan is not yet applied, and the remaining v3 cache and Time Machine provenance decisions and associated recovery tests are still open.
 
 No usable connected Civitai test session was active when inspecting owned local runtime processes. D11 has current isolated browser/read-gateway evidence, not an actual provider freshness receipt. Use an authorized disposable test-account consent with the registered callback when doing the live read. Do not read an unrelated installation's vault, reuse a signed-out session, enroll against production Supabase, or persist unredacted hidden-account or tag details. Do not close D11 on fixture evidence alone.
+
+Main `45c861e` finished at 470 passing and two failing exact Settings JSON checks (`run-0vh_rp4q`). The response now includes the update-check setting. The corrected contract asserts its exact default, non-boolean rejection and persistence across restart. The implementation also retains an explicit opt-out when an older partial Settings client omits the field. All nine focused checks passed in `run-owhp2l0a`. The associated canonical visual run `run-yhmaizbw` still differed only on the dark desktop pair.
+
+S04 local migration acceptance passed after the migration candidate `ed478b7` was merged at `cccaa59`. The bounded pinned v3 seen regression passed using the base Windows interpreter so the original safety harness can match the actual child PID. `run-vf_yl5ti` passed all 14 responsive browser and migration cases. Storage preview, confirmation and source immutability were checked for same-owner preferences, reliable creator visits and eligible stale caches. Daily Gallery displayed the imported media selection and viewing preference after applying the source. The actual archive and existing destination decisions remained intact. ADR-0050 documents intentional rebuilds where v3 lacks verifiable ownership or the cache cannot convey current provider authority. The inspected captures are under `artifacts/foundation/legacy-personal/worktree/artifacts/foundation/legacy-viewing-browser`.
+
+D11 manual acceptance uses `scripts/verify_live_content_controls.py`. The loopback page asks the owner of a disposable Civitai test account to initiate a single read-only consent flow. It has no app session, Supabase client or write operations. The callback uses the pinned provider runner and normalizes the live response through core's actual mirror. It prints only boolean results, and then checks retention using an injected read failure. This is not evidence until the user approves and the process emits a completed receipt. The production app does not use this verification-only entry point.
