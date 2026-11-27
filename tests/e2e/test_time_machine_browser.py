@@ -518,6 +518,16 @@ def test_time_machine_primes_independently_and_reloads_progress(
                 page.get_by_role("button", name="Settings", exact=True).click()
 
             history_tab = page.get_by_role("navigation").get_by_role("button", name="Time Machine")
+            daily_tab = page.get_by_role("navigation").get_by_role("button", name="Daily Gallery")
+            daily_tab.click()
+            gallery_filters = page.get_by_role("button", name="Filters", exact=False)
+            gallery_filters.click()
+            daily_media = page.get_by_label("Media type")
+            daily_media.select_option("video")
+            history_tab.click()
+            expect(daily_media).to_have_count(0)
+            expect(page.get_by_label("Generation model")).to_have_count(0)
+            expect(page.get_by_role("button", name="Open artwork 4 by Aster")).to_be_visible()
             settings()
             coverage = page.get_by_role("checkbox", name="XXX", exact=True)
             coverage.check()
@@ -590,6 +600,12 @@ def test_time_machine_primes_independently_and_reloads_progress(
             assert hits == [(451, None), (452, None), (451, "advance")]
             assert 3 not in shared_views.artwork(OWNER, [2, 3, 4])
             page.screenshot(path=target / f"creator-filter-reentry-{width}.png")
+            daily_tab.click()
+            gallery_filters.click()
+            expect(daily_media).to_have_value("video")
+            daily_media.select_option("all")
+            history_tab.click()
+            expect(page.get_by_role("button", name="Open artwork 4 by Aster")).to_be_visible()
         if menus:
             blocked = page.request.get(
                 f"{app.url}/api/app-artwork-collections",

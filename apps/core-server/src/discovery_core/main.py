@@ -125,7 +125,7 @@ class SeenUpdate(BaseModel):
 
 class HistoryUpdate(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    action: Literal["prepare", "import", "seen"]
+    action: Literal["prepare", "stop", "import", "seen"]
     artworks: tuple[Annotated[int, Field(gt=0, le=2**53 - 1)], ...] = Field(
         default=(),
         max_length=MAX_MARK,
@@ -841,6 +841,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 services.media.availability.known(MediaScope(viewer.owner_id, app_id, "history"))
                 if services.media
                 else frozenset(),
+                fresh=lambda: validated_session(request),
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Time Machine is unavailable.") from None

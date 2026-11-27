@@ -43,6 +43,8 @@ type HistoryPage = {
     failed: boolean;
   };
   running: boolean;
+  stopping: boolean;
+  stopped: boolean;
   failed: boolean;
   name?: string | null;
   knownCount?: number;
@@ -53,7 +55,7 @@ type HistoryPage = {
 };
 
 type HistoryCommand = {
-  action: "prepare" | "import" | "seen";
+  action: "prepare" | "stop" | "import" | "seen";
   artworks?: number[];
 };
 type Request = <T>(
@@ -225,18 +227,26 @@ export function renderHistory(
             ),
           );
       } else {
-        status.textContent = page.running
-          ? `Preparing creator history. ${page.prepared} of ${page.followed} creators prepared.`
-          : page.failed
-            ? "Preparation did not finish. Saved history is still here."
-            : `${page.prepared} of ${page.followed} creators prepared. ${page.cards.length ? "Oldest unseen work comes first for each creator." : "No work is available under the current filters."}`;
+        status.textContent = page.stopping
+          ? "Stopping history preparation. Saved history is still here."
+          : page.running
+            ? `Preparing creator history. ${page.prepared} of ${page.followed} creators prepared.`
+            : page.stopped
+              ? `History preparation stopped. ${page.prepared} of ${page.followed} creators prepared. Saved history is still here.`
+              : page.failed
+                ? "Preparation did not finish. Saved history is still here."
+                : `${page.prepared} of ${page.followed} creators prepared. ${page.cards.length ? "Oldest unseen work comes first for each creator." : "No work is available under the current filters."}`;
         if (activeCreator !== undefined) {
           status.textContent = page.name
             ? `${page.name} / ${page.seenCount ?? 0} of ${page.knownCount ?? 0} known works seen.`
             : "No work for this creator is available under the current filters.";
           if (page.name && !page.cards.length && page.complete)
             status.textContent += " You’re caught up on this creator.";
-          if (page.running) status.textContent += " Loading more work.";
+          if (page.stopping)
+            status.textContent += " Stopping history preparation.";
+          else if (page.running) status.textContent += " Loading more work.";
+          else if (page.stopped)
+            status.textContent += " History preparation stopped.";
           if (page.failed)
             status.textContent += " Loading more work did not finish.";
           tools.append(
@@ -261,6 +271,13 @@ export function renderHistory(
           );
           tools.append(button("Reload history", () => void load()));
         }
+        if (page.running && !page.stopping)
+          tools.append(
+            button(
+              "Stop history preparation",
+              () => void load(offset, { action: "stop" }, after),
+            ),
+          );
         tools.append(viewingPreference(section, { app, initial: "dim" }));
         const list = node("div");
         list.className = "sdk-artwork-grid";

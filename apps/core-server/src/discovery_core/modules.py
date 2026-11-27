@@ -468,20 +468,21 @@ class ModuleRegistry:
         creator: int | None = None,
         after: int | None = None,
         missing: frozenset[MissingArtwork] = frozenset(),
+        *,
+        fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
         with self.lock:
             owner, history, social, can_media = self._history_for(app, viewer)
             digest = self._approval(self.packages[app])
             snap, personal = social.read(owner)
             ratings = self.settings.read().core.preview_ratings
-            audience, _ = self._audience(viewer)
-            rule = audience.rules.generation if audience and audience.rules else None
+            audience, scope = self._audience(viewer)
 
             def consent() -> bool:
                 with self.lock:
                     try:
                         return (
-                            self._history_for(app, viewer)[0] == owner
+                            self._history_for(app, fresh())[0] == owner
                             and self._approval(self.packages[app]) == digest
                         )
                     except ModuleUnavailable:
@@ -490,6 +491,8 @@ class ModuleRegistry:
             if action == "import":
                 social.begin(owner, consent)
                 _, personal = social.read(owner)
+            if action == "stop":
+                history.stop(owner, app)
             if snap is None:
                 return {
                     "followed": 0,
@@ -499,7 +502,7 @@ class ModuleRegistry:
                     "hasNext": False,
                     "cards": [],
                     "personal": personal,
-                    **history.status(owner),
+                    **history.status(owner, app),
                 }
             if search is not None:
                 return {
@@ -513,24 +516,16 @@ class ModuleRegistry:
 
                 def current() -> bool:
                     with self.lock:
-                        current_audience, _ = self._audience(viewer)
-                        current_rule = (
-                            current_audience.rules.generation
-                            if current_audience and current_audience.rules
-                            else None
-                        )
                         return (
                             consent()
-                            and current_rule == rule
-                            and (current_audience.switches if current_audience else None)
-                            == (audience.switches if audience else None)
+                            and self._audience(viewer)[1] == scope
                             and self.settings.read().core.preview_ratings == ratings
                             and social.read(owner)[1]["generation"] == personal["generation"]
                         )
 
                 if audience is None or not audience.required or audience.rules is not None:
                     history.begin(
-                        owner, snap.followed, ratings, audience, current, creator, missing
+                        owner, app, snap.followed, ratings, audience, current, creator, missing
                     )
             viewed: list[tuple[int, str]] = []
             if action == "seen":
@@ -570,7 +565,7 @@ class ModuleRegistry:
             return {
                 **result,
                 "personal": personal,
-                **history.status(owner),
+                **history.status(owner, app),
                 "viewed": [ident for ident, _ in viewed],
             }
 

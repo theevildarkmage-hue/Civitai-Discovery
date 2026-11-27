@@ -15,6 +15,7 @@ from .social_gateway import SocialError, SocialGateway
 from .time_machine import HistoryConflict, HistoryCursor, TimeMachine
 
 PRIME_BATCH = 24
+Scope = tuple[int, str]
 
 
 class TimeMachineJobs:
@@ -30,19 +31,35 @@ class TimeMachineJobs:
         self.listing = listing
         self.content = content
         self.lock = threading.Lock()
-        self.stop = threading.Event()
+        self.shutdown = False
         self.worker: threading.Thread | None = None
-        self.active: int | None = None
-        self.failed: int | None = None
+        self.job_cancel: threading.Event | None = None
+        self.active: Scope | None = None
+        self.failed: Scope | None = None
+        self.stopped: Scope | None = None
         self.retry_at = 0.0
 
-    def status(self, owner: int) -> dict[str, bool]:
+    def status(self, owner: int, app: str) -> dict[str, bool]:
         with self.lock:
-            return {"running": self.active == owner, "failed": self.failed == owner}
+            scope = (owner, app)
+            running = self.active == scope
+            return {
+                "running": running,
+                "stopping": running and self.stopped == scope,
+                "stopped": self.stopped == scope and not running,
+                "failed": self.failed == scope,
+            }
+
+    def stop(self, owner: int, app: str) -> None:
+        with self.lock:
+            if self.active == (owner, app) and self.job_cancel is not None:
+                self.stopped = self.active
+                self.job_cancel.set()
 
     def begin(
         self,
         owner: int,
+        app: str,
         followed: frozenset[int],
         ratings: Sequence[str],
         audience: Audience | None,
@@ -51,12 +68,24 @@ class TimeMachineJobs:
         missing: frozenset[MissingArtwork] = frozenset(),
     ) -> None:
         with self.lock:
-            if self.stop.is_set() or self.active is not None or time.monotonic() < self.retry_at:
+            if self.shutdown or self.active is not None or time.monotonic() < self.retry_at:
                 return
-            self.active, self.failed = owner, None
+            scope = (owner, app)
+            cancel = threading.Event()
+            self.active, self.failed, self.stopped = scope, None, None
+            self.job_cancel = cancel
             self.worker = threading.Thread(
                 target=self._work,
-                args=(owner, followed, tuple(ratings), audience, allowed, selected, missing),
+                args=(
+                    scope,
+                    followed,
+                    tuple(ratings),
+                    audience,
+                    allowed,
+                    selected,
+                    missing,
+                    cancel,
+                ),
                 daemon=True,
                 name="time-machine-prepare",
             )
@@ -64,17 +93,19 @@ class TimeMachineJobs:
 
     def _work(
         self,
-        owner: int,
+        scope: Scope,
         followed: frozenset[int],
         ratings: Sequence[str],
         audience: Audience | None,
         allowed: Callable[[], bool],
         selected: int | None,
         missing: frozenset[MissingArtwork],
+        cancel: threading.Event,
     ) -> None:
+        owner = scope[0]
         delay = 0.0
         try:
-            if self.stop.is_set() or not allowed():
+            if cancel.is_set() or not allowed():
                 raise HistoryConflict("History preparation is unavailable.")
             if selected is not None:
                 followed = frozenset({selected}) if selected in followed else frozenset()
@@ -96,7 +127,7 @@ class TimeMachineJobs:
             for at in range(0, len(new), 12):
                 ids = new[at : at + 12]
                 profiles = self.social.trait_batch(
-                    "user.getCreator", ids, owner, self.stop, deadline, allowed
+                    "user.getCreator", ids, owner, cancel, deadline, allowed
                 )
                 for ident, profile in zip(ids, profiles, strict=True):
                     if profile is None:
@@ -109,31 +140,38 @@ class TimeMachineJobs:
                         raise HistoryConflict("Invalid creator record.")
                     names[ident] = name
             for ident in need:
-                if self.stop.is_set() or not allowed() or time.monotonic() >= deadline:
+                if cancel.is_set() or not allowed() or time.monotonic() >= deadline:
                     raise HistoryConflict("History preparation did not finish.")
                 checkpoint = self.store.checkpoint(owner, ident)
                 if checkpoint is None:
                     if ident not in names:
-                        self.store.defer(owner, ident)
+                        with self.lock:
+                            if not cancel.is_set():
+                                self.store.defer(owner, ident)
                         continue
                     checkpoint = HistoryCursor(owner, ident, names[ident], None, False, 0)
-                page = self.listing.fetch_creator(
-                    owner, ident, checkpoint.cursor, self.stop, allowed
-                )
-                self.store.put(checkpoint, page.rows, page.cursor)
+                page = self.listing.fetch_creator(owner, ident, checkpoint.cursor, cancel, allowed)
+                if not allowed():
+                    raise HistoryConflict("History preparation is unavailable.")
+                with self.lock:
+                    if cancel.is_set():
+                        break
+                    self.store.put(checkpoint, page.rows, page.cursor)
             if audience is not None and audience.rules is not None and self.content is not None:
                 ids = pending or self.store.pending_tags(owner, followed, ratings, audience)
                 fresh: dict[int, ArtworkTags] = {}
                 for at in range(0, len(ids), 12):
                     batch = ids[at : at + 12]
                     responses = self.social.trait_batch(
-                        "tag.getVotableTags", batch, owner, self.stop, deadline, allowed
+                        "tag.getVotableTags", batch, owner, cancel, deadline, allowed
                     )
                     for ident, payload in zip(batch, responses, strict=True):
                         if (known := normalize_artwork_tags(payload)) is not None:
                             fresh[ident] = known
-                if allowed() and not self.stop.is_set():
-                    self.content.accept_tags(owner, audience.rules.generation, fresh)
+                if allowed():
+                    with self.lock:
+                        if not cancel.is_set():
+                            self.content.accept_tags(owner, audience.rules.generation, fresh)
         except (
             ContentShape,
             CoverageError,
@@ -143,17 +181,19 @@ class TimeMachineJobs:
             OSError,
             sqlite3.Error,
         ) as error:
-            delay = 3.0
-            if isinstance(error, SocialError):
-                delay = max(delay, error.retry)
-            if isinstance(error, GatewayError):
-                delay = max(delay, error.retry_in)
             with self.lock:
-                self.failed = owner
+                if not cancel.is_set():
+                    delay = 3.0
+                    if isinstance(error, SocialError):
+                        delay = max(delay, error.retry)
+                    if isinstance(error, GatewayError):
+                        delay = max(delay, error.retry_in)
+                    self.failed = scope
         finally:
             with self.lock:
                 self.retry_at = time.monotonic() + delay
                 self.active = None
+                self.job_cancel = None
 
     @contextmanager
     def lifecycle(self) -> Iterator[None]:
@@ -161,7 +201,9 @@ class TimeMachineJobs:
             yield
         finally:
             with self.lock:
-                self.stop.set()
+                self.shutdown = True
+                if self.job_cancel is not None:
+                    self.job_cancel.set()
                 worker = self.worker
             if worker is not None:
                 worker.join(timeout=8)
