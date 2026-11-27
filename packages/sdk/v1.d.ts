@@ -4,8 +4,8 @@ export type Permission = "archive.read" | "archive.gallery" | "gallery.personal"
 export type Block =
   | { kind: "text"; title: string; body: string }
   | { kind: "profile"; title: string; social_actions?: boolean }
-  | { kind: "community"; title: string; media?: boolean; contribute?: boolean }
-  | { kind: "history"; title: string; media?: boolean; social_actions?: boolean }
+  | { kind: "community"; title: string; media?: boolean; contribute?: boolean; collection_actions?: boolean; hide_artist?: boolean }
+  | { kind: "history"; title: string; media?: boolean; social_actions?: boolean; collection_actions?: boolean; hide_artist?: boolean }
   | { kind: "archive"; title: string; maximum?: 4 | 8 | 12; media?: boolean }
   | { kind: "gallery"; title: string; media?: boolean; social_actions?: boolean; collection_actions?: boolean; hide_artist?: boolean; seen_tracking?: boolean; personal_views?: ("followed" | "new" | "for-you" | "emerging")[] }
   | { kind: "capability"; title: string; target: string }

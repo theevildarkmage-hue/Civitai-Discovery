@@ -60,8 +60,8 @@ class ProviderFixture:
     denied: bool = False
     refreshes: int = 0
     issue_refresh: bool = True
-    initial_scope: int | str | None = None
-    refreshed_scope: int | str | None = None
+    initial_scope: int | str | list[str] | None = None
+    refreshed_scope: int | str | list[str] | None = None
     profile_reads: int = 0
     challenge_calls: int = 0
     logout_calls: int = 0

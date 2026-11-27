@@ -65,6 +65,8 @@ class HistoryBlock(Spec):
     title: ShortText
     media: bool = False
     social_actions: bool = False
+    collection_actions: bool = False
+    hide_artist: bool = False
 
 
 class ProfileBlock(Spec):
@@ -78,6 +80,8 @@ class CommunityBlock(Spec):
     title: ShortText
     media: bool = False
     contribute: bool = False
+    collection_actions: bool = False
+    hide_artist: bool = False
 
 
 class LinkBlock(Spec):
@@ -162,13 +166,13 @@ class ModulePackage(Spec):
             ):
                 raise ValueError("Gallery actions require separate write permission.")
             if (
-                block.kind == "gallery"
+                block.kind in ("gallery", "history", "community")
                 and block.collection_actions
                 and "artwork.collections" not in self.permissions
             ):
                 raise ValueError("Artwork collections require explicit permission.")
             if (
-                block.kind == "gallery"
+                block.kind in ("gallery", "history", "community")
                 and block.hide_artist
                 and "artwork.hide-creator" not in self.permissions
             ):

@@ -37,6 +37,7 @@ from .time_machine_jobs import TimeMachineJobs
 
 MAX_PACKAGE_BYTES = 48 * 1024
 MAX_PACKAGES = 64
+CardMenuView = GalleryWindow | Literal["history", "community"]
 
 
 class ModuleUnavailable(ValueError):
@@ -933,14 +934,17 @@ class ModuleRegistry:
         self,
         app: str,
         artwork: int,
-        window: GalleryWindow,
+        window: CardMenuView,
         viewer: SessionState,
         permission: Literal["artwork.collections", "artwork.hide-creator"],
     ) -> tuple[CardTarget, str]:
-        gallery, _ = self._gallery_for(app)
+        if not self._enabled(app):
+            raise ModuleUnavailable("This artwork action is unavailable.")
         package = self.packages[app]
+        kind = "gallery" if isinstance(window, GalleryWindow) else window
         if permission not in package.permissions or not any(
-            block.kind == "gallery"
+            block.kind in ("gallery", "history", "community")
+            and block.kind == kind
             and (
                 block.collection_actions
                 if permission == "artwork.collections"
@@ -949,20 +953,43 @@ class ModuleRegistry:
             for block in package.screen
         ):
             raise ModuleUnavailable("This artwork action is unavailable.")
-        targets = gallery.visible_card_targets(
-            self._scoped_window(window, viewer),
-            self.settings.read().core.preview_ratings,
-            (artwork,),
-        )
-        if len(targets) != 1:
-            raise ModuleUnavailable("This artwork action is unavailable.")
-        return targets[0], self._approval(package)
+        ratings = self.settings.read().core.preview_ratings
+        target: CardTarget
+        if isinstance(window, GalleryWindow):
+            gallery, _ = self._gallery_for(app)
+            targets = gallery.visible_card_targets(
+                self._scoped_window(window, viewer), ratings, (artwork,)
+            )
+            if len(targets) != 1:
+                raise ModuleUnavailable("This artwork action is unavailable.")
+            target = targets[0]
+        elif window == "history":
+            owner, history, social, _ = self._history_for(app, viewer)
+            audience, _ = self._audience(viewer)
+            snapshot, _ = social.read(owner)
+            row = (
+                history.store.artwork(owner, snapshot.followed, ratings, audience, artwork)
+                if snapshot is not None
+                else None
+            )
+            if row is None:
+                raise ModuleUnavailable("This artwork action is unavailable.")
+            target = (row["id"], row["name"], row["creator"])
+        else:
+            try:
+                scope = self._community_scope(app, viewer)
+                assert self.community is not None
+                record = self.community.card_action_target(scope, artwork)
+            except CommunityError:
+                raise ModuleUnavailable("This artwork action is unavailable.") from None
+            target = (record.id, record.username, record.creator)
+        return target, self._approval(package)
 
     def gallery_hide_artist(
         self,
         app: str,
         artwork: int,
-        window: GalleryWindow,
+        window: CardMenuView,
         first: SessionState,
         fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
@@ -1001,6 +1028,8 @@ class ModuleRegistry:
                 not viewer.authenticated
                 or not viewer.user_write
                 or viewer.owner_id != owner
+                or window == "community"
+                and viewer.cloud != "online"
                 or not self._enabled(app)
                 or self._approval(self.packages[app]) != approval
             ):
@@ -1011,7 +1040,7 @@ class ModuleRegistry:
         self,
         app: str,
         artwork: int,
-        window: GalleryWindow,
+        window: CardMenuView,
         first: SessionState,
         fresh: Callable[[], SessionState],
         selection: int | None,
@@ -1248,6 +1277,7 @@ class ModuleRegistry:
                 rendered = block.model_dump(mode="json")
                 if block.kind == "gallery":
                     rendered["seen_tracking"] = block.seen_tracking and self._has_seen(app, viewer)
+                if block.kind in ("gallery", "history", "community"):
                     rendered["collection_actions"] = (
                         block.collection_actions and self.collections is not None
                     )

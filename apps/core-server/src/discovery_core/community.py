@@ -354,6 +354,12 @@ class Community:
         art = page.cards.get(artwork)
         return art if art and _permitted(scope, art, display=True) else None
 
+    def card_action_target(self, scope: CommunityScope, artwork: int) -> CommunityArt:
+        art = self._presented(scope, artwork)
+        if art is None:
+            raise CommunityError("expired")
+        return art
+
     def media(self, scope: CommunityScope, artwork: int, intent: str | None) -> tuple[str, str]:
         if not scope.media:
             raise CommunityError("expired")

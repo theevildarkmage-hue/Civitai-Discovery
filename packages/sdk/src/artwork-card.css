@@ -160,6 +160,12 @@
   translate: none;
   transform: none;
 }
+.artist-card[data-presentation="artwork"][data-artwork-menu] .artist-play {
+  top: 50%;
+  right: auto;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
 .artist-stage > button:disabled {
   opacity: 0.45;
 }
@@ -338,9 +344,12 @@
   height: 100%;
   object-fit: cover;
 }
+.artist-card[data-artwork-menu] {
+  position: relative;
+}
 .artist-menu {
   position: absolute;
-  z-index: 2;
+  z-index: 4;
   right: 0.5rem;
   top: 0.5rem;
 }

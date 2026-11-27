@@ -208,6 +208,10 @@ class Civitai:
             raise IdentityDenied("The provider grant expires at an unexpected time.")
         refresh = data.get("refresh_token", existing.refresh if existing else None)
         mask = data.get("scope")
+        if isinstance(mask, list):
+            # The registered v3 response can wrap the numeric scope. Its
+            # first value is authoritative, never a union of later entries.
+            mask = mask[0] if 0 < len(mask) <= 32 else None
         if isinstance(mask, str) and len(mask) <= 12 and mask.isascii() and mask.isdecimal():
             mask = int(mask)
         provided = mask if type(mask) is int and 0 <= mask < 2**53 else 0

@@ -11,8 +11,11 @@ import pytest
 from conftest import serve
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
+from discovery_core.artist_hiding import ArtistHiding
+from discovery_core.artwork_collections import ArtworkCollections
 from discovery_core.card_metadata import CardMetadata
 from discovery_core.civitai_gateway import ENDPOINT, ListingGateway
+from discovery_core.content_mirror import ContentMirror
 from discovery_core.follower_counts import FollowerCounts
 from discovery_core.gallery_seen import SeenStore
 from discovery_core.main import LocalServices
@@ -57,10 +60,34 @@ def test_time_machine_primes_independently_and_reloads_progress(
     name_reads: list[str] = []
     reaction_reads: list[tuple[int, ...]] = []
     missing_reads: list[str] = []
+    collection_writes: list[object] = []
+    hide_writes: list[object] = []
+    hidden_artist = False
+    menus = width != 390 and not confirmed_missing
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_bytes())
 
     def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal hidden_artist
         action = request.url.path
+        if action.endswith("collection.getAllUser"):
+            return envelope([{"id": 88, "name": "History favorites", "userId": OWNER}])
+        if action.endswith("collection.saveItem"):
+            collection_writes.append(json.loads(request.content)["json"])
+            return envelope({"status": "added"})
+        if action.endswith("hiddenPreferences.getHidden"):
+            return envelope(
+                {
+                    "hiddenUsers": [{"id": 451, "username": "Aster"}] if hidden_artist else [],
+                    "blockedUsers": [],
+                    "blockedByUsers": [],
+                    "hiddenTags": [],
+                    "hiddenImages": [],
+                }
+            )
+        if action.endswith("hiddenPreferences.toggleHidden"):
+            hide_writes.append(json.loads(request.content)["json"])
+            hidden_artist = True
+            return envelope({"success": True})
         if action.endswith("user.getFollowingUsers"):
             return envelope([451, 452])
         if action.endswith("image.getInfinite"):
@@ -155,6 +182,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
     shared_views = SeenStore(tmp_path / "viewed.sqlite")
     counts = FollowerCounts(tmp_path / "counts.sqlite")
     archive = gallery_fixture(tmp_path)
+    mirror = ContentMirror(tmp_path, wire)
     with archive.write() as db:
         db.execute(
             "UPDATE metadata SET creator='Aster',creator_id=451,thumbnail=? WHERE id=1",
@@ -180,16 +208,22 @@ def test_time_machine_primes_independently_and_reloads_progress(
             time_machine=history,
             seen=shared_views,
             card_metadata=CardMetadata(wire, counts),
+            content=mirror if menus else None,
+            artist_hiding=ArtistHiding(mirror, lambda _: credentials(), relay) if menus else None,
+            collections=ArtworkCollections(lambda *_: credentials(), relay) if menus else None,
         )
 
     with (
         history.lifecycle(),
         personal.running(),
+        mirror.lifecycle(),
         contextmanager(serve)(
             tmp_path,
             fixtures=True,
             fixture_owner=OWNER,
             fixture_social=True,
+            fixture_user_grant=lambda: menus,
+            fixture_collection_grants=lambda: (menus, menus),
             module_factory=registry,
             package_factory=lambda reg: PackageManager(tmp_path, reg),
             media=MediaRelay(httpx.MockTransport(media)),
@@ -381,8 +415,54 @@ def test_time_machine_primes_independently_and_reloads_progress(
         expect(page.get_by_role("button", name="Open artwork 4 by Aster")).to_be_visible()
         assert hits == [(451, None), (452, None), (451, "advance")]
         page.screenshot(path=target / f"creator-{width}.png", full_page=True)
+        if menus:
+            blocked = page.request.get(
+                f"{app.url}/api/app-artwork-collections",
+                params={"app_id": "time-machine", "surface": "history", "artwork": "3"},
+            )
+            assert (
+                blocked.status == 404
+            )  # Owner follows Aster, but artwork 3 is outside current policy.
+            accessible = page.locator(
+                ".artist-card", has=page.get_by_role("button", name="Open artwork 2 by Aster")
+            )
+            accessible.get_by_label("More actions for Aster").click()
+            accessible.get_by_role("button", name="Add image to collection").click()
+            saved = page.get_by_role("dialog", name="Add image to collection")
+            saved.get_by_role("button", name="History favorites").click()
+            expect(saved.get_by_role("status")).to_have_text("Added to History favorites.")
+            assert collection_writes == [
+                {
+                    "type": "Image",
+                    "imageId": 2,
+                    "collections": [{"collectionId": 88, "userId": OWNER}],
+                    "removeFromCollectionIds": [],
+                }
+            ]
+            page.screenshot(path=target / f"collection-{width}.png")
+            page.keyboard.press("Escape")
         page.get_by_role("button", name="Back to the Time Machine walk").click()
         expect(aster).to_be_visible()
+        if menus:
+            shared_card.get_by_label("More actions for Aster").click()
+            shared_card.get_by_role("button", name="Hide this artist").click()
+            hiding = page.get_by_role("dialog", name="Hide this artist")
+            page.screenshot(path=target / f"hide-artist-{width}.png")
+            hiding.get_by_role("button", name="Hide artist on Civitai").click()
+            expect(aster).to_have_count(0)
+            expect(birch).to_be_visible()
+            assert hide_writes == [
+                {
+                    "kind": "user",
+                    "data": [{"id": 451, "username": "Aster"}],
+                    "hidden": True,
+                }
+            ]
+            page.get_by_role("navigation").get_by_role(
+                "button", name="Daily Gallery", exact=True
+            ).click()
+            expect(page.get_by_text("Artists 1–12.", exact=False)).to_be_visible()
+            expect(page.get_by_role("button", name="Open artwork by Aster")).to_have_count(0)
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
         assert not errors
         browser.close()

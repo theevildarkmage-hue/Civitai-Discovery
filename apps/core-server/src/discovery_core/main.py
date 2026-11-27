@@ -45,7 +45,7 @@ from .identity_http import (
 from .media_availability import MediaScope
 from .module_contracts import ModuleCommand, PersonalView
 from .module_media import MediaError, MediaRelay, MediaResult, generated_photo_cover
-from .modules import GalleryOutdated, ModuleRegistry, ModuleUnavailable
+from .modules import CardMenuView, GalleryOutdated, ModuleRegistry, ModuleUnavailable
 from .network import NetworkPolicy, validate_port
 from .package_format import PackageError
 from .profile_features import ProfileFeatures
@@ -157,6 +157,26 @@ def gallery_media_scope(viewer: SessionState, app: str, window: GalleryWindow) -
         app,
         (window.day, window.segment, window.selected_models, window.media_type),
     )
+
+
+def card_menu_view(
+    surface: Literal["gallery", "history", "community"],
+    day: date | None,
+    segment: Segment,
+    model: ModelQuery,
+    media_filter: GalleryMediaType,
+) -> CardMenuView:
+    if surface == "gallery" and day is not None:
+        return GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+    if (
+        surface != "gallery"
+        and day is None
+        and segment == "all"
+        and model is None
+        and media_filter == "all"
+    ):
+        return surface
+    raise HTTPException(status_code=404, detail="This artwork action is unavailable.")
 
 
 def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
@@ -534,10 +554,11 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         request: Request,
         app_id: str,
         artwork: Annotated[int, Query(gt=0, le=2**53 - 1)],
-        day: date,
+        day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
+        surface: Literal["gallery", "history", "community"] = "gallery",
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -555,7 +576,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 registry.gallery_collections,
                 app_id,
                 artwork,
-                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                card_menu_view(surface, day, segment, model, media_filter),
                 request.state.discovery_viewer,
                 lambda: validated_session(request),
                 selection,
@@ -580,10 +601,11 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         request: Request,
         app_id: str,
         artwork: Annotated[int, Query(gt=0, le=2**53 - 1)],
-        day: date,
+        day: date | None = None,
         segment: Segment = "all",
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
+        surface: Literal["gallery", "history", "community"] = "gallery",
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -599,7 +621,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 registry.gallery_hide_artist,
                 app_id,
                 artwork,
-                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                card_menu_view(surface, day, segment, model, media_filter),
                 request.state.discovery_viewer,
                 lambda: validated_session(request),
             )

@@ -172,7 +172,9 @@ def test_serialized_refresh_and_device_retry_identity(tmp_path: Path) -> None:
 
 
 def test_provider_scopes_stay_independent_and_cannot_be_inferred(tmp_path: Path) -> None:
-    fake = ProviderFixture(initial_scope=str(SOCIAL_WRITE | COLLECTIONS_READ))
+    fake = ProviderFixture(
+        initial_scope=[str(SOCIAL_WRITE | COLLECTIONS_READ), str(USER_WRITE | COLLECTIONS_WRITE)]
+    )
     identity = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
     browser = authorize(identity, fake)
     state = identity.status(browser)

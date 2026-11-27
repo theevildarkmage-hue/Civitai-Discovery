@@ -759,9 +759,12 @@ export function renderArtworkCard(
   }
   action.addEventListener("click", openCurrent);
   stage.append(action, older, newer, play, follow, error, retryPreview);
+  cell.append(stage, progress, positionPicker, stats, inlineActions, footer);
   if (options.menu?.length) {
+    cell.setAttribute("data-artwork-menu", "");
     const menu = element("details");
     menu.className = "artist-menu";
+    menu.setAttribute("name", "discovery-artist-actions");
     const toggle = element("summary", "⋯");
     toggle.setAttribute("aria-label", `More actions for ${card.creator}`);
     menu.append(toggle);
@@ -778,10 +781,9 @@ export function renderArtworkCard(
           entry.run(displayed, toggle, cell);
         }),
       );
-    stage.append(menu);
+    cell.append(menu);
   }
   stats.append(breakdown, activity, info);
-  cell.append(stage, progress, positionPicker, stats, inlineActions, footer);
   cell.dataset.seenDisplay = options.displaySeen ?? "show";
   if (card.seenArtwork || card.seen) labelSeen(action, !!card.seenArtwork);
   paint(true);

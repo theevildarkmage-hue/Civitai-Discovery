@@ -2,21 +2,25 @@
   "sdk": 1,
   "id": "time-machine",
   "name": "Time Machine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "summary": "Walk the oldest unseen work of creators you follow.",
   "theme": "mint",
   "permissions": [
     "history.walk",
     "gallery.personal",
     "archive.media",
-    "gallery.actions"
+    "gallery.actions",
+    "artwork.collections",
+    "artwork.hide-creator"
   ],
   "screen": [
     {
       "kind": "history",
       "title": "Oldest unseen work",
       "media": true,
-      "social_actions": true
+      "social_actions": true,
+      "collection_actions": true,
+      "hide_artist": true
     }
   ]
 }

@@ -2,16 +2,24 @@
   "sdk": 1,
   "id": "community",
   "name": "Community",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "summary": "Discover artwork recommended by verified Discovery members.",
   "theme": "mint",
-  "permissions": ["community.read", "community.contribute", "archive.media"],
+  "permissions": [
+    "community.read",
+    "community.contribute",
+    "archive.media",
+    "artwork.collections",
+    "artwork.hide-creator"
+  ],
   "screen": [
     {
       "kind": "community",
       "title": "Community recommendations",
       "media": true,
-      "contribute": true
+      "contribute": true,
+      "collection_actions": true,
+      "hide_artist": true
     }
   ]
 }

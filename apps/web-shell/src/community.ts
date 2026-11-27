@@ -2,6 +2,7 @@ import {
   ArtworkDeck,
   renderArtworkCard,
 } from "../../../packages/sdk/src/artwork-card";
+import { cardMenu, type CardMenuCapabilities } from "./card-menu";
 import {
   mediaFilter,
   type MediaSelection,
@@ -90,6 +91,7 @@ export function renderCommunity(
   app: string,
   media: boolean,
   request: Request,
+  actions: CardMenuCapabilities,
 ) {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -101,6 +103,13 @@ export function renderCommunity(
   let generation = 0;
   let localFilter: MediaSelection = "all";
   let disposeCards: (() => void) | undefined;
+  let activeCursor: string | null = null;
+  const menu = cardMenu(
+    app,
+    (query) => query.set("surface", "community"),
+    request,
+    actions,
+  );
 
   async function execute(path: string, body?: unknown): Promise<State> {
     try {
@@ -240,6 +249,7 @@ export function renderCommunity(
 
   async function load(cursor: string | null, notice = "") {
     const version = ++generation;
+    activeCursor = cursor;
     status.textContent = "Loading Community…";
     disposeCards?.();
     controls.replaceChildren();
@@ -296,6 +306,7 @@ export function renderCommunity(
           },
           {
             density: "compact",
+            menu,
             subtitle: card.recommender
               ? `Recommended by ${card.recommender}`
               : undefined,
@@ -325,5 +336,22 @@ export function renderCommunity(
     if (state.submissions) contribution.append(form());
   }
 
+  const lifetime = new AbortController();
+  window.addEventListener(
+    "discovery-content-change",
+    () => {
+      if (section.isConnected && !section.closest("[hidden]"))
+        void load(activeCursor);
+    },
+    { signal: lifetime.signal },
+  );
+  const watch = new MutationObserver(() => {
+    if (section.isConnected) return;
+    lifetime.abort();
+    disposeCards?.();
+    watch.disconnect();
+  });
+  if (section.parentElement)
+    watch.observe(section.parentElement, { childList: true });
   void load(null);
 }

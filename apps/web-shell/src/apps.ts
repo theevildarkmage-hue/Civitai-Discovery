@@ -55,12 +55,20 @@ type ScreenBlock =
       hide_artist?: boolean;
     }
   | { kind: "profile"; title: string }
-  | { kind: "community"; title: string; media: boolean }
+  | {
+      kind: "community";
+      title: string;
+      media: boolean;
+      collection_actions?: boolean;
+      hide_artist?: boolean;
+    }
   | {
       kind: "history";
       title: string;
       social_actions: boolean;
       card_metadata?: boolean;
+      collection_actions?: boolean;
+      hide_artist?: boolean;
     }
   | { kind: "archive"; title: string; cards: Card[] }
   | { kind: "event"; title: string; topic: string }
@@ -453,7 +461,11 @@ export function createAppPanel(
         } else if (block.kind === "profile") {
           renderProfile(section, id, request);
         } else if (block.kind === "community") {
-          renderCommunity(section, id, block.media, request);
+          renderCommunity(section, id, block.media, request, {
+            collections: block.collection_actions === true,
+            hideArtist:
+              block.hide_artist === true ? onContentChanged : undefined,
+          });
         } else if (block.kind === "history") {
           renderHistory(
             section,
@@ -462,6 +474,11 @@ export function createAppPanel(
             request,
             (card, mark, unavailable) =>
               openHistory(id, card, mark, block.social_actions, unavailable),
+            {
+              collections: block.collection_actions === true,
+              hideArtist:
+                block.hide_artist === true ? onContentChanged : undefined,
+            },
           );
         } else if (block.kind === "archive") {
           const cards = node("div");

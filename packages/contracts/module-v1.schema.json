@@ -60,6 +60,16 @@
           "default": false,
           "title": "Contribute",
           "type": "boolean"
+        },
+        "collection_actions": {
+          "default": false,
+          "title": "Collection Actions",
+          "type": "boolean"
+        },
+        "hide_artist": {
+          "default": false,
+          "title": "Hide Artist",
+          "type": "boolean"
         }
       },
       "required": [
@@ -181,6 +191,16 @@
         "social_actions": {
           "default": false,
           "title": "Social Actions",
+          "type": "boolean"
+        },
+        "collection_actions": {
+          "default": false,
+          "title": "Collection Actions",
+          "type": "boolean"
+        },
+        "hide_artist": {
+          "default": false,
+          "title": "Hide Artist",
           "type": "boolean"
         }
       },

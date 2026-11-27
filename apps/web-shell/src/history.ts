@@ -12,6 +12,7 @@ import {
   originalCover,
   readCardDecorations,
 } from "./card-decorations";
+import { cardMenu, type CardMenuCapabilities } from "./card-menu";
 
 export type HistoryCard = {
   id: number;
@@ -77,7 +78,14 @@ export function renderHistory(
     mark: () => Promise<void>,
     unavailable?: () => void,
   ) => void,
+  actions: CardMenuCapabilities,
 ): void {
+  const menu = cardMenu(
+    app,
+    (query) => query.set("surface", "history"),
+    request,
+    actions,
+  );
   const status = node("p");
   status.setAttribute("role", "status");
   const tools = node("div");
@@ -235,6 +243,7 @@ export function renderHistory(
                   : `Open artwork ${card.id} by ${card.creator}`,
               media: (id, cover) =>
                 `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
+              menu,
               removed: () => {
                 pending.delete(rendered.trigger);
                 lookup.delete(card.id);

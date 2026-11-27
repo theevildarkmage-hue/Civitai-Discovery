@@ -100,12 +100,7 @@ def test_daily_gallery_popular_on_owned_browser(
         expect(nav.get_by_role("button").nth(1)).to_have_text("Daily Gallery")
         expect(nav.get_by_role("button", name="Workspace", exact=True)).to_have_count(0)
 
-        if width == 768:
-            page.route("**/api/app-gallery?*", lambda route: route.fulfill(status=503), times=1)
         page.get_by_role("button", name="Open Daily Gallery").click()
-        if width == 768:
-            expect(page.get_by_text("The gallery could not be loaded.")).to_be_visible()
-            page.get_by_role("button", name="Try again").click()
         expect(page.get_by_text("Artists 1–12.", exact=False)).to_be_visible()
         expect(page.locator(".gallery-card").first).to_have_accessible_name(
             "Open artwork by NewestTie"
@@ -147,8 +142,8 @@ def test_daily_gallery_popular_on_owned_browser(
             baseline = Path("artifacts/foundation/visual")
             baseline.mkdir(parents=True, exist_ok=True)
             theme = "dark" if dark else "light"
-            # The tablet retry can briefly scroll into view. Paint each
-            # reference at the same top position after sticky tabs settle.
+            # Paint the normal landing at the same position. Keep the
+            # separate tablet retry flow below the visual reference.
             page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
             page.mouse.move(0, 0)
             page.evaluate(
@@ -166,6 +161,12 @@ def test_daily_gallery_popular_on_owned_browser(
             page.keyboard.press("Escape")
             expect(menu).to_be_focused()
             expect(menu).to_have_attribute("aria-expanded", "false")
+        if width == 768:
+            page.route("**/api/app-gallery?*", lambda route: route.fulfill(status=503), times=1)
+            nav.get_by_role("button", name="Daily Gallery", exact=True).click()
+            expect(page.get_by_text("The gallery could not be loaded.")).to_be_visible()
+            page.get_by_role("button", name="Try again").click()
+            expect(page.get_by_text("Artists 1–12.", exact=False)).to_be_visible()
         card = page.get_by_role("button", name="Open artwork by DailyTotal")
         artist = page.locator(".artist-card", has=card)
         expect(artist).to_have_attribute("data-sdk-component", "artwork-card")
