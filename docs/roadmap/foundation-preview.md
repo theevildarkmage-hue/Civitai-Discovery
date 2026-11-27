@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 7 |
-| Partial | 69 |
+| Passed | 8 |
+| Partial | 68 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 5 |
@@ -57,6 +57,8 @@ Daily Gallery remembers its browsing position when leaving the tab. The primary 
 
 Canonical Civitai photo covers can now recover from a missing, invalid, or browser-undecodable generated preview with one attempt at the stored original. Core checks the current session and media eligibility again before that attempt and before delivery. Both upstream reads stay within the existing cover budget. A same-origin response marker identifies only a generated preview that core actually delivered. The SDK uses it to avoid retrying an original that core has already attempted. Temporary failure keeps the artwork in the gallery. The SDK's explicit Retry preview control retries only the selected artwork and returns keyboard focus to it on success. See `artifacts/foundation/cover-recovery` for desktop and tablet failure and recovery captures.
 
+Confirmed CDN absence now skips eligible carousel and history items without hiding a healthy replacement for an old source. Daily Gallery removes a fully exhausted creator, keeps the current scope and offers retry for temporary failures. Time Machine reprojects the current walk or historical creator without moving its durable cursor. Its first playable video remains available. The shared detail viewer ignores a late missing response for a work the viewer has already left. See `artifacts/foundation/unavailable-artwork/comparison-1440.png`, `comparison-768.png`, and the C09 register entry. Both apps ran equivalent failure scenarios on their isolated fixture datasets, not a live account.
+
 ## Continuation point
 
-Continue with C09 from the pinned v3 `static/ui/artwork.js` and `static/ui/cards.js` unavailable-artwork path. Implement the confirmed-unavailable carousel skip and empty-creator behavior using a short-lived, scope-bound availability result. Distinguish a missing source from policy denial and temporary errors, and do not mutate the archive from a failed preview. Replay `tests/unavailable_artwork_ui.py` against the corresponding v4 outcomes. C07 needs scoped collection read, collection write, and user-write grants, with artwork and collection authorization before an explicit operation. C02 and C15 still need the corresponding Community integration. Hosted testing remains deferred and does not block those local workflows.
+Continue with C07 from pinned v3 `static/ui/cards.js:showCollections`, `static/ui/creator-actions.js`, `server.py`, and `discovery/social.py`. The provider lists addable image collections via `collection.getAllUser` and saves via `collection.saveItem`. Start by separating existing follow/reaction scopes from collection reads, collection writes, and artist hide in core. Revalidate the active viewer, installed grant, eligible artwork, and the collection selection before a write. Return only the selection labels to the shared SDK menu. Cover missing consent, empty and existing collections, explicit selection/cancellation, rejection or uncertain responses without replay, and immediate policy-safe artist removal. Next, C02 and C15 still need corresponding Community integration. Hosted Supabase testing remains deferred and does not block those local workflows.

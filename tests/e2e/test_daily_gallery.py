@@ -145,6 +145,17 @@ def test_daily_gallery_popular_on_owned_browser(
             baseline = Path("artifacts/foundation/visual")
             baseline.mkdir(parents=True, exist_ok=True)
             theme = "dark" if dark else "light"
+            # The tablet retry can briefly scroll into view. Paint each
+            # reference at the same top position after sticky tabs settle.
+            page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+            page.mouse.move(0, 0)
+            page.evaluate(
+                """async () => {
+                    await document.fonts.ready;
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                }"""
+            )
+            assert page.evaluate("scrollY") == 0
             page.screenshot(path=baseline / f"gallery-{theme}-{width}.png", animations="disabled")
             menu = page.get_by_role("button", name="Account menu")
             menu.click()

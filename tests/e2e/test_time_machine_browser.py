@@ -46,14 +46,17 @@ def work(ident: int, actor: int, name: str, rating: int = 1) -> dict[str, object
 
 
 @pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024), (390, 844)])
+@pytest.mark.parametrize("confirmed_missing", [False, True])
 def test_time_machine_primes_independently_and_reloads_progress(
     tmp_path: Path,
     width: int,
     height: int,
+    confirmed_missing: bool,
 ) -> None:
     hits: list[tuple[int, str | None]] = []
     name_reads: list[str] = []
     reaction_reads: list[tuple[int, ...]] = []
+    missing_reads: list[str] = []
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_bytes())
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -74,7 +77,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
                         {
                             "id": by_name[name],
                             "username": name,
-                            "profilePicture": {"url": IMAGE_URL},
+                            "profilePicture": {"url": CDN if confirmed_missing else IMAGE_URL},
                             "stats": {"followerCountAllTime": 777 if name == "Aster" else 0},
                         }
                         if name in by_name
@@ -114,7 +117,10 @@ def test_time_machine_primes_independently_and_reloads_progress(
         cursor = request.url.params.get("cursor")
         hits.append((ident, cursor))
         if ident == 452:
-            return httpx.Response(200, json={"items": [work(6, 452, "Birch")], "metadata": {}})
+            birch = work(6, 452, "Birch")
+            if confirmed_missing:
+                birch["url"] = IMAGE_URL.replace("oldest", "birch")
+            return httpx.Response(200, json={"items": [birch], "metadata": {}})
         if cursor:
             return httpx.Response(200, json={"items": [work(4, 451, "Aster")], "metadata": {}})
         return httpx.Response(
@@ -129,6 +135,12 @@ def test_time_machine_primes_independently_and_reloads_progress(
         assert "authorization" not in request.headers and "cookie" not in request.headers
         if str(request.url) == VIDEO_URL:
             return httpx.Response(200, content=video, headers={"Content-Type": "video/webm"})
+        if confirmed_missing and str(request.url) in (
+            IMAGE_URL,
+            IMAGE_URL.replace("oldest", "birch"),
+        ):
+            missing_reads.append(str(request.url))
+            return httpx.Response(410)
         assert str(request.url) in (IMAGE_URL, CDN)
         return httpx.Response(200, content=sample_image(), headers={"Content-Type": "image/png"})
 
@@ -202,7 +214,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
         page.get_by_role("button", name="Enable Time Machine").click()
         target = Path("artifacts/p7/time-machine")
         target.mkdir(parents=True, exist_ok=True)
-        if width != 390:
+        if width != 390 and not confirmed_missing:
             daily = io.BytesIO()
             with zipfile.ZipFile(daily, "w") as container:
                 container.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
@@ -250,10 +262,54 @@ def test_time_machine_primes_independently_and_reloads_progress(
         aster = page.get_by_role("button", name="Open oldest unseen work by Aster")
         birch = page.get_by_role("button", name="Open oldest unseen work by Birch")
         expect(aster).to_be_visible()
-        expect(birch).to_be_visible()
         shared_card = page.locator(
             '[data-sdk-component="artwork-card"][data-presentation="artwork"]', has=aster
         )
+        if confirmed_missing:
+            if width == 390:
+                page.evaluate(
+                    "window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'})"
+                )
+            expect(birch).to_have_count(0)
+            play = shared_card.get_by_role("button", name="Play video on card")
+            expect(play).to_be_visible()
+            assert play.evaluate(
+                """button => button.getBoundingClientRect().top >
+                    button.parentElement.getBoundingClientRect().top"""
+            )
+            expect(shared_card.get_by_text("777 followers", exact=True)).to_be_visible()
+            assert sorted(missing_reads) == sorted(
+                [IMAGE_URL, IMAGE_URL.replace("oldest", "birch")]
+            )
+            assert shared_views.artwork(OWNER, [1, 2, 6]) == set()
+            with history.store.connect() as db:
+                assert [
+                    tuple(row)
+                    for row in db.execute("SELECT creator,position FROM progress ORDER BY creator")
+                ] == [(451, 0), (452, 0)]
+            capture = Path("artifacts/foundation/unavailable-artwork")
+            capture.mkdir(parents=True, exist_ok=True)
+            page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+            page.screenshot(path=capture / f"history-walk-{width}.png")
+            page.get_by_label("Find a followed creator").fill("ast")
+            page.get_by_role("button", name="Open history for Aster").click()
+            expect(page.get_by_role("button", name="Open artwork 1 by Aster")).to_have_count(0)
+            expect(page.get_by_text("0 of 1 known works seen.", exact=False)).to_be_visible()
+            page.get_by_role("button", name="Open artwork 2 by Aster").click()
+            detail = page.get_by_role("dialog")
+            expect(detail.get_by_text("Collection record 2", exact=False)).to_be_visible()
+            detail.locator("video").evaluate("(video) => video.play()")
+            page.wait_for_function(
+                "document.querySelector('#app-detail-media video')?.currentTime > 0"
+            )
+            page.screenshot(path=capture / f"history-detail-{width}.png")
+            detail.get_by_role("button", name="Mark as seen").click()
+            expect(detail).to_be_hidden()
+            assert shared_views.artwork(OWNER, [1, 2, 6]) == {2}
+            assert not errors
+            browser.close()
+            return
+        expect(birch).to_be_visible()
         expect(shared_card).to_have_count(1)
         expect(shared_card.get_by_text("777 followers", exact=True)).to_be_visible()
         expect(page.get_by_text("0 followers", exact=True)).to_be_visible()

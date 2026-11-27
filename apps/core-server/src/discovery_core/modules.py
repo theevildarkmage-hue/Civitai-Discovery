@@ -22,6 +22,7 @@ from .content_policy import Audience, Switches
 from .gallery_actions import ActionCommand, GalleryActions, Target
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
+from .media_availability import MissingArtwork
 from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
 from .module_jobs import JobLedger
 from .profile_features import ProfileFeatures
@@ -425,6 +426,7 @@ class ModuleRegistry:
         search: str | None = None,
         creator: int | None = None,
         after: int | None = None,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> dict[str, object]:
         with self.lock:
             owner, history, social, can_media = self._history_for(app, viewer)
@@ -486,23 +488,31 @@ class ModuleRegistry:
                         )
 
                 if audience is None or not audience.required or audience.rules is not None:
-                    history.begin(owner, snap.followed, ratings, audience, current, creator)
+                    history.begin(
+                        owner, snap.followed, ratings, audience, current, creator, missing
+                    )
             viewed: list[tuple[int, str]] = []
             if action == "seen":
                 for artwork in artworks:
                     record = history.store.artwork(owner, snap.followed, ratings, audience, artwork)
-                    if record is None or (creator is not None and record["creator"] != creator):
+                    if (
+                        record is None
+                        or (creator is not None and record["creator"] != creator)
+                        or (artwork, record["thumbnail"], record["media"]) in missing
+                    ):
                         continue
                     viewed.append((record["id"], record["name"]))
-                    history.store.advance(owner, snap.followed, ratings, audience, artwork, creator)
+                    history.store.advance(
+                        owner, snap.followed, ratings, audience, artwork, creator, missing
+                    )
                 if self.seen is not None:
                     self.seen.record(owner, viewed)
-            result = history.store.cards(owner, snap.followed, ratings, audience, offset)
+            result = history.store.cards(owner, snap.followed, ratings, audience, offset, missing)
             if creator is not None:
                 result = {
                     **result,
                     **history.store.creator_page(
-                        owner, snap.followed, ratings, audience, creator, after
+                        owner, snap.followed, ratings, audience, creator, after, missing
                     ),
                 }
             if isinstance(cards := result.get("cards"), list):
@@ -1003,6 +1013,7 @@ class ModuleRegistry:
         viewer: SessionState | None = None,
         *,
         navigation: GalleryNavigation | None = None,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> dict[str, object]:
         with self.lock:
             gallery, media = self._gallery_for(app)
@@ -1012,10 +1023,11 @@ class ModuleRegistry:
                 artwork,
                 media,
                 navigation,
+                missing,
             )
             if selected is None:
                 raise ModuleUnavailable("Artwork is unavailable.")
-            selected_id = selected["id"]
+            selected_id = selected.get("id")
             if (
                 self.seen is not None
                 and viewer is not None

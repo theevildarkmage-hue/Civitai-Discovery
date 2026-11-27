@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .archive import LEVELS, Artwork, approved_preview
 from .content_policy import Audience
+from .media_availability import MissingArtwork
 
 APP_ID = 0x4344544D
 PAGE_SIZE = 12
@@ -195,6 +196,15 @@ class TimeMachine:
             deterministic=True,
         )
 
+    @staticmethod
+    def _playable(db: sqlite3.Connection, missing: frozenset[MissingArtwork]) -> None:
+        db.create_function(
+            "walk_playable",
+            3,
+            lambda ident, url, kind: (ident, url, kind) not in missing,
+            deterministic=True,
+        )
+
     def cards(
         self,
         owner: int,
@@ -202,11 +212,13 @@ class TimeMachine:
         ratings: Sequence[str],
         audience: Audience | None,
         offset: int,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> dict[str, object]:
         if not 0 <= offset <= MAX_OFFSET or len(followed) > 50_000:
             raise ValueError("Invalid Time Machine selection.")
         with self.connect() as db:
             self._guard(db, ratings, audience)
+            self._playable(db, missing)
             rows = db.execute(
                 """SELECT p.creator,p.name,p.finished,p.advanced,
                 w.id,w.media,w.thumbnail IS NOT NULL AS preview,w.position
@@ -215,6 +227,7 @@ class TimeMachine:
                     SELECT position FROM walk a WHERE a.owner=p.owner AND a.creator=p.creator
                     AND a.position > p.position AND a.availability='available'
                     AND a.media IN ('image','video') AND walk_visible(a.id,p.creator,p.name,a.rating)
+                    AND walk_playable(a.id,a.thumbnail,a.media)
                     ORDER BY position LIMIT 1
                 ) WHERE p.owner=? AND p.creator IN (SELECT value FROM json_each(?))
                 ORDER BY p.advanced,p.name COLLATE NOCASE,p.creator LIMIT ? OFFSET ?""",
@@ -258,11 +271,13 @@ class TimeMachine:
         ratings: Sequence[str],
         audience: Audience | None,
         limit: int,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> tuple[int, ...]:
         if not 1 <= limit <= MAX_PAGE_ITEMS or len(followed) > 50_000:
             raise ValueError("Invalid Time Machine queue.")
         with self.connect() as db:
             self._guard(db, ratings, audience)
+            self._playable(db, missing)
             return tuple(
                 row[0]
                 for row in db.execute(
@@ -274,6 +289,7 @@ class TimeMachine:
                         SELECT 1 FROM walk a WHERE a.owner=p.owner AND a.creator=p.creator
                         AND a.position>p.position AND a.availability='available'
                         AND a.media IN ('image','video') AND walk_visible(a.id,p.creator,p.name,a.rating)
+                        AND walk_playable(a.id,a.thumbnail,a.media)
                     )))
                     ORDER BY p.pages IS NOT NULL,p.advanced,f.value LIMIT ?""",
                     (json.dumps(sorted(followed)), owner, owner, int(time.time()), limit),
@@ -379,11 +395,13 @@ class TimeMachine:
         audience: Audience | None,
         creator: int,
         after: int | None,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> dict[str, object]:
         if creator not in followed:
             raise HistoryConflict("Creator history is unavailable.")
         with self.connect() as db:
             self._guard(db, ratings, audience)
+            self._playable(db, missing)
             p = db.execute(
                 "SELECT name,position,finished FROM progress WHERE owner=? AND creator=?",
                 (owner, creator),
@@ -394,13 +412,15 @@ class TimeMachine:
             total, past = db.execute(
                 """SELECT count(*),coalesce(sum(position<=?),0) FROM walk
                    WHERE owner=? AND creator=? AND availability='available'
-                   AND media IN ('image','video') AND walk_visible(id,creator,?,rating)""",
+                   AND media IN ('image','video') AND walk_visible(id,creator,?,rating)
+                   AND walk_playable(id,thumbnail,media)""",
                 (p["position"], *targets),
             ).fetchone()
             rows = db.execute(
                 """SELECT id,position,media,thumbnail IS NOT NULL AS preview FROM walk
                 WHERE owner=? AND creator=? AND availability='available'
                 AND media IN ('image','video') AND walk_visible(id,creator,?,rating)
+                AND walk_playable(id,thumbnail,media)
                 AND position>? ORDER BY position LIMIT ?""",
                 (*targets, p["position"] if after is None else after, PAGE_SIZE + 1),
             ).fetchall()
@@ -431,16 +451,19 @@ class TimeMachine:
         audience: Audience | None,
         artwork: int,
         selected_creator: int | None = None,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> bool:
         if selected_creator is not None and selected_creator not in followed:
             return False
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._guard(db, ratings, audience)
+            self._playable(db, missing)
             row = db.execute(
                 """SELECT p.creator, w.id,w.position FROM progress p
                 JOIN walk w ON w.owner=p.owner AND w.creator=p.creator AND w.id=?
                 WHERE p.owner=? AND p.creator IN (SELECT value FROM json_each(?))
+                AND walk_playable(w.id,w.thumbnail,w.media)
                 AND ((? IS NOT NULL AND p.creator=? AND w.position>p.position
                     AND w.availability='available' AND w.media IN ('image','video')
                     AND walk_visible(w.id,p.creator,p.name,w.rating))
@@ -448,6 +471,7 @@ class TimeMachine:
                     SELECT position FROM walk a WHERE a.owner=p.owner AND a.creator=p.creator
                     AND a.position>p.position AND a.availability='available'
                     AND a.media IN ('image','video') AND walk_visible(a.id,p.creator,p.name,a.rating)
+                    AND walk_playable(a.id,a.thumbnail,a.media)
                     ORDER BY position LIMIT 1
                 )))""",
                 (

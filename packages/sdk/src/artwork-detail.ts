@@ -1,4 +1,8 @@
-import { createArtworkMedia, releaseArtworkMedia } from "./artwork-media";
+import {
+  createArtworkMedia,
+  mediaWasConfirmedMissing,
+  releaseArtworkMedia,
+} from "./artwork-media";
 import type { ArtistArtwork, ArtworkCarousel } from "./artwork-card";
 
 export function attachArtworkNavigation(
@@ -20,31 +24,49 @@ export function attachArtworkNavigation(
   const position = document.createElement("span");
   position.setAttribute("role", "status");
   const announce = (nextCard: ArtistArtwork) => {
+    previous.hidden = next.hidden = position.hidden = nextCard.works < 2;
     position.textContent = `${nextCard.position ?? 1} of ${nextCard.works}`;
   };
   announce(artwork);
   slot.replaceChildren(previous, next, position);
   let busy = false;
+  let direction: "newer" | "older" = "older";
+  let missingWhileBusy = false;
   const current = () =>
     dialog.open && slot.isConnected && !lifetime.signal.aborted;
-  async function move(direction: "newer" | "older"): Promise<void> {
+  async function move(requested: "newer" | "older"): Promise<void> {
     if (busy || !current()) return;
     busy = true;
+    direction = requested;
     for (const button of [previous, next])
       button.setAttribute("aria-disabled", "true");
     position.textContent = "Checking artwork…";
-    const selected = await carousel.move(direction, current);
+    const selected = await carousel.move(requested, current);
     if (!current()) return;
     if (selected) {
       render(selected);
       announce(selected);
-    } else
+    } else if (!carousel.connected()) {
+      dialog.close();
+      carousel.focusReplacement();
+    } else {
+      position.hidden = false;
       position.textContent = "Artwork navigation is unavailable. Try again.";
+      if (previous.hidden) next.hidden = false;
+    }
     busy = false;
     for (const button of [previous, next])
       button.removeAttribute("aria-disabled");
+    if (missingWhileBusy) {
+      missingWhileBusy = false;
+      void move(direction);
+    }
   }
   const listen = { signal: lifetime.signal };
+  const stopMissing = carousel.onMissing(() => {
+    if (busy) missingWhileBusy = true;
+    else void move(direction);
+  });
   previous.addEventListener("click", () => void move("newer"), listen);
   next.addEventListener("click", () => void move("older"), listen);
   dialog.addEventListener(
@@ -59,6 +81,7 @@ export function attachArtworkNavigation(
         event.defaultPrevented
       )
         return;
+      if (previous.hidden) return;
       if (
         event.target instanceof Element &&
         event.target.closest(
@@ -71,13 +94,17 @@ export function attachArtworkNavigation(
     },
     listen,
   );
-  return () => lifetime.abort();
+  return () => {
+    stopMissing();
+    lifetime.abort();
+  };
 }
 
 type DetailMedia = {
   kind: "image" | "video";
   creator: string;
   media?: string;
+  unavailable?: () => void;
 };
 
 export function renderArtworkDetailMedia(
@@ -86,16 +113,20 @@ export function renderArtworkDetailMedia(
 ): void {
   releaseArtworkMedia(target);
   if (!detail.media) return;
+  const source = detail.media;
+  const requestedAt = performance.now();
   const media = createArtworkMedia(detail.kind, detail.creator, detail.media);
   if (!media) return;
   media.addEventListener(
     "error",
     () => {
       if (!media.isConnected) return;
+      const missing = mediaWasConfirmedMissing(source, requestedAt);
       releaseArtworkMedia(target);
       const message = document.createElement("p");
       message.textContent = "This preview is not available.";
       target.append(message);
+      if (missing) detail.unavailable?.();
     },
     { once: true },
   );

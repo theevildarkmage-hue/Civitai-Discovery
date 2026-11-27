@@ -72,7 +72,11 @@ export function renderHistory(
   app: string,
   decorations: boolean,
   request: Request,
-  open: (card: HistoryCard, mark: () => Promise<void>) => void,
+  open: (
+    card: HistoryCard,
+    mark: () => Promise<void>,
+    unavailable?: () => void,
+  ) => void,
 ): void {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -231,14 +235,30 @@ export function renderHistory(
                   : `Open artwork ${card.id} by ${card.creator}`,
               media: (id, cover) =>
                 `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
-              open: () =>
-                open(card, async () => {
-                  await request(selectedPath(), {
-                    action: "seen",
-                    artworks: [card.id],
-                  });
-                  await load();
-                }),
+              removed: () => {
+                pending.delete(rendered.trigger);
+                lookup.delete(card.id);
+                queueMicrotask(() => {
+                  if (
+                    generation === current &&
+                    section.isConnected &&
+                    !section.closest("[hidden]")
+                  )
+                    void load(offset, undefined, after);
+                });
+              },
+              open: (_artwork, _trigger, _carousel, _update, unavailable) =>
+                open(
+                  card,
+                  async () => {
+                    await request(selectedPath(), {
+                      action: "seen",
+                      artworks: [card.id],
+                    });
+                    await load();
+                  },
+                  unavailable,
+                ),
             },
             deck,
             sources,

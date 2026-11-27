@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import httpx
 
 from .archive import approved_preview
+from .media_availability import MediaAvailability
 
 MAX_COVER = 256 * 1024
 MAX_RANGE = 2 * 1024 * 1024
@@ -26,8 +27,9 @@ ORIGINAL_PHOTO = re.compile(
 
 
 class MediaError(RuntimeError):
-    def __init__(self, status: int):
+    def __init__(self, status: int, *, upstream_missing: bool = False):
         self.status = status
+        self.upstream_missing = upstream_missing
         super().__init__("App media unavailable.")
 
 
@@ -85,6 +87,7 @@ class MediaRelay:
     ):
         self.transport = transport
         self.clock = clock
+        self.availability = MediaAvailability(clock)
         self.admission = threading.Lock()
         self.active: set[str] = set()
         self.cover_active = False
@@ -151,7 +154,7 @@ class MediaRelay:
                 client.stream("GET", source, headers=headers) as response,
             ):
                 if response.status_code in (404, 410):
-                    raise MediaError(404)
+                    raise MediaError(404, upstream_missing=True)
                 if response.status_code == 416:
                     raise MediaError(416)
                 if (

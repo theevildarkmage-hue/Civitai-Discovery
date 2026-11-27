@@ -10,6 +10,7 @@ from .archive import CoverageError
 from .civitai_gateway import GatewayError, ListingGateway, bounded_int, bounded_text
 from .content_mirror import ContentMirror
 from .content_policy import ArtworkTags, Audience, ContentShape, normalize_artwork_tags
+from .media_availability import MissingArtwork
 from .social_gateway import SocialError, SocialGateway
 from .time_machine import HistoryConflict, HistoryCursor, TimeMachine
 
@@ -47,6 +48,7 @@ class TimeMachineJobs:
         audience: Audience | None,
         allowed: Callable[[], bool],
         selected: int | None = None,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> None:
         with self.lock:
             if self.stop.is_set() or self.active is not None or time.monotonic() < self.retry_at:
@@ -54,7 +56,7 @@ class TimeMachineJobs:
             self.active, self.failed = owner, None
             self.worker = threading.Thread(
                 target=self._work,
-                args=(owner, followed, tuple(ratings), audience, allowed, selected),
+                args=(owner, followed, tuple(ratings), audience, allowed, selected, missing),
                 daemon=True,
                 name="time-machine-prepare",
             )
@@ -68,6 +70,7 @@ class TimeMachineJobs:
         audience: Audience | None,
         allowed: Callable[[], bool],
         selected: int | None,
+        missing: frozenset[MissingArtwork],
     ) -> None:
         delay = 0.0
         try:
@@ -79,7 +82,9 @@ class TimeMachineJobs:
                 self.store.pending_tags(owner, followed, ratings, audience) if audience else ()
             )
             need = (
-                () if pending else self.store.todo(owner, followed, ratings, audience, PRIME_BATCH)
+                ()
+                if pending
+                else self.store.todo(owner, followed, ratings, audience, PRIME_BATCH, missing)
             )
             if selected is not None and selected in followed and not pending:
                 check = self.store.checkpoint(owner, selected)

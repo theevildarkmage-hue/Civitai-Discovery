@@ -4,9 +4,10 @@ export function localMedia(source?: string): string | undefined {
   return source;
 }
 
-export function generatedCoverWasServed(
+function responseMarks(
   source: string,
   requestedAt: number,
+  marker: string,
 ): boolean {
   if (!localMedia(source) || typeof PerformanceResourceTiming === "undefined")
     return false;
@@ -16,8 +17,22 @@ export function generatedCoverWasServed(
   return (
     last instanceof PerformanceResourceTiming &&
     last.startTime >= requestedAt &&
-    !!last.serverTiming?.some(({ name }) => name === "cad-generated-cover")
+    !!last.serverTiming?.some(({ name }) => name === marker)
   );
+}
+
+export function generatedCoverWasServed(
+  source: string,
+  requestedAt: number,
+): boolean {
+  return responseMarks(source, requestedAt, "cad-generated-cover");
+}
+
+export function mediaWasConfirmedMissing(
+  source: string,
+  requestedAt: number,
+): boolean {
+  return responseMarks(source, requestedAt, "cad-missing-media");
 }
 
 export function createArtworkMedia(

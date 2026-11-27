@@ -40,6 +40,7 @@ from .identity_http import (
     make_identity,
     make_offline_enrollment_preview,
 )
+from .media_availability import MediaScope
 from .module_contracts import ModuleCommand, PersonalView
 from .module_media import MediaError, MediaRelay, MediaResult, generated_photo_cover
 from .modules import GalleryOutdated, ModuleRegistry, ModuleUnavailable
@@ -139,6 +140,14 @@ class LocalServices:
             Diagnostics(root),
             network,
         )
+
+
+def gallery_media_scope(viewer: SessionState, app: str, window: GalleryWindow) -> MediaScope:
+    return MediaScope(
+        viewer.owner_id,
+        app,
+        (window.day, window.segment, window.selected_models, window.media_type),
+    )
 
 
 def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
@@ -643,16 +652,20 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                     status_code=422, detail="Invalid Time Machine operation."
                 ) from None
         try:
+            viewer = request.state.discovery_viewer
             return await run_in_threadpool(
                 registry.history,
                 app_id,
-                request.state.discovery_viewer,
+                viewer,
                 offset,
                 command.action if command else "",
                 command.artworks if command else (),
                 search,
                 creator,
                 after,
+                services.media.availability.known(MediaScope(viewer.owner_id, app_id, "history"))
+                if services.media
+                else frozenset(),
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Time Machine is unavailable.") from None
@@ -738,12 +751,19 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         if step is not None and position is not None:
             raise HTTPException(status_code=422, detail="Choose one carousel navigation action.")
         try:
+            window = GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+            viewer = request.state.discovery_viewer
             return registry.gallery_artwork(
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                window,
                 artwork,
-                request.state.discovery_viewer,
+                viewer,
                 navigation=step if step is not None else position,
+                missing=services.media.availability.known(
+                    gallery_media_scope(viewer, app_id, window)
+                )
+                if services.media
+                else frozenset(),
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Artwork is unavailable.") from None
@@ -796,41 +816,80 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                     registry.media_source, app_id, artwork, window, viewer
                 )
 
-            source = await locate(request.state.discovery_viewer)
+            initial = request.state.discovery_viewer
+            source = await locate(initial)
+            scope = (
+                gallery_media_scope(initial, app_id, window)
+                if window is not None
+                else MediaScope(
+                    initial.owner_id,
+                    app_id,
+                    "history" if history else ("community", intent) if community else "archive",
+                )
+            )
+            target = (artwork, *source)
             ranges = request.headers.getlist("range")
             if len(ranges) > 1:
                 raise MediaError(416)
 
-            async def load_media(address: str) -> MediaResult:
-                return await run_in_threadpool(
-                    relay.read, app_id, address, source[1], ranges[0] if ranges else None, cover
-                )
-
-            preview = generated_photo_cover(source[0]) if cover and source[1] == "image" else None
-            if original_cover and preview is None:
-                raise ModuleUnavailable("App media is unavailable.")
-            chosen = source[0] if original_cover else (preview or source[0])
-            try:
-                asset = await load_media(chosen)
-            except MediaError as error:
-                if original_cover or preview is None or error.status not in (404, 415):
-                    raise
+            async def require_current() -> None:
                 fresh = await session(request)
                 if (
                     not fresh.authenticated
-                    or fresh.owner_id != request.state.discovery_viewer.owner_id
+                    or fresh.owner_id != initial.owner_id
                     or await locate(fresh) != source
                 ):
-                    raise ModuleUnavailable("App media is unavailable.") from None
-                chosen = source[0]
-                asset = await load_media(chosen)
-            viewer = await session(request)
-            if (
-                not viewer.authenticated
-                or viewer.owner_id != request.state.discovery_viewer.owner_id
-                or await locate(viewer) != source
-            ):
+                    raise ModuleUnavailable("App media is unavailable.")
+
+            async def load_media(address: str, bounded_cover: bool = cover) -> MediaResult:
+                return await run_in_threadpool(
+                    relay.read,
+                    app_id,
+                    address,
+                    source[1],
+                    ranges[0] if ranges else None,
+                    bounded_cover,
+                )
+
+            def confirmed_missing() -> HTTPException:
+                return HTTPException(
+                    status_code=404,
+                    detail="App media is unavailable.",
+                    headers={"Server-Timing": "cad-missing-media"},
+                )
+
+            preview = generated_photo_cover(source[0]) if source[1] == "image" else None
+            if original_cover and preview is None:
                 raise ModuleUnavailable("App media is unavailable.")
+            if target in relay.availability.known(scope):
+                await require_current()
+                raise confirmed_missing()
+            chosen = preview if cover and not original_cover and preview else source[0]
+            alternate = (
+                (source[0] if chosen == preview else preview) if not original_cover else None
+            )
+            try:
+                asset = await load_media(chosen)
+            except MediaError as error:
+                if alternate is None or not (
+                    error.upstream_missing or cover and error.status == 415
+                ):
+                    if preview is None and error.upstream_missing:
+                        await require_current()
+                        relay.availability.remember(scope, target)
+                        raise confirmed_missing() from None
+                    raise
+                await require_current()
+                chosen = alternate
+                try:
+                    asset = await load_media(chosen, cover or chosen == preview)
+                except MediaError as second:
+                    if error.upstream_missing and second.upstream_missing:
+                        await require_current()
+                        relay.availability.remember(scope, target)
+                        raise confirmed_missing() from None
+                    raise
+            await require_current()
         except ModuleUnavailable, CommunityError:
             raise HTTPException(status_code=404, detail="App media is unavailable.") from None
         except MediaError as error:
@@ -838,7 +897,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 status_code=error.status, detail="App media is unavailable."
             ) from None
         headers = {"Cross-Origin-Resource-Policy": "same-origin"}
-        if preview is not None and chosen == preview:
+        if cover and preview is not None and chosen == preview:
             # A same-origin decoder can identify a served variant without reading raw bytes twice.
             headers["Server-Timing"] = "cad-generated-cover"
         if asset.range:

@@ -12,6 +12,7 @@ from typing import Literal
 from .archive import CHICAGO, LEVELS, Archive, Window
 from .content_policy import Audience
 from .gallery_models import matches_model, model_labels
+from .media_availability import MissingArtwork
 from .module_contracts import PersonalView
 from .social_snapshots import SocialSnapshot
 
@@ -420,6 +421,7 @@ class ArchiveGallery:
         artwork: int,
         media: bool,
         navigation: GalleryNavigation | None = None,
+        missing: frozenset[MissingArtwork] = frozenset(),
     ) -> dict[str, object] | None:
         day = window.day
         if day is None or not date(2000, 1, 1) <= day <= datetime.now(CHICAGO).date():
@@ -433,25 +435,34 @@ class ArchiveGallery:
         allowed = f"""rating IN ({placeholders}) AND created_ms>=? AND created_ms<?
             AND availability='available' AND creator IS NOT NULL AND creator<>''
             AND gallery_media(media_type) AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)"""
+        viable = f"{allowed} AND gallery_playable(id,thumbnail,media_type)"
         with self.archive.connection() as db:
             db.execute("BEGIN")
             window.bind_filters(db)
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
+            db.create_function(
+                "gallery_playable",
+                3,
+                lambda ident, url, kind: (ident, url, kind) not in missing,
+                deterministic=True,
+            )
             row = db.execute(
-                f"""SELECT id, created_ms, creator, media_type, stats, thumbnail IS NOT NULL AS preview
+                f"""SELECT id, created_ms, creator, media_type, stats, thumbnail,
+                    thumbnail IS NOT NULL AS preview
                     FROM metadata WHERE id=? AND {allowed}""",  # noqa: S608
                 (artwork, *params),
             ).fetchone()
             if row is None:
                 return None
             creator_key = row["creator"].casefold()
+            anchor_missing = (artwork, row["thumbnail"], row["media_type"]) in missing
             if navigation is not None:
                 # The anchor must itself be allowed. A navigation target can only
                 # come from that same creator and the currently allowed window.
                 columns = (
                     "id, created_ms, creator, media_type, stats, thumbnail IS NOT NULL AS preview"
                 )
-                scope = f"{allowed} AND creator_key(creator)=?"
+                scope = f"{viable} AND creator_key(creator)=?"
                 values = (*params, creator_key)
                 if isinstance(navigation, int):
                     if navigation < 1:
@@ -476,22 +487,27 @@ class ArchiveGallery:
                             values,
                         ).fetchone()
                 if row is None:
+                    if anchor_missing and isinstance(navigation, str):
+                        return {"exhausted": True}
                     return None
                 artwork = row["id"]
+            elif anchor_missing:
+                return None
             neighbors = []
             for comparison, order in ((">", "ASC"), ("<", "DESC")):
                 neighbor = db.execute(
-                    f"""SELECT id FROM metadata WHERE {allowed} AND creator_key(creator)=?
+                    f"""SELECT id FROM metadata WHERE {viable} AND creator_key(creator)=?
                         AND (created_ms,id) {comparison} (?,?)
                         ORDER BY created_ms {order},id {order} LIMIT 1""",  # noqa: S608
                     (*params, creator_key, row["created_ms"], artwork),
                 ).fetchone()
                 neighbors.append(neighbor["id"] if neighbor is not None else None)
-            position = db.execute(
-                f"""SELECT count(*)+1 FROM metadata WHERE {allowed} AND creator_key(creator)=?
-                    AND (created_ms,id)>(?,?)""",  # noqa: S608 - placeholders only
-                (*params, creator_key, row["created_ms"], artwork),
-            ).fetchone()[0]
+            position, works, reactions = db.execute(
+                f"""SELECT 1+count(*) FILTER (WHERE (created_ms,id)>(?,?)),
+                    count(*),coalesce(sum(max(0,reactions)),0)
+                    FROM metadata WHERE {viable} AND creator_key(creator)=?""",  # noqa: S608
+                (row["created_ms"], artwork, *params, creator_key),
+            ).fetchone()
         return {
             "id": artwork,
             "creator": row["creator"],
@@ -501,6 +517,8 @@ class ArchiveGallery:
             "older": neighbors[1],
             "stats": reaction_counts(row["stats"]),
             "position": position,
+            "works": works,
+            "reactions": reactions,
         }
 
     def visible_artworks(

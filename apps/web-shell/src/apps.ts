@@ -181,7 +181,9 @@ export function createAppPanel(
     stopDetailNavigation?.();
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
-    showCard(app, card, name, window);
+    showCard(app, card, name, window, undefined, () =>
+      carousel?.reportMissing(card.id),
+    );
     details.showModal();
     if (!window) return;
     if (social) addActions(card.id);
@@ -203,7 +205,9 @@ export function createAppPanel(
         card as GalleryCard,
         carousel,
         (selected) => {
-          showCard(app, selected, name, window);
+          showCard(app, selected, name, window, undefined, () =>
+            carousel.reportMissing(selected.id),
+          );
           if (social) addActions(selected.id);
         },
       );
@@ -215,6 +219,7 @@ export function createAppPanel(
     card: HistoryCard,
     mark: () => Promise<void>,
     social: boolean,
+    unavailable?: () => void,
   ): void {
     detailNav.replaceChildren();
     actionPanel.replaceChildren();
@@ -223,7 +228,17 @@ export function createAppPanel(
       artwork: String(card.id),
       history: "true",
     });
-    showCard(app, card, card.creator, undefined, `/api/app-media?${params}`);
+    showCard(
+      app,
+      card,
+      card.creator,
+      undefined,
+      `/api/app-media?${params}`,
+      () => {
+        details.close();
+        unavailable?.();
+      },
+    );
     const hint = node("span");
     hint.setAttribute("role", "status");
     const read = button("Mark as seen", () => {
@@ -246,6 +261,7 @@ export function createAppPanel(
     name: string,
     window?: GalleryWindow,
     customUrl?: string,
+    unavailable?: () => void,
   ): void {
     detailName.textContent = name;
     detailBody.textContent = `Collection record ${card.id} · ${card.media_type}`;
@@ -255,6 +271,9 @@ export function createAppPanel(
       media: card.hasMedia
         ? (customUrl ?? galleryMedia(app, card.id, window))
         : undefined,
+      unavailable: () => {
+        if (details.open) unavailable?.();
+      },
     });
   }
 
@@ -433,7 +452,8 @@ export function createAppPanel(
             id,
             block.card_metadata === true,
             request,
-            (card, mark) => openHistory(id, card, mark, block.social_actions),
+            (card, mark, unavailable) =>
+              openHistory(id, card, mark, block.social_actions, unavailable),
           );
         } else if (block.kind === "archive") {
           const cards = node("div");

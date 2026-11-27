@@ -9,6 +9,7 @@ import {
   watchArtworkCovers,
   type ArtistArtwork,
   type ArtworkCarousel,
+  type ArtworkSelection,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import {
@@ -623,6 +624,7 @@ export function renderGallery(
                 : undefined,
             media: (id, cover) => galleryMedia(app, id, selected, cover),
             recoverCover: originalCover,
+            focusFallback: submit,
             navigate: (id, destination) => {
               const query = new URLSearchParams({
                 app_id: app,
@@ -633,7 +635,21 @@ export function renderGallery(
                 String(destination),
               );
               appendGalleryWindow(query, selected);
-              return request<GalleryCard>(`/api/app-gallery-artwork?${query}`);
+              return request<ArtworkSelection>(
+                `/api/app-gallery-artwork?${query}`,
+              );
+            },
+            removed: () => {
+              painted = undefined;
+              unseen.delete(rendered.trigger);
+              lookup.delete(card.id);
+              if (current === generation && section.isConnected) {
+                const remaining = cards.children.length;
+                const removed = data.cards.length - remaining;
+                status.textContent = remaining
+                  ? `Showing ${remaining} of ${data.cards.length} artists on this page. ${removed === 1 ? "One has" : `${removed} have`} no available artwork. ${coverage}`
+                  : `No artwork on this page can be previewed. ${coverage}`;
+              }
             },
             open: (artwork, _, carousel, update) =>
               open(artwork, selected, carousel, update),
