@@ -350,7 +350,8 @@ def test_daily_gallery_popular_on_owned_browser(
         expect(card).to_be_visible()
         page.unroute(display_route, hold_media_save)
         resumed_reads = [
-            req for req in dispatched
+            req
+            for req in dispatched
             if req not in gallery_reads_before and urlsplit(req.url).path == "/api/app-gallery"
         ]
         assert len(resumed_reads) == 1
