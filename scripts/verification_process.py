@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 from typing import BinaryIO
 
 TIMEOUT = 124
@@ -26,6 +27,11 @@ if sys.platform == "win32":
     PROCESS_GROUP_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
 else:
     PROCESS_GROUP_FLAGS = 0
+
+
+def terminate_as_interrupt(_signal: int, _frame: FrameType | None) -> None:
+    """Run the normal owned-tree cleanup when a POSIX runner cancels a stage."""
+    raise KeyboardInterrupt
 
 
 class _BasicLimits(ctypes.Structure):

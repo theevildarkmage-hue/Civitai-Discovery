@@ -1,7 +1,9 @@
 """Run the same ordered verification gate locally and in CI."""
 
+import argparse
 import json
 import os
+import signal
 import sys
 import tempfile
 from dataclasses import asdict
@@ -11,11 +13,21 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
-from scripts.verification_process import StageResult, run_stage  # noqa: E402
+from scripts.verification_process import (  # noqa: E402
+    INTERRUPTED,
+    StageResult,
+    run_stage,
+    terminate_as_interrupt,
+)
 from scripts.verify_pytest import LIMIT_ENV, TEST_SECONDS, TRACE_ENV  # noqa: E402
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pytest", nargs=argparse.REMAINDER, help="Bound a targeted pytest run.")
+    options = parser.parse_args()
+    if options.pytest == []:
+        parser.error("Supply at least one pytest argument, or omit --pytest for the full gate.")
     npm = "npm.cmd" if os.name == "nt" else "npm"
     python = sys.executable
     # seconds per stage. Collection and session fixtures also fall under the
@@ -31,6 +43,9 @@ def main() -> int:
         ("production browser bundle", 120, (npm, "run", "build")),
         ("pytest acceptance", 1500, (python, "-m", "pytest", "-q", "--durations=12")),
     ]
+    targeted = options.pytest is not None
+    if targeted:
+        steps = [("focused pytest", 1500, (python, "-m", "pytest", "-q", *options.pytest))]
     location = ROOT / "artifacts" / "verification"
     location.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="run-", dir=location))
@@ -53,6 +68,8 @@ def main() -> int:
             print(line.encode(encoding, errors="replace").decode(encoding), flush=True)
 
         emit(f"[verify] Local evidence: {run.relative_to(ROOT).as_posix()}")
+        if targeted:
+            emit("[verify] Targeted tests only. This run cannot close an acceptance gate.")
         for name, budget, step in steps:
             result = run_stage(
                 name,
@@ -61,7 +78,9 @@ def main() -> int:
                 environment,
                 emit,
                 timeout=budget,
-                test_timeout=TEST_SECONDS if name == "pytest acceptance" else None,
+                test_timeout=TEST_SECONDS
+                if name in ("pytest acceptance", "focused pytest")
+                else None,
             )
             statuses.append(result)
             (run / "summary.json").write_text(
@@ -69,9 +88,17 @@ def main() -> int:
             )
             if result.status:
                 return result.status if result.status > 0 else 128 - result.status
-        emit(f"[verify] All {len(statuses)} stages passed.")
+        if targeted:
+            emit("[verify] Targeted tests passed.")
+        else:
+            emit(f"[verify] All {len(statuses)} stages passed.")
         return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if os.name == "posix":
+        signal.signal(signal.SIGTERM, terminate_as_interrupt)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(INTERRUPTED)

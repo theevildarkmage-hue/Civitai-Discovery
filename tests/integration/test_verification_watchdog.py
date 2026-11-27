@@ -1,6 +1,7 @@
 """Probe the actual verifier against hanging tests and orphaned child processes."""
 
 import os
+import signal
 import socket
 import sys
 import textwrap
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.verification_process import INTERRUPTED, TIMEOUT, run_stage
+from scripts.verification_process import INTERRUPTED, TIMEOUT, run_stage, terminate_as_interrupt
 from scripts.verify_pytest import LIMIT_ENV, TRACE_ENV
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,7 +61,7 @@ def test_a_hung_case_fails_with_its_name_and_stack(tmp_path: Path, phase: str) -
     assert "Timeout" in diagnostic and "test_synthetic_watchdog.py" in diagnostic
 
 
-@pytest.mark.parametrize("exit_mode", ["timeout", "success", "interrupt"])
+@pytest.mark.parametrize("exit_mode", ["timeout", "success", "interrupt", "terminate"])
 def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) -> None:
     marker = tmp_path / "owned-port"
     listener = textwrap.dedent("""
@@ -89,6 +90,15 @@ def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) 
         lines.append(line)
         if exit_mode == "interrupt" and line == "owned listener started":
             raise KeyboardInterrupt
+        if exit_mode == "terminate" and line == "owned listener started":
+            if os.name != "posix":
+                terminate_as_interrupt(signal.SIGTERM, None)
+            else:
+                previous = signal.signal(signal.SIGTERM, terminate_as_interrupt)
+                try:
+                    signal.raise_signal(signal.SIGTERM)
+                finally:
+                    signal.signal(signal.SIGTERM, previous)
 
     result = run_stage(
         "synthetic process tree",
@@ -111,6 +121,7 @@ def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) 
         "timeout": (TIMEOUT, "stage deadline exceeded"),
         "success": (0, "completed"),
         "interrupt": (INTERRUPTED, "interrupted"),
+        "terminate": (INTERRUPTED, "interrupted"),
     }[exit_mode]
     port = int(marker.read_text(encoding="ascii"))
     deadline = time.monotonic() + 3
