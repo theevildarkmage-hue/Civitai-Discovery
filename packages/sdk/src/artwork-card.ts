@@ -11,6 +11,7 @@ export type Artwork = {
   creator: string;
   media_type: "image" | "video";
   hasMedia: boolean;
+  createdDay?: string | null;
 };
 export type ArtistArtwork = Artwork & {
   works: number;
@@ -53,6 +54,7 @@ type CardOptions = {
   element?: "li" | "article";
   density?: "compact" | "portrait";
   subtitle?: string;
+  archiveDay?: string;
   avatar?: string;
   readDecoration?: (id: number) => Promise<CardDecoration | undefined>;
   openLabel?: string;
@@ -80,6 +82,13 @@ type CardOptions = {
     unavailable?: () => void,
   ) => void;
 };
+
+const cardDate = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const node = document.createElement(tag);
@@ -338,10 +347,14 @@ export function renderArtworkCard(
   avatar.className = "artist-initial";
   avatar.setAttribute("aria-hidden", "true");
   const byline = element("span");
+  const dateLine = element("small");
+  const date = element("time");
+  dateLine.append(date);
   const followers = element("small");
   followers.hidden = true;
   byline.append(
     element("strong", card.creator),
+    dateLine,
     element("small", options.subtitle),
     followers,
   );
@@ -603,6 +616,15 @@ export function renderArtworkCard(
 
   function paint(initial = false) {
     clearCoverRetry();
+    const day = options.archiveDay ?? displayed.createdDay;
+    const dateValue =
+      day && /^\d{4}-\d{2}-\d{2}$/.test(day)
+        ? new Date(`${day}T00:00:00Z`)
+        : undefined;
+    dateLine.hidden = !dateValue || !Number.isFinite(dateValue.valueOf());
+    date.dateTime = dateLine.hidden ? "" : (day ?? "");
+    date.textContent =
+      !dateLine.hidden && dateValue ? cardDate.format(dateValue) : "";
     const evidence = displayed.id === card.id ? card.indicator : undefined;
     kind.toggleAttribute("data-recommendation", !!evidence);
     kind.textContent =

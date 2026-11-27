@@ -92,6 +92,7 @@ class CommunityArt:
     rating: int
     source: str
     tags: ArtworkTags | None
+    created_day: str | None = None
 
 
 class CommunityArtwork(SocialGateway):
@@ -168,6 +169,15 @@ class CommunityArtwork(SocialGateway):
             stamp = datetime.fromisoformat(published)
             if stamp.tzinfo is None or stamp > datetime.now(UTC):
                 return None
+            created = detail.get("createdAt")
+            artwork_stamp = stamp
+            if isinstance(created, str) and len(created) <= 64:
+                try:
+                    candidate = datetime.fromisoformat(created)
+                    if candidate.tzinfo is not None and candidate <= stamp:
+                        artwork_stamp = candidate
+                except ValueError:
+                    pass
             tag_set = None
             if tags:
                 raw = self.trait_batch(
@@ -175,7 +185,16 @@ class CommunityArtwork(SocialGateway):
                 )
                 tag_set = normalize_artwork_tags(raw[0])
             assert rating is not None
-            return CommunityArt(artwork, creator, username, media, rating, source, tag_set)
+            return CommunityArt(
+                artwork,
+                creator,
+                username,
+                media,
+                rating,
+                source,
+                tag_set,
+                artwork_stamp.astimezone(UTC).date().isoformat(),
+            )
         except IdentityUnavailable, SocialError:
             raise CommunityError("unavailable") from None
         except IdentityDenied:

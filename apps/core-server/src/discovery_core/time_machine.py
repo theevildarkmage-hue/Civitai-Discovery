@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .archive import LEVELS, Artwork, approved_preview
@@ -20,6 +21,13 @@ MAX_OFFSET = 12_000
 
 class HistoryConflict(ValueError):
     pass
+
+
+def artwork_day(created_ms: int) -> str | None:
+    try:
+        return datetime.fromtimestamp(created_ms / 1000, UTC).date().isoformat()
+    except ValueError, OverflowError, OSError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -221,7 +229,7 @@ class TimeMachine:
             self._playable(db, missing)
             rows = db.execute(
                 """SELECT p.creator,p.name,p.finished,p.advanced,
-                w.id,w.media,w.thumbnail IS NOT NULL AS preview,w.position
+                w.id,w.media,w.thumbnail IS NOT NULL AS preview,w.position,w.created
                 FROM progress p JOIN walk w ON w.owner=p.owner AND w.creator=p.creator
                 AND w.position = (
                     SELECT position FROM walk a WHERE a.owner=p.owner AND a.creator=p.creator
@@ -251,6 +259,7 @@ class TimeMachine:
                     "media_type": row["media"],
                     "hasMedia": bool(row["preview"]),
                     "complete": bool(row["finished"]),
+                    "createdDay": artwork_day(row["created"]),
                 }
                 for row in rows[:PAGE_SIZE]
             ],
@@ -417,7 +426,7 @@ class TimeMachine:
                 (p["position"], *targets),
             ).fetchone()
             rows = db.execute(
-                """SELECT id,position,media,thumbnail IS NOT NULL AS preview FROM walk
+                """SELECT id,position,media,thumbnail IS NOT NULL AS preview,created FROM walk
                 WHERE owner=? AND creator=? AND availability='available'
                 AND media IN ('image','video') AND walk_visible(id,creator,?,rating)
                 AND walk_playable(id,thumbnail,media)
@@ -438,6 +447,7 @@ class TimeMachine:
                     "media_type": row["media"],
                     "hasMedia": bool(row["preview"]),
                     "complete": bool(p["finished"]),
+                    "createdDay": artwork_day(row["created"]),
                 }
                 for row in rows[:PAGE_SIZE]
             ],

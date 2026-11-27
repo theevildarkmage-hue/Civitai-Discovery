@@ -625,7 +625,7 @@ export function renderGallery(
           card,
           {
             element: "li",
-            subtitle: data.day,
+            archiveDay: data.day,
             readDecoration: decorations
               ? async (id) => (await readDecorations([id]))[String(id)]
               : undefined,

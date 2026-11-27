@@ -413,6 +413,12 @@ def test_time_machine_primes_independently_and_reloads_progress(
         assert hits == [(451, None), (452, None)]
         page.get_by_role("button", name="Load more creator work").click()
         expect(page.get_by_role("button", name="Open artwork 4 by Aster")).to_be_visible()
+        expect(
+            page.get_by_role("button", name="Open artwork 2 by Aster").locator("time")
+        ).to_have_attribute("datetime", "2024-11-03")
+        expect(
+            page.get_by_role("button", name="Open artwork 4 by Aster").locator("time")
+        ).to_have_attribute("datetime", "2025-01-04")
         assert hits == [(451, None), (452, None), (451, "advance")]
         page.screenshot(path=target / f"creator-{width}.png", full_page=True)
         if menus:

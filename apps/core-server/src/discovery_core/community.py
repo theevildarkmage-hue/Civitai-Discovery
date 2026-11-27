@@ -155,7 +155,12 @@ class Community:
         )
 
     def _card(self, art: CommunityArt) -> dict[str, object]:
-        return {"artwork": art.id, "creator": art.username, "media": art.media}
+        return {
+            "artwork": art.id,
+            "creator": art.username,
+            "media": art.media,
+            "createdDay": art.created_day,
+        }
 
     def _lookup(
         self,

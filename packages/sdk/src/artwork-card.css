@@ -417,5 +417,5 @@
 
 .artist-card[data-density="compact"] .artist-stage {
   aspect-ratio: auto;
-  min-height: 7.25rem;
+  min-height: 8.25rem;
 }

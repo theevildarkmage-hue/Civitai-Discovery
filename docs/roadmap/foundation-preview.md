@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 12 |
-| Partial | 65 |
+| Passed | 13 |
+| Partial | 64 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 4 |
@@ -69,6 +69,8 @@ Community now shows brokered avatars, follower counts and grouped first-paint re
 
 The shared carousel now uses wider progress controls on touch-capable browsers and retains exact seeking for points not shown as markers. The browser replay sent touch pointer events to a 33-work card in both tablet themes and verified the outgoing artwork ID. Compared the inspected captures in `artifacts/p7/daily-gallery/touch-exact-*.png`. No physical tablet was used.
 
+The shared card displays localized, absolute dates. Daily Gallery uses the chosen Chicago archive day as v3 did. Time Machine uses the exact archived work date, and Community uses a validated creation date with an official publication date fallback. Neither date display changes any stored chronology. Desktop and tablet before/after comparisons are in `artifacts/foundation/card-dates`.
+
 ## Continuation point
 
-Continue C01 and C08. Inspect pinned v3 `static/ui/cards.js:paint`, `static/app.js:showDetails`, `static/ui/artwork.js`, `tests/card_actions.py` and the details/navigation regressions. Bring actual work dates, visible creator and artwork fields, and bounded generation details into the authorized shared viewer. Reuse the core window and current work checks. Exercise updated fields while navigating a creator, Time Machine and Community, with source reclassification, late responses and responsive controls. C10 and C11 still need the v3 playback policy and bounded recovery. Hosted Supabase remains deferred.
+Continue C08. The pinned `detail_tags_on_demand.py`, `details_navigation_browser.py`, and `detail_dialog_scroll.py` regressions passed in an isolated v3 run. Use the pinned `static/app.js:showDetails` and `static/ui/artwork.js` as the remaining behavioral reference. Extend the existing viewer with bounded authorized fields for the current artwork, generation prompt, model, dimensions, reactions and tags. Reuse one shared SDK viewer for Daily Gallery, Time Machine and Community. Distinguish missing details from an unavailable preview, cancel stale requests, and keep ratings/tags and media authorization in core. Validate close, navigation, clipping, changed policy and artwork target with the real browser. C10 and C11 still need the v3 playback policy and bounded recovery. Hosted Supabase remains deferred.

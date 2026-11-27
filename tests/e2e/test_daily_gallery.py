@@ -73,6 +73,7 @@ def test_daily_gallery_popular_on_owned_browser(
         page = browser.new_page(
             viewport={"width": width, "height": height},
             has_touch=width == 768,
+            locale="en-US",
             extra_http_headers=app.headers,
             service_workers="block",
             color_scheme="dark" if dark else "light",
@@ -124,7 +125,6 @@ def test_daily_gallery_popular_on_owned_browser(
             assert page.locator(".artist-card").evaluate_all(
                 "(cards) => { const boxes = cards.map(c => c.getBoundingClientRect()); return boxes.some(b => b.top === boxes[0].top && innerWidth - b.right <= 42); }"
             )
-        page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
         if width in (1440, 768):
             # Guard the actual production bundle, not a dev server, mock document, or replacement stylesheet.
             shell = page.request.get(app.url + "/")
@@ -163,6 +163,9 @@ def test_daily_gallery_popular_on_owned_browser(
             page.keyboard.press("Escape")
             expect(menu).to_be_focused()
             expect(menu).to_have_attribute("aria-expanded", "false")
+        # Full-page capture can briefly change the effective viewport.
+        # Capture it only after the fixed-window references.
+        page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
         if width == 768:
             page.route("**/api/app-gallery?*", lambda route: route.fulfill(status=503), times=1)
             nav.get_by_role("button", name="Daily Gallery", exact=True).click()
@@ -173,6 +176,9 @@ def test_daily_gallery_popular_on_owned_browser(
         artist = page.locator(".artist-card", has=card)
         expect(artist).to_have_attribute("data-sdk-component", "artwork-card")
         expect(artist).to_have_attribute("data-presentation", "creator")
+        date = artist.locator("time")
+        expect(date).to_have_attribute("datetime", DAY.isoformat())
+        expect(date).to_have_text("Nov 3, 2024")
         inline_newer = artist.get_by_role("button", name="Browse newer artwork")
         inline_older = artist.get_by_role("button", name="Browse older artwork")
         progress = artist.get_by_role("group", name="Artwork carousel positions")
@@ -181,6 +187,7 @@ def test_daily_gallery_popular_on_owned_browser(
         expect(first_position).to_have_attribute("aria-current", "true")
         inline_newer.click()
         expect(second_position).to_have_attribute("aria-current", "true")
+        expect(date).to_have_attribute("datetime", DAY.isoformat())
         inline_older.click()
         expect(first_position).to_have_attribute("aria-current", "true")
         second_position.focus()

@@ -214,6 +214,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                             "availability": "Public",
                             "ingestion": "Scanned",
                             "publishedAt": "2025-11-20T00:00:00Z",
+                            "createdAt": "2025-11-19T03:00:00Z",
                         }
                     }
                 }
@@ -308,6 +309,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             '[data-sdk-component="artwork-card"][data-presentation="artwork"]', has=card
         )
         expect(rendered).to_be_visible()
+        expect(rendered.locator("time")).to_have_attribute("datetime", "2025-11-19")
         expect(rendered.get_by_text("777 followers", exact=True)).to_be_visible()
         avatar = rendered.locator(".artist-initial img")
         expect(avatar).to_be_visible()

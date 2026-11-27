@@ -19,6 +19,7 @@ export type HistoryCard = {
   creator: string;
   media_type: "image" | "video";
   hasMedia: boolean;
+  createdDay?: string | null;
   complete: boolean;
   seenArtwork?: boolean;
 };

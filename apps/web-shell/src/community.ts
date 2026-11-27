@@ -21,6 +21,7 @@ type Card = {
   creator?: string;
   recommender?: string;
   submittedAt?: string;
+  createdDay?: string | null;
 };
 type Quota = { used: number; limit: number; resetsAt: string };
 type State = {
@@ -314,6 +315,7 @@ export function renderCommunity(
             id: card.artwork,
             creator: card.creator ?? "Community creator",
             media_type: card.media,
+            createdDay: card.createdDay,
             hasMedia: false,
             works: 1,
           },
