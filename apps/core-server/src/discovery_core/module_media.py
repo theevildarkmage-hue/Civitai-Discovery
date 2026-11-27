@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import httpx
 
 from .archive import approved_preview
+from .listing_posters import ListingPosterHints
 from .media_availability import MediaAvailability
 
 MAX_COVER = 256 * 1024
@@ -98,10 +99,13 @@ class MediaRelay:
         self,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
+        *,
+        poster_hints: ListingPosterHints | None = None,
     ):
         self.transport = transport
         self.clock = clock
         self.availability = MediaAvailability(clock)
+        self.poster_hints = poster_hints
         self.admission = threading.Lock()
         self.active: set[str] = set()
         self.cover_active = False

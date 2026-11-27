@@ -19,6 +19,7 @@ from .account_avatar import AccountAvatar
 from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
+from .archive import LEVELS
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired, CollectionSelection
@@ -1060,18 +1061,41 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 if ranges:
                     raise MediaError(416)
                 headers = {"Cross-Origin-Resource-Policy": "same-origin"}
-                still = generated_video_poster(source[0]) if source[1] == "video" else None
-                if not still or target in relay.availability.known(scope):
+                if source[1] != "video" or target in relay.availability.known(scope):
                     await require_current()
                     return Response(status_code=204, headers=headers)
-                try:
-                    frame = await run_in_threadpool(relay.read, app_id, still, "image", None, True)
-                except MediaError:
-                    # A failed optional still is not evidence that the video is unavailable.
+
+                def hint() -> str | None:
+                    if relay.poster_hints is None or initial.owner_id is None:
+                        return None
+                    ratings = frozenset(
+                        LEVELS[level] for level in services.settings.read().core.preview_ratings
+                    )
+                    return relay.poster_hints.lookup(initial.owner_id, artwork, source[0], ratings)
+
+                suggested = await run_in_threadpool(hint)
+                generated = generated_video_poster(source[0])
+                for still in dict.fromkeys((suggested, generated)):
+                    if not still:
+                        continue
+                    try:
+                        frame = await run_in_threadpool(
+                            relay.read, app_id, still, "image", None, True
+                        )
+                    except MediaError as error:
+                        # An optional still never establishes video absence.
+                        await require_current()
+                        if error.status == 429:
+                            break
+                        continue
                     await require_current()
-                    return Response(status_code=204, headers=headers)
+                    if still != generated and await run_in_threadpool(hint) != still:
+                        continue
+                    return Response(
+                        frame.body, status_code=200, media_type=frame.mime, headers=headers
+                    )
                 await require_current()
-                return Response(frame.body, status_code=200, media_type=frame.mime, headers=headers)
+                return Response(status_code=204, headers=headers)
 
             async def load_media(address: str, bounded_cover: bool = cover) -> MediaResult:
                 return await run_in_threadpool(
@@ -1365,7 +1389,7 @@ def main() -> None:
             packages.stage_updates(now, authorized)
 
         data.module_tick = module_work
-        media = MediaRelay()
+        media = MediaRelay(poster_hints=data.gateway.poster_hints)
         services = replace(
             services,
             data=data,

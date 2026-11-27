@@ -14,6 +14,7 @@ from typing import Literal
 import httpx
 
 from .archive import LEVELS, MAX_PAGE, Artwork, CoverageError, unix_milliseconds
+from .listing_posters import RATING_MASK, ListingPosterHints
 
 ENDPOINT = "https://civitai.red/api/v1/images"
 MAX_BYTES = 2 * 1024 * 1024
@@ -134,6 +135,7 @@ class ListingGateway:
         self.interval = 0.15
         self.next_collection = 0.0
         self.blocked_until = 0.0
+        self.poster_hints = ListingPosterHints()
 
     def fetch(
         self,
@@ -183,7 +185,7 @@ class ListingGateway:
                     self.next_collection = max(self.next_collection, self.clock()) + self.interval
             if cancel.wait(wait):
                 raise GatewayError("request-canceled")
-            result = self._load(rating, cursor, access, cancel)
+            result = self._load(member, rating, cursor, access, cancel)
             with self.condition:
                 self.interval = max(0.15, self.interval * 0.9)
                 self.cache[key] = (self.clock() + 20, result)
@@ -236,13 +238,13 @@ class ListingGateway:
                 "userId": str(creator),
                 "sort": "Oldest",
                 "period": "AllTime",
-                "browsingLevel": str(sum(LEVELS.values())),
+                "browsingLevel": str(RATING_MASK),
                 "limit": str(MAX_PAGE),
                 "withMeta": "false",
             }
             if cursor is not None:
                 params["cursor"] = cursor
-            result = self._request_page(params, grant[1], cancel)
+            result = self._request_page(params, grant[1], cancel, owner, RATING_MASK, allowed)
             if not allowed() or cancel.is_set():
                 raise GatewayError("request-canceled")
             return result
@@ -250,7 +252,9 @@ class ListingGateway:
             if acquired:
                 reservation.release()
 
-    def _load(self, rating: int, cursor: str | None, access: str, cancel: threading.Event) -> Page:
+    def _load(
+        self, owner: int, rating: int, cursor: str | None, access: str, cancel: threading.Event
+    ) -> Page:
         params = {
             "browsingLevel": str(rating),
             "limit": str(MAX_PAGE),
@@ -260,9 +264,17 @@ class ListingGateway:
         }
         if cursor is not None:
             params["cursor"] = cursor
-        return self._request_page(params, access, cancel)
+        return self._request_page(params, access, cancel, owner, rating)
 
-    def _request_page(self, params: dict[str, str], access: str, cancel: threading.Event) -> Page:
+    def _request_page(
+        self,
+        params: dict[str, str],
+        access: str,
+        cancel: threading.Event,
+        owner: int,
+        scope: int,
+        allowed: Callable[[], bool] | None = None,
+    ) -> Page:
         headers = {
             "Authorization": "Bearer " + access,
             "Accept": "application/json",
@@ -314,4 +326,8 @@ class ListingGateway:
             next_cursor = str(next_cursor)
         if next_cursor is not None and not isinstance(next_cursor, str):
             raise CoverageError("invalid-cursor")
-        return Page(tuple(normalize(item) for item in entries), next_cursor)
+        rows = tuple(normalize(item) for item in entries)
+        if cancel.is_set() or (allowed is not None and not allowed()):
+            raise GatewayError("request-canceled")
+        self.poster_hints.capture(owner, scope, entries, rows)
+        return Page(rows, next_cursor)
