@@ -848,6 +848,14 @@ input[type="date"] {
   gap: 0.45rem;
   padding-block-end: 0.8rem;
   border-bottom: 1px solid var(--border);
+  position: sticky;
+  z-index: 10;
+  top: 0;
+}
+
+.authenticated-workspace .navigation:not(.navigation-stack)[data-scrolled] {
+  background: var(--bar);
+  box-shadow: 0 0.4rem 1rem #0b08162b;
 }
 
 .authenticated-workspace .navigation button {

@@ -21,6 +21,7 @@ import {
   renderGallery,
   type GalleryWindow,
   type GalleryCard,
+  type GalleryPosition,
   type PersonalView,
 } from "./gallery";
 import { renderHistory, type HistoryCard } from "./history";
@@ -121,6 +122,7 @@ export function createAppPanel(
   open: (id: string) => Promise<void>;
   leave: () => void;
   refresh: () => Promise<void>;
+  capture: () => void;
 } {
   const list = document.getElementById("installed-apps")!;
   const surface = document.getElementById("app-surface")!;
@@ -134,6 +136,16 @@ export function createAppPanel(
   const installNote = document.getElementById("app-install-note")!;
   const feedback = document.getElementById("app-feedback")!;
   let generation = 0;
+  const galleryPositions = new Map<string, GalleryPosition>();
+  let captureGallery:
+    { id: string; position: () => GalleryPosition | undefined } | undefined;
+  function saveGallery() {
+    if (!captureGallery) return;
+    const position = captureGallery.position();
+    if (position) galleryPositions.set(captureGallery.id, position);
+    else galleryPositions.delete(captureGallery.id);
+    captureGallery = undefined;
+  }
   async function refreshRegistry(): Promise<void> {
     const status = await request<Registry>("/api/apps");
     if (document.getElementById("apps")?.hidden || !surface.hidden) {
@@ -242,6 +254,7 @@ export function createAppPanel(
   }
 
   async function load(): Promise<void> {
+    saveGallery();
     const current = ++generation;
     active();
     list.hidden = false;
@@ -326,6 +339,7 @@ export function createAppPanel(
   }
 
   async function open(id: string): Promise<void> {
+    saveGallery();
     const current = ++generation;
     try {
       const state = await request<Screen>(
@@ -372,7 +386,8 @@ export function createAppPanel(
         section.append(node("h4", block.title));
         if (block.kind === "text") section.append(node("p", block.body));
         else if (block.kind === "gallery") {
-          renderGallery(
+          const remembersPosition = captureGallery === undefined;
+          const position = renderGallery(
             section,
             block.personal_views,
             block.seen_tracking,
@@ -400,7 +415,9 @@ export function createAppPanel(
                 true,
                 (state) => update(artwork, state),
               ),
+            remembersPosition ? galleryPositions.get(id) : undefined,
           );
+          if (remembersPosition) captureGallery = { id, position };
         } else if (block.kind === "profile") {
           renderProfile(section, id, request);
         } else if (block.kind === "community") {
@@ -463,6 +480,8 @@ export function createAppPanel(
     .getElementById("app-detail-close")!
     .addEventListener("click", () => details.close());
   window.addEventListener("discovery-content-change", () => {
+    galleryPositions.clear();
+    captureGallery = undefined;
     if (details.open) details.close();
   });
   details.addEventListener("close", () => {
@@ -479,11 +498,13 @@ export function createAppPanel(
     load: () => void load(),
     open,
     leave: () => {
+      saveGallery();
       ++generation;
       surface.replaceChildren();
       surface.hidden = true;
       if (details.open) details.close();
     },
     refresh: refreshRegistry,
+    capture: saveGallery,
   };
 }

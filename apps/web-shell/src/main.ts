@@ -500,8 +500,19 @@ function mountWorkspace(): void {
     new URLSearchParams(location.search).get("layout") === "stacked"
       ? "stack"
       : "tabs";
+  const navigation = element("navigation");
+  if (layout === "tabs") {
+    const updateNavigationBackground = () =>
+      navigation.toggleAttribute(
+        "data-scrolled",
+        scrollY > 0 && navigation.getBoundingClientRect().top <= 0,
+      );
+    window.addEventListener("scroll", updateNavigationBackground, {
+      passive: true,
+    });
+  }
   const nav = buildNavigation(
-    element("navigation"),
+    navigation,
     (id) => open(id, true),
     layout,
     (id) => {
@@ -529,6 +540,7 @@ function mountWorkspace(): void {
     },
   );
   function open(active: PageId, focus: boolean, app?: string): void {
+    apps.capture();
     setAccountOpen(false);
     if (active !== "apps") apps.leave();
     activePage = active;

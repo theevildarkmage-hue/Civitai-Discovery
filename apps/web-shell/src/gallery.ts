@@ -81,6 +81,15 @@ type GalleryPage = GalleryWindow & {
   content?: GateStatus | null;
 };
 
+export type GalleryPosition = {
+  view: View;
+  window: GalleryWindow;
+  offset: number;
+  snapshot?: string;
+  representatives: string;
+  scroll: number;
+};
+
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -134,7 +143,8 @@ export function renderGallery(
     window: GalleryWindow,
     update: ReactionUpdate,
   ) => void,
-): void {
+  position?: GalleryPosition,
+): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
   const controls = element("form");
@@ -147,6 +157,12 @@ export function renderGallery(
     option.value = id;
     viewChoice.append(option);
   }
+  const resume =
+    position && (position.view === "popular" || views.includes(position.view))
+      ? position
+      : undefined;
+  if (resume) viewChoice.value = resume.view;
+  let painted: Omit<GalleryPosition, "scroll"> | undefined;
   viewLabel.append(viewChoice);
   if (views.length) controls.append(viewLabel);
   controls.className = "gallery-controls";
@@ -496,8 +512,10 @@ export function renderGallery(
     offset: number,
     snapshot?: string,
     selectedModels: string[] = currentModels(),
+    restore?: GalleryPosition,
   ) {
     const view = openView();
+    const previousWindow = activeWindow;
     window.clearTimeout(poll);
     window.clearTimeout(recommendationPoll);
     window.clearTimeout(tagPoll);
@@ -513,6 +531,7 @@ export function renderGallery(
       heading.textContent =
         view === "popular" ? previousHeading : viewLabels[view];
     const current = ++generation;
+    painted = undefined;
     clearCovers?.();
     stopSeen?.();
     releaseDeck?.();
@@ -540,6 +559,11 @@ export function renderGallery(
         selectedModels: data.selectedModels,
         mediaFilter: data.mediaFilter,
       };
+      const representatives = data.cards.map((card) => card.id).join(",");
+      const activeSnapshot =
+        (isRecommendation(view)
+          ? data.recommendation?.generation
+          : data.personal?.generation) ?? undefined;
       updateModels(data.selectedModels, data.models);
       activeWindow = selected;
       date.value = data.day;
@@ -623,6 +647,13 @@ export function renderGallery(
         lookup.set(card.id, rendered);
       }
       if (data.cards.length) results.append(cards);
+      painted = {
+        view,
+        window: selected,
+        offset: data.offset,
+        snapshot: activeSnapshot,
+        representatives,
+      };
       if (sources.size || decorations)
         clearCovers = watchArtworkCovers(section, sources);
       if (decorations && lookup.size) {
@@ -684,6 +715,27 @@ export function renderGallery(
         pageButton("Previous page", Math.max(0, data.offset - data.pageSize));
       if (data.hasNext) pageButton("Next page", data.offset + data.pageSize);
       if (pages.children.length) results.append(pages);
+      if (restore) {
+        // A saved pixel offset is only meaningful against the freshly approved order.
+        const unchanged =
+          representatives === restore.representatives &&
+          data.day === restore.window.day &&
+          data.segment === restore.window.segment &&
+          data.mediaFilter === restore.window.mediaFilter &&
+          data.selectedModels.join("\n") ===
+            restore.window.selectedModels.join("\n") &&
+          activeSnapshot === restore.snapshot;
+        window.scrollTo({
+          top: unchanged ? restore.scroll : 0,
+          behavior: "instant",
+        });
+      } else if (
+        previousWindow &&
+        (selected.day !== previousWindow.day ||
+          selected.segment !== previousWindow.segment)
+      ) {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
     } catch {
       if (current !== generation || !section.isConnected) return;
       status.textContent = "The gallery could not be loaded.";
@@ -721,7 +773,18 @@ export function renderGallery(
     void load(date.value, segment.value, 0);
   });
   // Append the block before dispatching the initial read.
-  queueMicrotask(() => void load("", "all", 0));
+  queueMicrotask(() => {
+    if (resume && resume.window.mediaFilter === mediaChoice.value())
+      void load(
+        resume.window.day,
+        resume.window.segment,
+        resume.offset,
+        resume.snapshot,
+        resume.window.selectedModels,
+        resume,
+      );
+    else void load("", "all", 0);
+  });
   mediaChoice.select.addEventListener("change", () => {
     try {
       localStorage.setItem(mediaPreferenceKey, mediaChoice.value());
@@ -730,4 +793,8 @@ export function renderGallery(
     }
     void load(date.value, segment.value, 0);
   });
+  return () =>
+    section.isConnected && painted
+      ? { ...painted, scroll: window.scrollY }
+      : undefined;
 }
