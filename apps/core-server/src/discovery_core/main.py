@@ -758,6 +758,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
         cover: bool = False,
+        original_cover: bool = False,
         history: bool = False,
         community: bool = False,
         intent: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{32}$"),
@@ -778,6 +779,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             )
             or ((history or community) and (window or model or media_filter != "all"))
             or (community and history)
+            or (original_cover and not cover)
             or (intent is not None and (not community or cover))
         ):
             raise HTTPException(status_code=404, detail="App media is unavailable.")
@@ -805,10 +807,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 )
 
             preview = generated_photo_cover(source[0]) if cover and source[1] == "image" else None
+            if original_cover and preview is None:
+                raise ModuleUnavailable("App media is unavailable.")
+            chosen = source[0] if original_cover else (preview or source[0])
             try:
-                asset = await load_media(preview or source[0])
+                asset = await load_media(chosen)
             except MediaError as error:
-                if preview is None or error.status not in (404, 415):
+                if original_cover or preview is None or error.status not in (404, 415):
                     raise
                 fresh = await session(request)
                 if (
@@ -817,7 +822,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                     or await locate(fresh) != source
                 ):
                     raise ModuleUnavailable("App media is unavailable.") from None
-                asset = await load_media(source[0])
+                chosen = source[0]
+                asset = await load_media(chosen)
             viewer = await session(request)
             if (
                 not viewer.authenticated
@@ -832,6 +838,9 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 status_code=error.status, detail="App media is unavailable."
             ) from None
         headers = {"Cross-Origin-Resource-Policy": "same-origin"}
+        if preview is not None and chosen == preview:
+            # A same-origin decoder can identify a served variant without reading raw bytes twice.
+            headers["Server-Timing"] = "cad-generated-cover"
         if asset.range:
             headers.update({"Content-Range": asset.range, "Accept-Ranges": "bytes"})
         return Response(

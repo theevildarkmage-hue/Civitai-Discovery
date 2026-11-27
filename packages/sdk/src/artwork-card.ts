@@ -1,4 +1,4 @@
-import { localMedia } from "./artwork-media";
+import { generatedCoverWasServed, localMedia } from "./artwork-media";
 import { clearSeen, labelSeen } from "./viewing-observer";
 import "./artwork-card.css";
 
@@ -51,6 +51,7 @@ type CardOptions = {
   seenArtwork?: (id: number) => boolean;
   menu?: ReadonlyArray<{ label: string; run: (artwork: Artwork) => void }>;
   media?: (id: number, cover: boolean) => string | undefined;
+  recoverCover?: (source: string) => string | undefined;
   navigate?: (
     id: number,
     destination: ArtworkDestination,
@@ -174,6 +175,7 @@ export class ArtworkDeck {
 export function watchArtworkCovers(
   section: HTMLElement,
   sources: Map<HTMLElement, string>,
+  recoverCover?: (source: string) => string | undefined,
 ): (() => void) & { add: (photos: ReadonlyMap<HTMLElement, string>) => void } {
   const visible = new Set<HTMLElement>();
   let active: HTMLImageElement | undefined;
@@ -190,6 +192,7 @@ export function watchArtworkCovers(
       const image = element("img");
       image.alt = "";
       image.decoding = "async";
+      const requestedAt = performance.now();
       active = image;
       function done(): void {
         active = undefined;
@@ -210,16 +213,23 @@ export function watchArtworkCovers(
         () => {
           const failed = image.isConnected;
           image.remove();
-          if (failed && !disposed)
-            frame.dispatchEvent(
-              new CustomEvent("discovery-cover-failed", {
-                detail: () => {
-                  if (disposed || !frame.isConnected) return;
-                  sources.set(frame, url);
-                  observer.observe(frame);
-                },
-              }),
-            );
+          if (failed && !disposed) {
+            const enqueue = (source: string) => {
+              if (disposed || !frame.isConnected) return;
+              sources.set(frame, source);
+              observer.observe(frame);
+            };
+            const recover = generatedCoverWasServed(url, requestedAt)
+              ? localMedia(recoverCover?.(url))
+              : undefined;
+            if (recover) enqueue(recover);
+            else
+              frame.dispatchEvent(
+                new CustomEvent("discovery-cover-failed", {
+                  detail: () => enqueue(url),
+                }),
+              );
+          }
           done();
         },
         { once: true },
@@ -486,6 +496,7 @@ export function renderArtworkCard(
   function loadMovedPreview(src: string): void {
     const image = element("img");
     const artwork = displayed.id;
+    const requestedAt = performance.now();
     image.alt = "";
     image.addEventListener(
       "load",
@@ -501,7 +512,12 @@ export function renderArtworkCard(
       () => {
         const current = image.isConnected && displayed.id === artwork;
         image.remove();
-        if (current) offerRetry(() => loadMovedPreview(src));
+        if (!current) return;
+        const recover = generatedCoverWasServed(src, requestedAt)
+          ? localMedia(options.recoverCover?.(src))
+          : undefined;
+        if (recover) loadMovedPreview(recover);
+        else offerRetry(() => loadMovedPreview(src));
       },
       { once: true },
     );

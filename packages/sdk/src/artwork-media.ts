@@ -4,6 +4,22 @@ export function localMedia(source?: string): string | undefined {
   return source;
 }
 
+export function generatedCoverWasServed(
+  source: string,
+  requestedAt: number,
+): boolean {
+  if (!localMedia(source) || typeof PerformanceResourceTiming === "undefined")
+    return false;
+  const last = performance
+    .getEntriesByName(new URL(source, location.origin).href, "resource")
+    .at(-1);
+  return (
+    last instanceof PerformanceResourceTiming &&
+    last.startTime >= requestedAt &&
+    !!last.serverTiming?.some(({ name }) => name === "cad-generated-cover")
+  );
+}
+
 export function createArtworkMedia(
   kind: "image" | "video",
   creator: string,

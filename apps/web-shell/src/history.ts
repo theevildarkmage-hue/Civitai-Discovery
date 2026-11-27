@@ -7,7 +7,11 @@ import {
   viewingPreference,
   watchSeen,
 } from "../../../packages/sdk/src/viewing-observer";
-import { decorateCardPage, readCardDecorations } from "./card-decorations";
+import {
+  decorateCardPage,
+  originalCover,
+  readCardDecorations,
+} from "./card-decorations";
 
 export type HistoryCard = {
   id: number;
@@ -244,7 +248,11 @@ export function renderHistory(
           lookup.set(card.id, rendered);
         }
         if (page.cards.length) cards.append(list);
-        const releaseCovers = watchArtworkCovers(section, sources);
+        const releaseCovers = watchArtworkCovers(
+          section,
+          sources,
+          originalCover,
+        );
         if (decorations && lookup.size) {
           const scope = new URLSearchParams({ app_id: app, history: "true" });
           void readCardDecorations(request, scope, lookup.keys())

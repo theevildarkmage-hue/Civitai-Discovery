@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 6 |
-| Partial | 70 |
+| Passed | 7 |
+| Partial | 69 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 5 |
@@ -55,8 +55,8 @@ Daily Gallery and Time Machine persist their viewed-artwork presentation choice 
 
 Daily Gallery remembers its browsing position when leaving the tab. The primary tab row stays reachable while browsing. Returning reads the current gallery through core again and restores the offset only when the approved date, filters, result order and generation still match. A different date or order resets the scroll. Neither the restored position nor the tab switch marks artwork viewed. Tablet evidence is under `artifacts/p7/gallery-history`. Time Machine tab and browser restart parity remain open.
 
-Canonical Civitai photo covers can now recover from a missing or invalid generated preview with one attempt at the stored original. Core checks the current session and media eligibility again before that attempt and before delivery. Both upstream reads stay within the existing cover budget. Temporary failure keeps the artwork in the gallery. The SDK's explicit Retry preview control retries only the selected artwork and returns keyboard focus to it on success. See `artifacts/foundation/cover-recovery` for desktop and tablet failure and recovery captures.
+Canonical Civitai photo covers can now recover from a missing, invalid, or browser-undecodable generated preview with one attempt at the stored original. Core checks the current session and media eligibility again before that attempt and before delivery. Both upstream reads stay within the existing cover budget. A same-origin response marker identifies only a generated preview that core actually delivered. The SDK uses it to avoid retrying an original that core has already attempted. Temporary failure keeps the artwork in the gallery. The SDK's explicit Retry preview control retries only the selected artwork and returns keyboard focus to it on success. See `artifacts/foundation/cover-recovery` for desktop and tablet failure and recovery captures.
 
 ## Continuation point
 
-Finish C09/C14 using the pinned v3 `static/ui/artwork.js` source-selection path and `tests/unavailable_artwork_ui.py`. The current checkpoint covers signatures rejected by core. Next replay a generated preview with a valid header but corrupt image data, and ensure Chromium's decode failure can recover without starting a second original attempt if core already tried it. Then verify the confirmed-unavailable carousel skip and empty-creator cases. Never treat policy denial or a transient response as proof of deletion. C07 needs scoped collection read, collection write, and user-write grants, with artwork and collection authorization before an explicit operation. C02 and C15 still need the corresponding Community integration. Hosted testing remains deferred and does not block those local workflows.
+Continue with C09 from the pinned v3 `static/ui/artwork.js` and `static/ui/cards.js` unavailable-artwork path. Implement the confirmed-unavailable carousel skip and empty-creator behavior using a short-lived, scope-bound availability result. Distinguish a missing source from policy denial and temporary errors, and do not mutate the archive from a failed preview. Replay `tests/unavailable_artwork_ui.py` against the corresponding v4 outcomes. C07 needs scoped collection read, collection write, and user-write grants, with artwork and collection authorization before an explicit operation. C02 and C15 still need the corresponding Community integration. Hosted testing remains deferred and does not block those local workflows.

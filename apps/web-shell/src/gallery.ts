@@ -15,7 +15,11 @@ import {
   viewingPreference,
   watchSeen,
 } from "../../../packages/sdk/src/viewing-observer";
-import { decorateCardPage, readCardDecorations } from "./card-decorations";
+import {
+  decorateCardPage,
+  originalCover,
+  readCardDecorations,
+} from "./card-decorations";
 
 export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
@@ -618,6 +622,7 @@ export function renderGallery(
                     openAccountActions(area, artwork, selected, update)
                 : undefined,
             media: (id, cover) => galleryMedia(app, id, selected, cover),
+            recoverCover: originalCover,
             navigate: (id, destination) => {
               const query = new URLSearchParams({
                 app_id: app,
@@ -649,7 +654,7 @@ export function renderGallery(
         representatives,
       };
       if (sources.size || decorations)
-        clearCovers = watchArtworkCovers(section, sources);
+        clearCovers = watchArtworkCovers(section, sources, originalCover);
       if (decorations && lookup.size) {
         void readDecorations(lookup.keys())
           .then((data) => {

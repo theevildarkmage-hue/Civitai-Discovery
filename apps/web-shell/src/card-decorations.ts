@@ -5,6 +5,19 @@ import type {
 
 type Read = <T>(path: string) => Promise<T>;
 
+export function originalCover(source: string): string | undefined {
+  const url = new URL(source, location.origin);
+  if (
+    url.origin !== location.origin ||
+    url.pathname !== "/api/app-media" ||
+    url.searchParams.get("cover") !== "true" ||
+    url.searchParams.has("original_cover")
+  )
+    return;
+  url.searchParams.set("original_cover", "true");
+  return url.pathname + url.search;
+}
+
 export async function readCardDecorations(
   request: Read,
   scope: URLSearchParams,
