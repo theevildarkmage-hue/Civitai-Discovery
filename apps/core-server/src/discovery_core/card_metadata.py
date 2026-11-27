@@ -10,6 +10,7 @@ from threading import BoundedSemaphore, Event, Lock
 from .account_avatar import profile_picture
 from .civitai_gateway import bounded_int
 from .follower_counts import CREATOR_TTL, RETRY_TTL, FollowerCounts, follower_count
+from .gallery_taste import EMERGING_FOLLOWERS
 from .social_gateway import REACTIONS, SocialError, SocialGateway
 
 MAX_ARTWORKS = 12
@@ -193,6 +194,7 @@ class CardMetadata:
                     result[ident] = {
                         "followers": observation.count if observation else None,
                         "stale": bool(observation and not observation.fresh(stamp)),
+                        "emerging": bool(observation and observation.count < EMERGING_FOLLOWERS),
                         "avatar": media
                         and bool(
                             cached_avatar

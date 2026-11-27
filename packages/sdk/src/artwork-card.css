@@ -145,6 +145,40 @@
   font-size: 0.72rem;
 }
 
+.artist-identity .artist-emerging:not([hidden]) {
+  display: inline-block;
+  width: max-content;
+  max-width: 100%;
+  margin-block-start: 0.2rem;
+  padding: 0.04rem 0.34rem;
+  border: 1px solid #af7935;
+  border-radius: 0.55rem;
+  background: #34210f;
+  color: #ffdb8e;
+  font-size: 0.61rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.artist-card[data-density="compact"] .artist-follower-line:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 0.21rem;
+}
+
+.artist-card[data-density="compact"] .artist-follower-line > small:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artist-card[data-density="compact"] .artist-emerging:not([hidden]) {
+  flex: none;
+  margin-block-start: 0;
+  padding-inline: 0.23rem;
+}
+
 .artist-stage > .artist-follow {
   position: absolute;
   z-index: 2;

@@ -54,6 +54,7 @@ export type ArtworkCarousel = {
 };
 export type CardDecoration = {
   followers?: number | null;
+  emerging?: boolean;
   stale?: boolean;
   avatar?: boolean;
   reactions?: string[];
@@ -316,8 +317,16 @@ export function renderArtworkCard(
   const dateLine = element("small");
   const date = element("time");
   dateLine.append(date);
+  const followerLine = element("span");
+  followerLine.className = "artist-follower-line";
+  followerLine.hidden = true;
   const followers = element("small");
-  followers.hidden = true;
+  const compact = options.density === "compact";
+  const emerging = element("small", compact ? "✦" : "Emerging");
+  emerging.className = "artist-emerging";
+  emerging.setAttribute("aria-label", "Emerging creator");
+  emerging.hidden = true;
+  followerLine.append(followers, emerging);
   const subtitle = element("small");
   const creatorName = element("strong", card.creator);
   const nameLine = element("span");
@@ -327,7 +336,7 @@ export function renderArtworkCard(
   familiarity.setAttribute("aria-hidden", "true");
   familiarity.hidden = true;
   nameLine.append(creatorName, familiarity);
-  byline.append(nameLine, dateLine, subtitle, followers);
+  byline.append(nameLine, dateLine, subtitle, followerLine);
   if (options.avatar) {
     const picture = element("img");
     const source = localMedia(options.avatar);
@@ -991,7 +1000,13 @@ export function renderArtworkCard(
     if (!direct.has(id)) observed.set(id, input);
     if (typeof input.followers === "number") {
       followers.textContent = `${input.followers.toLocaleString()} followers${input.stale ? " (cached)" : ""}`;
-      followers.hidden = false;
+      followerLine.hidden = false;
+    }
+    if (input.followers !== undefined) {
+      emerging.hidden = input.emerging !== true;
+      emerging.title = input.stale
+        ? "Fewer than 1,000 followers at the last observation."
+        : "Fewer than 1,000 followers";
     }
     if (id === displayed.id) paintReactions();
     if (input.follow) primaryFollow?.bind(input.follow);

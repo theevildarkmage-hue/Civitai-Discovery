@@ -43,19 +43,39 @@ def test_count_freshness_aliases_retry_and_decrease(tmp_path: Path) -> None:
     def read(name: str = "Straße") -> dict[str, object]:
         return broker.read(OWNER, ((1, name, 4),), False, True, lambda: True)[1]
 
-    assert read() == {"followers": 12, "stale": False, "avatar": False}
+    assert read() == {"followers": 12, "stale": False, "avatar": False, "emerging": True}
     now[0] = CREATOR_TTL - 1
     assert read("STRASSE")["stale"] is False
     assert provider_calls == ["Straße"]
     now[0] += 1
-    assert read() == {"followers": 12, "stale": True, "avatar": False}
+    assert read() == {"followers": 12, "stale": True, "avatar": False, "emerging": True}
     now[0] += RETRY_TTL - 1
     assert read()["stale"] is True
     assert provider_calls == ["Straße", "Straße"]
     now[0] += 1
-    assert read() == {"followers": 0, "stale": False, "avatar": False}
+    assert read() == {"followers": 0, "stale": False, "avatar": False, "emerging": True}
     assert len(provider_calls) == 3
     assert broker.avatar(OWNER + 1, "Straße", 4) is None
+
+
+def test_creator_size_has_an_exact_boundary_and_unknown_is_not_small(tmp_path: Path) -> None:
+    counts = FollowerCounts(tmp_path / "counts.sqlite", lambda: 10)
+    counts.record(OWNER, [(10, "Small", 999), (11, "Boundary", 1000)], 10)
+    broker = CardMetadata(
+        SocialGateway(credentials, httpx.MockTransport(lambda _: httpx.Response(503))),
+        counts,
+        lambda: 10,
+    )
+    readings = broker.read(
+        OWNER,
+        ((1, "Small", 10), (2, "Boundary", 11), (3, "Unknown", 12)),
+        False,
+        False,
+        lambda: True,
+    )
+    assert readings[1]["emerging"] is True
+    assert readings[2]["emerging"] is False
+    assert 3 not in readings
 
 
 def test_reaction_projection_ignores_other_viewers_and_unknown_keys() -> None:

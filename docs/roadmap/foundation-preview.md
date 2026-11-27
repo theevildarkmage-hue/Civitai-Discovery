@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 61 |
-| Partial | 20 |
+| Passed | 62 |
+| Partial | 19 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -41,7 +41,7 @@ The shared artwork viewer now traverses the same creator carousel as the card. D
 
 Playwright's Daily Gallery scenarios retrieve the production-build index, scripts and stylesheet and compare their bytes with the artifacts served by the production entry point. They assert theme colors, launcher placement, and responsive bounds. Captures are under `artifacts/foundation/visual`, with gallery and menu at 1440 × 900 and 768 × 1024 in both themes. Captures deliberately use synthetic artwork and no real account. The OAuth suite separately exercises provider-shaped avatar data and the protected media route.
 
-Run `uv run --locked python -m pytest -q tests/e2e/test_daily_gallery.py` to recapture. On the same browser/OS rendering setup, run `uv run --locked python scripts/preview_visuals.py check` against the separately recorded local reference. The check reports changed shots and does not update the reference. Inspect changes before intentionally recording a new local reference with `record`. PNGs and personal evidence are never added to Git. Exact bytes are local comparison evidence and can also change with font and browser rendering.
+Run `uv run --locked python scripts/verify.py --pytest tests/e2e/test_daily_gallery.py` to recapture. On the same browser/OS rendering setup, run `uv run --locked python scripts/verify.py --visual` against the separately recorded local reference. The check reports changed shots and does not update the reference. Inspect changes before intentionally recording a new local reference with `record`. PNGs and personal evidence are never added to Git. Exact bytes are local comparison evidence and can also change with font and browser rendering.
 
 The screenshot test uses Chromium's software compositor for stable capture. The tablet review traced intermittent pixel differences to the launcher and active tab borders and text. No other region changed. The baseline still compares every image byte, and two clean recaptures matched all eight screenshots with no DOM, stylesheet or interaction changes.
 
@@ -147,6 +147,10 @@ The built Daily Gallery now collects long-run reaction and uploaded-work evidenc
 
 The final nine-stage run `artifacts/verification/run-fol7_0lt` passed all 341 tests in 11 minutes 31 seconds of pytest time. The isolated dark recapture matched all eight unchanged references after inspecting a small artwork-edge raster difference. This evidence does not verify hosted authorization, automatic activity reconciliation, or all ranking lanes.
 
+The built artwork cards now show a separate creator-size marker where verified evidence supports it. The pinned archive and actual browser agree on Similar to your work, New match, Familiar favorite, Emerging match and the unknown case. The shared card keeps that count marker separate from the selected artwork reason at the 0, 999 and 1,000 boundaries, including when changing works. The first aggregate run caught overlap in the compact Community byline, fixed by moving the compact mark onto the follower line. The next caught a cold-history assertion that was still seeing the legitimate preliminary order before the worker finished. The corrected test separately bounds worker completion and verifies actual polling and replacement without removing the stable-DOM check. The final nine-stage `artifacts/verification/run-gtp1sgeu` passed all 348 tests. Responsive portraits and compact cards were inspected. The final strict `run-y4j7eeju` matched all eight original references after recapture of artwork-edge differences of at most two RGB levels. See [ADR-0037](../decisions/ADR-0037-separate-creator-size-from-artwork-explanations.md).
+
+The verifier itself now reports the assertion location immediately and stops detached browser descendants under an independent Linux cleanup deadline. Twelve targeted Windows watchdog cases passed, and native Ubuntu WSL checks reproduced and then closed the detached-listener leak without touching unrelated processes. The strict visual comparison has a separately logged 30-second deadline. See the [verification guide](../operations/verification.md).
+
 ## Continuation point
 
-Promote the R09 candidate from `artifacts/foundation/creator-marker` following its `NEXT.md`. Eight focused checks and the pinned response agree on all four labels and the unknown case, and the built UI keeps the separate creator-size marker from leaking into artwork reasons. Run the complete built gate after promotion. The isolated S05 fault-injection fix has two responsive browser passes and a handoff in `artifacts/foundation/settings-recovery`; the damaged-settings startup and interrupted restore scenarios remain open. R05 still needs the complete comparable lane order. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+The narrow S05 fix is committed. The malformed-during-use and failed-save browser paths give useful status without changing the archive or exposing private paths. Damaged settings at process startup and interrupted restore remain open. Resume R05 using `artifacts/foundation/rank-lanes/NEXT.md`. The tested scratch runtime keeps the 96-request budget, reads verified evidence across the whole plan, validates name-only profile matches, and exposes the existing preparation cooldown. The candidate matches pinned v3 on a 105-creator archive and has inspected built desktop and tablet evidence, but it is not yet promoted or accepted. For A08, the pinned no-reload renewal investigation is in `artifacts/foundation/session-write-recovery/NEXT.md`. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.

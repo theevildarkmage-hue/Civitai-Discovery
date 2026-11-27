@@ -44,10 +44,15 @@ from social_fixture import OWNER, credentials, envelope, reacted_work
         pytest.param(1440, 900, "saved", id="desktop-saved-history"),
         pytest.param(768, 1024, "saved", id="tablet-saved-history"),
         pytest.param(1440, 900, "cold", id="desktop-collect-history"),
+        pytest.param(1440, 900, "labels", id="desktop-all-labels"),
+        pytest.param(768, 1024, "labels", id="tablet-all-labels"),
     ],
 )
 def test_prepare_recommendations_and_open_emerging(
-    tmp_path: Path, width: int, height: int, history_mode: Literal["sample", "saved", "cold"]
+    tmp_path: Path,
+    width: int,
+    height: int,
+    history_mode: Literal["sample", "saved", "cold", "labels"],
 ) -> None:
     archive = ArchiveGallery(archive_with_recommendations(tmp_path))
     with archive.archive.write() as database:
@@ -55,6 +60,9 @@ def test_prepare_recommendations_and_open_emerging(
         database.execute(
             "UPDATE metadata SET creator='SingleHit', creator_id=702, rating=1, reactions=900 WHERE id=7"
         )
+    legacy_order = json.loads(
+        Path("tests/fixtures/legacy-lane-order.json").read_text(encoding="utf-8")
+    )
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as output:
         output.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
@@ -78,13 +86,11 @@ def test_prepare_recommendations_and_open_emerging(
         for i in range(205)
     ]
 
+    durable = history_mode in {"saved", "cold"}
+
     def transport(request: httpx.Request) -> httpx.Response:
         calls.append(request)
-        if (
-            preparation_started
-            and history_mode != "sample"
-            and request.url.path.endswith("image.getInfinite")
-        ):
+        if preparation_started and durable and request.url.path.endswith("image.getInfinite"):
             listing = json.loads(request.url.params["input"])["json"]
             if "reactions" in listing or "userId" in listing:
                 assert history_mode == "cold", "A completed local collection was read again."
@@ -99,7 +105,15 @@ def test_prepare_recommendations_and_open_emerging(
                 )
         if "user.getCreator" in request.url.path:
             assert release.wait(timeout=6)
-        return recommendation_provider(request)
+        data = recommendation_provider(request)
+        if history_mode == "labels" and "tag.getVotableTags" in request.url.path:
+            traits = request.url.path.rsplit("/", 1)[-1].split(",")
+            params, results = json.loads(request.url.params["input"]), data.json()
+            for index, trait in enumerate(traits):
+                if trait == "tag.getVotableTags" and params[str(index)]["json"]["id"] in (2, 5):
+                    results[index]["result"]["data"]["json"] = [{"name": "luminous"}]
+            return httpx.Response(data.status_code, json=results)
+        return data
 
     def preview(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "image.civitai.com" and "authorization" not in request.headers
@@ -131,9 +145,9 @@ def test_prepare_recommendations_and_open_emerging(
         archive,
         wire,
         counts,
-        history=history if history_mode != "sample" else None,
-        uploads=uploads if history_mode != "sample" else None,
-        baseline=baseline if history_mode != "sample" else None,
+        history=history if durable else None,
+        uploads=uploads if durable else None,
+        baseline=baseline if durable else None,
     )
     metadata = CardMetadata(SocialGateway(credentials, httpx.MockTransport(decorations)), counts)
     content = ContentMirror(tmp_path, wire)
@@ -231,11 +245,7 @@ def test_prepare_recommendations_and_open_emerging(
                 reaction_scan = history.append(reaction_scan, reactions[start:end], cursor)
                 upload_scan = uploads.append(upload_scan, publications[start:end], cursor)
 
-        target = (
-            Path("artifacts/foundation/rank-stability")
-            if history_mode == "sample"
-            else (Path("artifacts/foundation/rank-history") / history_mode)
-        )
+        target = Path("artifacts/foundation/creator-marker/captures") / history_mode
         target.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=target / f"pending-{width}.png", full_page=True)
         endpoint = "/api/app-gallery-recommendation?app_id=daily-gallery&view=for-you"
@@ -266,6 +276,13 @@ def test_prepare_recommendations_and_open_emerging(
         expect(preliminary.first).to_have_attribute("data-acceptance-mount", "preliminary")
         assert preliminary.first.get_attribute("aria-label") == first_visible
         release.set()
+        # Measure backend completion and the browser's next scheduled status read
+        # independently. A status poll just before the worker commits will
+        # legitimately retain the preliminary view until the next poll.
+        worker = recommend.worker
+        assert worker is not None
+        worker.join(timeout=5)
+        assert not worker.is_alive(), "Recommendation preparation did not finish after release."
         expect(page.get_by_text("Some signals could not be matched.", exact=False)).to_be_visible()
         assert all(
             row["json"]["id"] != 702
@@ -286,7 +303,36 @@ def test_prepare_recommendations_and_open_emerging(
         expect(footer.get_by_text("1 of 1 · image", exact=True)).to_be_visible()
         badge = first.get_by_text("Similar to your work")
         expect(badge).to_have_attribute("title", re.compile("Shared creative signals: luminous"))
-        if history_mode != "sample":
+        size = first.get_by_text("Emerging", exact=True)
+        expect(size).to_have_attribute("title", "Fewer than 1,000 followers")
+        eligible_1000 = page.get_by_role("button", name="Open artwork by DailyTotal", exact=True)
+        expect(eligible_1000.get_by_text("1,000 followers", exact=True)).to_be_visible()
+        expect(eligible_1000.get_by_text("Emerging", exact=True)).to_be_hidden()
+        if history_mode == "labels":
+            expect(eligible_1000.get_by_text("New match", exact=True)).to_have_attribute(
+                "title", re.compile("Matches your taste: luminous.*New to you", re.DOTALL)
+            )
+            emerging = page.get_by_role("button", name="Open artwork by EveningCreator", exact=True)
+            expect(emerging.get_by_text("Emerging match", exact=True)).to_have_attribute(
+                "title", re.compile("Emerging creator · 0 followers")
+            )
+            expect(emerging.get_by_text("Emerging", exact=True)).to_be_visible()
+            familiar = page.get_by_role("button", name="Open artwork by Extra 12", exact=True)
+            expect(familiar.get_by_text("Familiar favorite", exact=True)).to_be_visible()
+            unknown = page.get_by_role("button", name="Open artwork by NewestTie", exact=True)
+            expect(unknown.get_by_text("Artwork", exact=True)).to_be_visible()
+            expect(unknown.get_by_text("Emerging", exact=True)).to_be_hidden()
+            page.screenshot(path=target / f"labels-{width}.png", full_page=True)
+            carousel = eligible_1000.locator("..")
+            carousel.get_by_role("button", name="Browse older artwork").click()
+            expect(eligible_1000.get_by_text("New match", exact=True)).to_be_hidden()
+            expect(eligible_1000.get_by_text("Artwork", exact=True)).to_be_visible()
+            carousel.get_by_role("button", name="Browse newer artwork").click()
+            expect(eligible_1000.get_by_text("New match", exact=True)).to_be_visible()
+            assert not errors, errors
+            browser.close()
+            return
+        if durable:
             expect(badge).to_have_attribute(
                 "title", re.compile("Uses a model found in 15% of your uploaded work")
             )
@@ -328,11 +374,23 @@ def test_prepare_recommendations_and_open_emerging(
         )
         assert len(before_page) == 12 and len(next_page) == 5
         assert set(before_page).isdisjoint(next_page)
+        assert [
+            label.removeprefix("Open artwork by ").casefold() for label in before_page + next_page
+        ] == legacy_order["foryou"]
+        (target / f"ordered-{width}.json").write_text(
+            json.dumps(before_page + next_page, indent=2), encoding="utf-8"
+        )
         page.get_by_role("button", name="Previous page").click()
         expect(first).to_have_accessible_name("Open artwork by SingleHit")
 
         view.select_option("emerging")
         expect(page.locator(".gallery-card")).to_have_count(3)
+        assert (
+            page.locator(".gallery-card").evaluate_all(
+                "cards => cards.map(card => card.getAttribute('aria-label').replace('Open artwork by ', '').toLowerCase())"
+            )
+            == legacy_order["emerging"]
+        )
         expect(page.get_by_text("999 followers", exact=True)).to_be_visible()
         expect(page.locator(".gallery-card").nth(2)).to_have_accessible_name(
             "Open artwork by EveningCreator"
