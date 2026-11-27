@@ -304,6 +304,9 @@ def test_time_machine_primes_independently_and_reloads_progress(
                 '[data-sdk-component="artwork-card"][data-presentation="creator"]',
                 has=page.get_by_role("button", name="Open artwork by Aster"),
             )
+            expect(page.get_by_role("button", name="Load more artists")).to_be_visible()
+            expect(gallery_artist).to_have_count(0)
+            page.get_by_role("button", name="Load more artists").click()
             gallery_artist.get_by_role("button", name="Show artwork 2 of 2").click()
             expect(
                 gallery_artist.get_by_role("link", name="Open on Civitai", exact=False)

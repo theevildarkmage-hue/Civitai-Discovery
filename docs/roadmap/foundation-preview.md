@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 45 |
-| Partial | 36 |
+| Passed | 48 |
+| Partial | 33 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -129,6 +129,8 @@ Daily Gallery now appends to the artwork already on screen and distinguishes the
 
 The built Daily Gallery and Time Machine now restore the current tab's reading position after switching apps or reloading. Desktop and tablet replays reopened three Daily pages, the Time Machine walk, and 26 locally saved works for one creator at their prior position. A changed ranking returned to the top, a different owner could not reopen the prior selection, and no restore wrote viewing history or requested provider data. Captures are in `artifacts/foundation/reading-position`. The pinned v3 replay separately verifies per-tab scrolling with its own fixture corpus. See [ADR-0030](../decisions/ADR-0030-authorized-reading-position.md).
 
+An encountered creator now moves later only in a newly opened order. The built browser confirmed the same next page remained available in the active ticket, the dim setting survived reload, and the creator remained encountered when the carousel switched to an unseen work. An old reading marker was rejected for another owner. The migrated browser also kept the same 18-reaction saved work as pinned v3 instead of ranking it by the two surviving Likes. Captures are under `artifacts/p7/gallery-history` and `artifacts/foundation/legacy-archive`. See [ADR-0031](../decisions/ADR-0031-viewed-state-and-popular-ranking.md).
+
 ## Continuation point
 
-Continue D13 and S09 with v3 encounter timing and unseen-first ordering. Keep an active reading session pinned while a new encounter is saved. Verify the difference between artwork and creator seen state, forward and backward movement, pending exit, stale account, and date scope. Then finish D09, D10 and S01's saved filter preferences without widening package authority. P7 and the broader P8 migration remain open. Hosted Supabase remains deferred.
+Continue with D09, D10 and S01. Keep media preferences scoped to the approved gallery, verify persistence across separate browsers and restart, and preserve both the previously selected model names and current policy. Reuse the shared SDK, verify the twenty-model legacy bound and useful error feedback, and retest the existing gallery, Time Machine isolation and settings defaults. P7 and the broader P8 migration remain open. Hosted Supabase remains deferred.

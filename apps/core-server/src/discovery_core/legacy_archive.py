@@ -33,7 +33,13 @@ from .legacy_archive_source import (
     legacy_windows,
     open_legacy,
 )
-from .listing_evidence import REACTION_KEYS, observed_counts, observed_hash, observed_model
+from .listing_evidence import (
+    COUNT_LIMIT,
+    REACTION_KEYS,
+    observed_counts,
+    observed_hash,
+    observed_model,
+)
 
 CHUNK = 512
 MAX_ROWS = 15_000_000
@@ -134,7 +140,20 @@ def _converted(row: sqlite3.Row) -> tuple[Artwork, Window] | None:
     )
     classification = bounded_int(row["browsing_level"])
     rating = classification if classification in (1, 2, 4, 8, 16) else None
-    stats = observed_counts(_read_json(row["stats"]), accrued=False)
+    legacy_stats = _read_json(row["stats"])
+    stats = observed_counts(legacy_stats, accrued=False)
+    # v3 ranked its selected archive by the saved public total, which can
+    # survive when only some individual counters are present.
+    explicit = (
+        bounded_int(legacy_stats.get("reactionCount"), zero=True)
+        if isinstance(legacy_stats, dict)
+        else None
+    )
+    total = (
+        explicit
+        if explicit is not None and explicit <= len(REACTION_KEYS) * COUNT_LIMIT
+        else sum(stats.get(key, 0) for key in REACTION_KEYS)
+    )
     versions = _read_json(row["model_version_ids"])
     return (
         Artwork(
@@ -150,7 +169,7 @@ def _converted(row: sqlite3.Row) -> tuple[Artwork, Window] | None:
             observed_hash(row["visual_hash"]),
             bounded_int(row["width"]),
             bounded_int(row["height"]),
-            sum(stats.get(key, 0) for key in REACTION_KEYS),
+            total,
             observed_model(row["base_model"]),
             tuple(
                 dict.fromkeys(

@@ -419,7 +419,7 @@
 :is(
     [data-viewed-preference="dim"] .artist-card,
     .artist-card[data-seen-display="dim"]
-  ).is-seen-artwork
+  ):is(.is-seen-artwork, .is-seen-creator)
   .artist-preview {
   opacity: 0.45;
 }

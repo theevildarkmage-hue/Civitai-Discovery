@@ -32,6 +32,8 @@ def test_readonly_v3_import_and_migrated_gallery(
     source = tmp_path / "selected-source.sqlite3"
     with closing(sqlite3.connect(source)) as db:
         seed_legacy_source(db)
+        db.execute("UPDATE images SET stats=?", ('{"reactionCount":18,"likeCount":2}',))
+        db.commit()
     before = source.read_bytes()
     root = tmp_path / "installation"
     root.mkdir()
@@ -225,6 +227,7 @@ def test_readonly_v3_import_and_migrated_gallery(
         expect(page.get_by_label("Archive date")).to_have_value(DAY)
         expect(period).to_have_value("all")
         expect(artwork).to_be_visible()
+        expect(page.get_by_text("18 reactions", exact=False)).to_be_visible()
         expect(page.locator('.artist-preview img[data-loaded="true"]')).to_have_count(1)
         capture("gallery")
         calendar = page.get_by_role("button", name="Browse archive calendar")

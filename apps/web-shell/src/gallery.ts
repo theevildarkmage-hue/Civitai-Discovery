@@ -40,6 +40,7 @@ import {
 import { cardMenu } from "./card-menu";
 import { readGallerySelection, saveGallerySelection } from "./gallery-session";
 import { RequestError } from "./request-error";
+import { readingScope } from "./reading-session";
 import {
   captureViewport,
   layoutKey,
@@ -201,6 +202,7 @@ export function renderGallery(
   buildTransport?: BuildTransport,
 ): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
+  const historyOwner = readingScope();
   let releaseDeck: (() => void) | undefined;
   let stopAppending: (() => void) | undefined;
   const controls = element("form");
@@ -590,7 +592,7 @@ export function renderGallery(
       build?.dispose();
       restoringSelection?.abort();
       stopAppending?.();
-      stopSeen?.();
+      stopSeen?.(true);
       releaseLayout?.();
       releaseLayout = undefined;
       policyLifecycle.disconnect();
@@ -712,7 +714,7 @@ export function renderGallery(
     clearCovers?.();
     stopAppending?.();
     stopAppending = undefined;
-    stopSeen?.();
+    stopSeen?.(true);
     releaseDeck?.();
     status.textContent = "Loading artists…";
     results.setAttribute("aria-busy", "true");
@@ -1053,10 +1055,11 @@ export function renderGallery(
             (
               await request<{ viewed: number[] }>(
                 `/api/app-gallery-seen?${seenQuery}`,
-                { artworks },
+                { artworks, reading_scope: historyOwner },
                 { keepalive: leaving },
               )
             ).viewed,
+          { markCreator: true },
         );
       }
       const pages = element("div");

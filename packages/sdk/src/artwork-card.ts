@@ -903,12 +903,12 @@ export function renderArtworkCard(
     deck.stop(stage);
     sources.delete(preview);
     preview.replaceChildren();
-    displayed = { ...card, ...updated };
+    displayed = { ...card, seenArtwork: undefined, ...updated };
     if (missingArtwork !== displayed.id) missingArtwork = undefined;
     clearSeen(action);
     if (displayed.seenArtwork || options.seenArtwork?.(displayed.id))
-      labelSeen(action, true);
-    else if (displayed.seen) labelSeen(action);
+      labelSeen(action, true, !!displayed.seen);
+    else if (displayed.seen) labelSeen(action, false, true);
     action.dispatchEvent(new Event("discovery-artwork-changed"));
     paint();
     const id = displayed.id;
@@ -955,7 +955,8 @@ export function renderArtworkCard(
   }
   stats.append(breakdown, reactionStatus, activity, info);
   cell.dataset.seenDisplay = options.displaySeen ?? "show";
-  if (card.seenArtwork || card.seen) labelSeen(action, !!card.seenArtwork);
+  if (card.seenArtwork || card.seen)
+    labelSeen(action, !!card.seenArtwork, !!card.seen);
   paint(true);
   function decorate(id: number, input: CardDecoration, avatarPath?: string) {
     if (!cell.isConnected || id !== card.id) return;

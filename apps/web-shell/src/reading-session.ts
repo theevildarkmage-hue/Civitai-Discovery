@@ -11,6 +11,7 @@ import type { HistoryPosition } from "./history";
 
 const prefix = "discovery-reading-position:";
 let account: string | undefined;
+export const readingScope = () => account;
 let disabled = false;
 const transient = new Map<string, GalleryPosition | HistoryPosition>();
 

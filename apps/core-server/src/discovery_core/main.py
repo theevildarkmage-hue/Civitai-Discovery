@@ -143,6 +143,7 @@ class SeenUpdate(BaseModel):
         min_length=1,
         max_length=MAX_MARK,
     )
+    reading_scope: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
 
 
 class HistoryUpdate(BaseModel):
@@ -152,6 +153,11 @@ class HistoryUpdate(BaseModel):
         default=(),
         max_length=MAX_MARK,
     )
+    reading_scope: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+
+
+def reading_scope(owner: int) -> str:
+    return hashlib.blake2s(str(owner).encode(), person=b"CAD4read", digest_size=16).hexdigest()
 
 
 class ProfileUpdate(BaseModel):
@@ -338,9 +344,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         }
         if current.authenticated and current.owner_id is not None:
             # Browser-local preference namespace, not an authentication capability.
-            result["readingScope"] = hashlib.blake2s(
-                str(current.owner_id).encode(), person=b"CAD4read", digest_size=16
-            ).hexdigest()
+            result["readingScope"] = reading_scope(current.owner_id)
             result["account"] = {
                 "name": current.owner_name,
                 "avatar": services.account_avatar is not None,
@@ -1168,13 +1172,26 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(status_code=404, detail="Gallery history is unavailable.")
         try:
             update = SeenUpdate.model_validate_json(await bounded_json(request))
-            saved, ids = await run_in_threadpool(
-                registry.mark_gallery_seen,
-                app_id,
-                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
-                update.artworks,
-                request.state.discovery_viewer,
-            )
+
+            def mark() -> tuple[int, tuple[int, ...]]:
+                viewer = validated_session(request)
+                owner = viewer.owner_id
+                if (
+                    not viewer.authenticated
+                    or owner is None
+                    or owner != request.state.discovery_viewer.owner_id
+                    or update.reading_scope is not None
+                    and update.reading_scope != reading_scope(owner)
+                ):
+                    raise ModuleUnavailable("Gallery history is unavailable.")
+                return registry.mark_gallery_seen(
+                    app_id,
+                    GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                    update.artworks,
+                    viewer,
+                )
+
+            saved, ids = await run_in_threadpool(mark)
             return {"marked": saved, "viewed": ids}
         except ValidationError:
             raise HTTPException(status_code=422, detail="Invalid gallery history update.") from None
@@ -1205,6 +1222,16 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 ) from None
         try:
             viewer = request.state.discovery_viewer
+            if (
+                command
+                and command.action == "seen"
+                and command.reading_scope is not None
+                and (
+                    viewer.owner_id is None
+                    or command.reading_scope != reading_scope(viewer.owner_id)
+                )
+            ):
+                raise ModuleUnavailable("Time Machine is unavailable.")
             return await run_in_threadpool(
                 registry.history,
                 app_id,

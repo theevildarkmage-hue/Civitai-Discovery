@@ -10,6 +10,7 @@ import { viewingPreference } from "../../../packages/sdk/src/viewing-observer";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
 import { mountHistoryCards, type HistoryCard } from "./history-cards";
 import { RequestError } from "./request-error";
+import { readingScope } from "./reading-session";
 import {
   captureViewport,
   layoutKey,
@@ -105,6 +106,7 @@ export function renderHistory(
   follow?: CreatorFollowAction,
   position?: HistoryPosition,
 ) {
+  const historyOwner = readingScope();
   const menu = cardMenu(
     app,
     (query) => query.set("surface", "history"),
@@ -403,6 +405,7 @@ export function renderHistory(
                       await request(historyPath(creator), {
                         action: "seen",
                         artworks: [card.id],
+                        reading_scope: historyOwner,
                       });
                       if (mounted?.renderer === renderer) await load(offset);
                     },
@@ -415,7 +418,7 @@ export function renderHistory(
                 (
                   await request<HistoryPage>(
                     historyPath(creator),
-                    { action: "seen", artworks },
+                    { action: "seen", artworks, reading_scope: historyOwner },
                     { keepalive: leaving },
                   )
                 ).viewed ?? [],

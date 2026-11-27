@@ -1,10 +1,12 @@
 // A card counts only after dwelling in view and then scrolling past it by real user input.
-const DWELL_MS = 650;
+const DWELL_MS = 600;
+const SCROLLED_PAST_PX = 24;
 const INPUT_WINDOW = 3500;
 
 export function watchSeen(
   nodes: Map<HTMLElement, number | (() => number)>,
   save: (ids: number[], leaving: boolean) => Promise<readonly number[]>,
+  options: { markCreator?: boolean } = {},
 ) {
   const entered = new Map<
     HTMLElement,
@@ -24,11 +26,22 @@ export function watchSeen(
   function intent(event: Event): void {
     if (!event.isTrusted) return;
     if (
+      event.defaultPrevented ||
+      (event instanceof WheelEvent && (event.deltaY <= 0 || event.ctrlKey))
+    ) {
+      drivenUntil = 0;
+      return;
+    }
+    if (
       event instanceof KeyboardEvent &&
       (!["ArrowDown", "PageDown", "End", " "].includes(event.key) ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
         (event.target instanceof Element &&
           event.target.closest(
-            "input,select,textarea,button,[contenteditable]",
+            "input,select,textarea,button,video,[contenteditable]",
           )))
     )
       return;
@@ -53,7 +66,7 @@ export function watchSeen(
       if (!active || leaving) return;
       for (const [id, node] of batch) {
         if (accepted.has(id) && work(node) === id) {
-          labelSeen(node, true);
+          labelSeen(node, true, options.markCreator);
           if (typeof nodes.get(node) !== "function") observer.unobserve(node);
         }
       }
@@ -107,8 +120,9 @@ export function watchSeen(
           dwell.id !== id ||
           now > drivenUntil ||
           now - dwell.when < DWELL_MS ||
-          entry.boundingClientRect.bottom > 0 ||
-          window.scrollY <= dwell.top
+          !entry.boundingClientRect.height ||
+          entry.boundingClientRect.bottom > (entry.rootBounds?.top ?? 0) ||
+          window.scrollY - dwell.top < SCROLLED_PAST_PX
         )
           continue;
         pending.set(id, node);
@@ -151,7 +165,8 @@ export function watchSeen(
   for (const [node, resolver] of nodes) observe(node, resolver);
 
   return Object.assign(
-    () => {
+    (flushBeforeLeaving = false) => {
+      if (flushBeforeLeaving) void flush(true);
       active = false;
       observer.disconnect();
       lifecycle.abort();
@@ -161,8 +176,13 @@ export function watchSeen(
   );
 }
 
-export function labelSeen(node: HTMLElement, artwork = false): void {
+export function labelSeen(
+  node: HTMLElement,
+  artwork = false,
+  creator = false,
+): void {
   if (artwork) node.closest(".artist-card")?.classList.add("is-seen-artwork");
+  if (creator) node.closest(".artist-card")?.classList.add("is-seen-creator");
   if (node.querySelector(".seen-badge")) return;
   const badge = document.createElement("span");
   badge.className = "seen-badge";
@@ -174,13 +194,15 @@ export function labelSeen(node: HTMLElement, artwork = false): void {
 }
 
 export function clearSeen(node: HTMLElement): void {
-  node.closest(".artist-card")?.classList.remove("is-seen-artwork");
+  const card = node.closest(".artist-card");
+  card?.classList.remove("is-seen-artwork");
+  if (card?.classList.contains("is-seen-creator")) return;
   if (!node.querySelector(".seen-badge")) return;
   node.querySelector(".seen-badge")?.remove();
   const name = node.getAttribute("aria-label");
   if (name?.endsWith(", seen"))
     node.setAttribute("aria-label", name.slice(0, -6));
-  node.closest(".artist-card")?.classList.remove("is-seen");
+  card?.classList.remove("is-seen");
 }
 
 export function viewingPreference(

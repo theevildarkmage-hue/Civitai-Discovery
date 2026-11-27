@@ -128,7 +128,7 @@ export function mountHistoryCards(
     },
     dispose() {
       live = false;
-      seen();
+      seen(true);
       covers();
       Array.from(entries.keys()).forEach(forget);
       deck.dispose();

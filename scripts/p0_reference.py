@@ -200,7 +200,7 @@ def capture(
                             "type": "image",
                             "browsingLevel": 1,
                             "baseModel": "Pony",
-                            "stats": {},
+                            "stats": {"reactionCount": 18, "likeCount": 2},
                         }
                     ]
                 )
@@ -351,6 +351,14 @@ def capture(
                         continue
                     expect(page.locator(".creator-card")).to_have_count(1)
                     expect(page.locator(".creator-card")).to_contain_text("FixtureArtist")
+                    legacy_ranking = page.request.get(
+                        server.base
+                        + "/api/history/artists?date=2024-11-03&segment=all&view=discovery"
+                    ).json()
+                    assert (
+                        legacy_ranking["artists"][0]["representative"]["stats"]["reactionCount"]
+                        == 18
+                    )
                     expect(page.locator("#daySegment")).to_have_value("all")
                     expect(page.locator("#dayView")).to_have_value("discovery")
                     expect(page.locator(".creator-card .image-button img[src]")).to_be_visible()

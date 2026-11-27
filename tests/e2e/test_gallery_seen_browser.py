@@ -1,5 +1,6 @@
 import hashlib
 import io
+import re
 import zipfile
 from contextlib import contextmanager
 from datetime import timedelta
@@ -39,6 +40,7 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
             ],
         )
     store = SeenStore(tmp_path / "seen.sqlite")
+    active_owner = [OWNER]
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as output:
         output.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
@@ -58,7 +60,7 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         contextmanager(serve)(
             tmp_path,
             fixtures=True,
-            fixture_owner=OWNER,
+            fixture_owner=lambda: active_owner[0],
             module_factory=registry,
             package_factory=lambda reg: PackageManager(tmp_path, reg),
         ) as app,
@@ -72,6 +74,7 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
         page.goto(app.url)
+        reading_scope = page.request.get(f"{app.url}/api/bootstrap").json()["readingScope"]
         nav = page.get_by_role("navigation")
         nav.get_by_role("button", name="App Manager").click()
         page.get_by_text("Manage packages and reviewed releases").click()
@@ -83,11 +86,28 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         page.get_by_role("button", name="Enable Daily Gallery").click()
         page.get_by_role("button", name="Open Daily Gallery").click()
         card = page.get_by_role("button", name="Open artwork by NewestTie", exact=True)
+        scope = {"app_id": "daily-gallery", "day": DAY.isoformat(), "segment": "all"}
+        first_page = api.get(
+            "/api/app-gallery",
+            params={**scope, "preserve_order": "true"},
+            headers=app.headers,
+        ).json()
+        continuation = {**scope, "offset": "12", "page_order": first_page["pageOrder"]}
+        expected_tail = api.get(
+            "/api/app-gallery", params=continuation, headers=app.headers
+        ).json()["cards"]
         card.scroll_into_view_if_needed()
         page.wait_for_timeout(720)  # The dwell threshold is part of the user workflow.
         assert store.names(OWNER, DAY) == frozenset()
         page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
         expect(card).not_to_be_in_viewport()
+        assert store.names(OWNER, DAY) == frozenset()
+
+        page.evaluate("window.scrollTo({top: 1100, behavior: 'instant'})")
+        page.wait_for_timeout(720)
+        page.mouse.move(200, 380)
+        page.mouse.wheel(0, -1800)
+        page.wait_for_function("() => scrollY === 0")
         assert store.names(OWNER, DAY) == frozenset()
 
         card.scroll_into_view_if_needed()
@@ -98,6 +118,15 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
             page.get_by_role("button", name="Open artwork by NewestTie, seen", exact=True)
         ).to_have_count(1)
         assert "newesttie" in store.names(OWNER, DAY)
+        retained = api.get("/api/app-gallery", params=continuation, headers=app.headers).json()[
+            "cards"
+        ]
+        assert [work["id"] for work in retained] == [work["id"] for work in expected_tail]
+        fresh = api.get(
+            "/api/app-gallery", params={**scope, "preserve_order": "true"}, headers=app.headers
+        ).json()
+        assert fresh["cards"][0]["id"] != 4
+        assert fresh["pageOrder"] != first_page["pageOrder"]
         marks = api.put(
             "/api/app-gallery-seen",
             params={"app_id": "daily-gallery", "day": DAY.isoformat()},
@@ -116,7 +145,19 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
             "aria-current", "page"
         )
         seen = page.get_by_role("button", name="Open artwork by NewestTie, seen", exact=True)
-        expect(seen).to_be_visible()
+
+        def reveal_seen() -> None:
+            # A fresh order puts encountered creators after unseen creators. Validate
+            # both the demotion and the persisted accessible label.
+            expect(page.locator(".gallery-card").first).to_be_visible()
+            if not seen.count():
+                page.get_by_role("button", name="Load more artists").click()
+            expect(seen).to_be_visible()
+
+        expect(page.locator(".gallery-card").first).not_to_have_accessible_name(
+            "Open artwork by NewestTie, seen"
+        )
+        reveal_seen()
         expect(preference).to_have_value("show")
         expect(seen.locator("xpath=ancestor::section[1]")).to_have_attribute(
             "data-viewed-preference", "show"
@@ -138,7 +179,7 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         nav.get_by_role("button", name="App Manager").click()
         expect(page.get_by_role("button", name="Open Daily Gallery")).to_be_visible()
         nav.get_by_role("button", name="Daily Gallery", exact=True).click()
-        expect(seen).to_be_visible()
+        reveal_seen()
         page.wait_for_function("saved => Math.abs(window.scrollY - saved) < 2", arg=position)
         assert store.artwork(OWNER, [1, 2, 3, 4, 5]) == before_restore
         page.screenshot(path=screenshots / "restored-768.png")
@@ -147,26 +188,55 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         assert page.evaluate("window.scrollY") > 600
         page.get_by_role("button", name="Show artists").evaluate("(form) => form.click()")
         expect(page.get_by_role("button", name="Open artwork by Previous Day")).to_be_visible()
-        page.wait_for_function("window.scrollY === 0")
+        page.wait_for_function("() => window.scrollY === 0")
         page.screenshot(path=screenshots / "date-reset-768.png")
         page.get_by_label("Archive date").fill(DAY.isoformat())
         page.get_by_role("button", name="Show artists").click()
-        expect(seen).to_be_visible()
+        reveal_seen()
         page.evaluate("window.scrollTo({top: 760, behavior: 'instant'})")
         nav.get_by_role("button", name="App Manager").click()
         expect(page.get_by_role("button", name="Open Daily Gallery")).to_be_visible()
         with archive.write() as db:
-            db.execute("UPDATE metadata SET reactions=9999 WHERE id=3")
+            # SingleHit may already lead the unseen partition. Move an unseen
+            # creator that was previously below it to force a real order change.
+            db.execute("UPDATE metadata SET reactions=9999 WHERE id=22")
         nav.get_by_role("button", name="Daily Gallery", exact=True).click()
         expect(page.locator(".gallery-card").first).to_have_accessible_name(
-            "Open artwork by SingleHit"
+            "Open artwork by Extra 22"
         )
-        page.wait_for_function("window.scrollY === 0")
+        page.wait_for_function("() => window.scrollY === 0")
+
+        # Seed a previously read trailing cohort so an existing creator can still
+        # leave through the top after unseen-first partitioning moves them down.
+        padding = [(600 + index, f"Later read {index}") for index in range(12)]
+        with archive.write() as db:
+            db.executemany(
+                UPSERT,
+                [
+                    Artwork(
+                        ident,
+                        Window.on(DAY, "morning").start_ms + ident,
+                        name,
+                        media_type="image",
+                        rating=1,
+                        availability="available",
+                    ).columns("synthetic", 1)
+                    for ident, name in padding
+                ],
+            )
+        store.record(OWNER, padding, DAY)
+        page.get_by_role("button", name="Show artists").click()
+        reveal_seen()
         total = page.locator(
             ".artist-card", has=page.get_by_role("button", name="Open artwork by DailyTotal")
         )
+        if not total.count():
+            page.get_by_role("button", name="Load more artists").click()
         total.get_by_role("button", name="Browse older artwork").click()
         expect(total.get_by_text("2 of 2 · image")).to_be_visible()
+        if "dailytotal" in store.names(OWNER, DAY):
+            expect(total).to_have_class(re.compile(r"\bis-seen-creator\b"))
+            expect(total.locator(".artist-preview")).to_have_css("opacity", "0.45")
         total.scroll_into_view_if_needed()
         page.wait_for_timeout(720)
         assert not store.artwork(OWNER, [1])
@@ -191,9 +261,21 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         ) as persisted:
             page.reload()
         assert persisted.value.method == "PUT"
+        saved_request = persisted.value.post_data_json
+        assert isinstance(saved_request, dict) and saved_request["reading_scope"] == reading_scope
         expect(nav.get_by_role("button", name="Daily Gallery", exact=True)).to_have_attribute(
             "aria-current", "page"
         )
         assert store.artwork(OWNER, [1]) == {1}
+        active_owner[0] += 1
+        rejected = api.put(
+            "/api/app-gallery-seen",
+            params={"app_id": "daily-gallery", "day": DAY.isoformat()},
+            headers={**app.headers, "Origin": app.url},
+            json={"artworks": [1], "reading_scope": reading_scope},
+        )
+        assert rejected.status_code == 404
+        assert not store.artwork(OWNER + 1, [1])
+        active_owner[0] = OWNER
         assert not errors
         browser.close()

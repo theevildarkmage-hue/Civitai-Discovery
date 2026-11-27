@@ -4,7 +4,7 @@ import json
 import math
 import sqlite3
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -155,6 +155,7 @@ class ArchiveGallery:
         *,
         metadata_only: bool = False,
         retain_order: bool = False,
+        viewed_creators: Callable[[date], frozenset[str]] | None = None,
     ) -> dict[str, object]:
         if not 0 <= offset <= MAX_OFFSET:
             raise ValueError("Gallery offset is out of range.")
@@ -265,6 +266,10 @@ class ArchiveGallery:
             if metadata_only or order is not None and order.signals is None:
                 return response
             db.create_function("creator_key", 1, str.casefold, deterministic=True)
+            encountered = viewed_creators(day) if viewed_creators else frozenset()
+            db.create_function(
+                "encountered_creator", 1, encountered.__contains__, deterministic=True
+            )
             db.create_function(
                 "signal_tier",
                 2,
@@ -301,7 +306,8 @@ class ArchiveGallery:
                     SUM(all_videos) OVER () AS video_total
                     FROM representatives WHERE cover_order=1 AND (? IS NULL OR works<?)
                     AND signal_tier(author,name_key)>=?
-                    ORDER BY signal_tier(author,name_key),score DESC,newest DESC,name_key
+                    ORDER BY encountered_creator(name_key),signal_tier(author,name_key),
+                    score DESC,newest DESC,name_key
                     LIMIT ? OFFSET ?""",  # noqa: S608
                 (
                     *levels,

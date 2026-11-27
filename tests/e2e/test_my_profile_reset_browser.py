@@ -208,7 +208,14 @@ def test_my_profile_deletes_only_its_owned_discovery_data(
         expect(page.get_by_role("heading", name="Reaction mix")).to_have_count(0)
         navigation = page.get_by_role("navigation")
         navigation.get_by_role("button", name="Daily Gallery", exact=True).click()
-        expect(page.get_by_role("button", name="Open artwork by DailyTotal")).to_be_visible()
+        old_creator = page.get_by_role(
+            "button", name="Open artwork by DailyTotal, seen", exact=True
+        )
+        more = page.get_by_role("button", name="Load more artists", exact=True)
+        expect(more).to_be_visible()
+        expect(old_creator).to_have_count(0)
+        more.click()
+        expect(old_creator).to_be_visible()
         navigation.get_by_role("button", name="Time Machine", exact=True).click()
         expect(
             page.get_by_text("Import your Civitai activity to find creators you follow.")

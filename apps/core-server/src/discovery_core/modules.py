@@ -1129,7 +1129,15 @@ class ModuleRegistry:
             ) != len(ids)
             return frame
 
-        frame = gallery.popular(window, ratings, offset, media, order, retain_order=preserve_order)
+        frame = gallery.popular(
+            window,
+            ratings,
+            offset,
+            media,
+            order,
+            retain_order=preserve_order,
+            viewed_creators=lambda day: self._seen_set(app, viewer, day),
+        )
         cards = frame.pop("archiveOrder", None)
         if preserve_order and isinstance(cards, list) and cards:
             # Internal ordering never leaves core. Publish only the current page
