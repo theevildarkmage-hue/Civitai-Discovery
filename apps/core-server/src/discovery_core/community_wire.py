@@ -21,6 +21,7 @@ from .identity_transport import (
     Transport,
     token,
 )
+from .listing_evidence import observed_model
 from .social_gateway import SocialError, SocialGateway
 
 EdgeOperation = Literal["status", "gallery", "verify", "recommend", "report"]
@@ -93,6 +94,7 @@ class CommunityArt:
     source: str
     tags: ArtworkTags | None
     created_day: str | None = None
+    base_model: str | None = None
 
 
 class CommunityArtwork(SocialGateway):
@@ -194,6 +196,7 @@ class CommunityArtwork(SocialGateway):
                 source,
                 tag_set,
                 artwork_stamp.astimezone(UTC).date().isoformat(),
+                observed_model(detail.get("baseModel")) or observed_model(row.get("baseModel")),
             )
         except IdentityUnavailable, SocialError:
             raise CommunityError("unavailable") from None

@@ -1453,6 +1453,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         append: bool = False,
         notice: NoticeMedia | None = None,
         resume: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{32}$")] = None,
+        model: ModelQuery = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -1460,6 +1461,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         command = None
         if (
             (append and cursor is None)
+            or (model is not None and notice is None)
             or (notice is not None and (request.method != "GET" or cursor is not None or append))
             or (
                 resume is not None
@@ -1486,6 +1488,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 append=append,
                 notice=notice,
                 resume=resume,
+                models=tuple(model or ()),
                 fresh=lambda: validated_session(request),
             )
         except ModuleUnavailable:
@@ -1502,6 +1505,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         step: Literal["newer", "older"] | None = None,
         position: int | None = Query(default=None, ge=1, le=PRESENTATION_CAP),
         media_filter: GalleryMediaType = "all",
+        model: ModelQuery = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -1528,6 +1532,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 )
                 if services.media
                 else frozenset(),
+                models=tuple(model or ()),
             )
         except ModuleUnavailable, CommunityError:
             raise HTTPException(

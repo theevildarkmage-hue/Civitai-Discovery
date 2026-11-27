@@ -13,6 +13,7 @@ export function modelPicker(onChange: () => void) {
   const label = document.createElement("label");
   label.textContent = "Generation model";
   const choice = document.createElement("select");
+  choice.setAttribute("aria-label", "Generation model");
   choice.multiple = true;
   choice.size = 4;
   choice.className = "gallery-model-choice";
@@ -79,11 +80,22 @@ export function modelPicker(onChange: () => void) {
   return {
     root,
     selection: () => [...selected],
-    update(active: string[], labels: string[]) {
+    update(
+      active: string[],
+      labels: string[],
+      counts?: ReadonlyMap<string, number>,
+    ) {
       selected = [...active];
       choice.replaceChildren(new Option("All models", ""));
-      for (const name of new Set([...labels, ...active]))
-        choice.append(new Option(name, name));
+      for (const name of new Set([...labels, ...active])) {
+        const count = counts?.get(name);
+        choice.append(
+          new Option(
+            count === undefined ? name : `${name} · ${count.toLocaleString()}`,
+            name,
+          ),
+        );
+      }
       root.hidden = !labels.length && !active.length;
       paintCurrent();
       search();

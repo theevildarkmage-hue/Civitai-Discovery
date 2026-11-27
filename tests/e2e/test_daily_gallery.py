@@ -323,14 +323,39 @@ def test_daily_gallery_popular_on_owned_browser(
         expect(page.locator(".artist-card")).to_have_count(1)
         page.get_by_role("button", name="Filters · 1", exact=True).click()
         expect(media_choice).to_have_value("video")
+        pending_save: list[Route] = []
+
+        def hold_media_save(route: Route) -> None:
+            if route.request.method == "PUT":
+                pending_save.append(route)
+            else:
+                route.continue_()
+
+        display_route = "**/api/gallery-display?*"
+        page.route(display_route, hold_media_save)
+        gallery_reads_before = {
+            req for req in dispatched if urlsplit(req.url).path == "/api/app-gallery"
+        }
         media_choice.select_option("all")
+        expect(media_choice).to_be_disabled()
         expect(page.get_by_label("Chicago time")).to_have_value("evening")
         expect(video_card).to_be_visible()
         expect(card).to_have_count(0)
         action = "return to the all-day reading window"
         page.get_by_label("Chicago time").select_option("all")
         page.get_by_role("button", name="Show artists").click()
+        expect(video_card).to_be_visible()
+        assert len(pending_save) == 1
+        pending_save[0].continue_()
         expect(card).to_be_visible()
+        page.unroute(display_route, hold_media_save)
+        resumed_reads = [
+            req for req in dispatched
+            if req not in gallery_reads_before and urlsplit(req.url).path == "/api/app-gallery"
+        ]
+        assert len(resumed_reads) == 1
+        assert "segment=all" in urlsplit(resumed_reads[0].url).query
+        assert "media_filter=" not in urlsplit(resumed_reads[0].url).query
         action = "open a different archive day"
         page.get_by_label("Archive date").fill("2024-11-04")
         page.get_by_label("Chicago time").select_option("evening")

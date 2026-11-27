@@ -341,6 +341,7 @@ class ModuleRegistry:
         append: bool,
         notice: NoticeMedia | None = None,
         resume: str | None = None,
+        models: tuple[str, ...] = (),
         fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
         scope = self._community_scope(app, viewer)
@@ -353,7 +354,7 @@ class ModuleRegistry:
                 return False
 
         if notice is not None:
-            return self.community.notice(scope, notice, allowed)
+            return self.community.notice(scope, notice, allowed, models=models)
         if resume is not None:
             return self.community.resume(scope, resume, allowed)
         if command is None:
@@ -376,12 +377,14 @@ class ModuleRegistry:
         destination: GalleryNavigation,
         media_filter: str,
         missing: frozenset[MissingArtwork],
+        *,
+        models: tuple[str, ...] = (),
     ) -> dict[str, object]:
         with self.lock:
             scope = self._community_scope(app, viewer)
             assert self.community is not None
             return self.community.select_artwork(
-                scope, artwork, creator, destination, media_filter, missing
+                scope, artwork, creator, destination, media_filter, missing, models=models
             )
 
     def _previews_for(self, count: int, viewer: SessionState | None) -> list[dict[str, object]]:

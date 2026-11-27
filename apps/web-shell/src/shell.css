@@ -84,6 +84,31 @@
 .community-dialog .community-review-fields p:empty {
   display: none;
 }
+.community-model-filters {
+  max-inline-size: min(100%, 28rem);
+}
+.community-model-filters summary {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  padding: 0.6rem 0.8rem;
+}
+.community-model-filters[open] summary {
+  margin-block-end: 0.65rem;
+}
+.community-controls.community-browse-toolbar {
+  align-items: flex-start;
+}
+.community-browse-toolbar > :is(details, button) {
+  margin-block-start: 1.3rem;
+}
+.community-content-shortcut {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  margin-block-start: 0.65rem;
+}
 [hidden] {
   display: none !important;
 }

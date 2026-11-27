@@ -778,6 +778,7 @@ export function renderGallery(
     restore?: GalleryPosition,
     preferAvailable = false,
     readOrder?: string,
+    keepWindowDraft = false,
   ) {
     if (initializingDisplay) return;
     restoringSelection?.abort();
@@ -941,7 +942,7 @@ export function renderGallery(
       updateModels(data.selectedModels, data.models);
       activeWindow = selected;
       lastCoverage = data.coverage;
-      if (windowDraft === requestedDraft) {
+      if (!keepWindowDraft && windowDraft === requestedDraft) {
         date.value = data.day;
         date.max = latestChicagoDay();
         segment.value = data.segment;
@@ -1294,8 +1295,14 @@ export function renderGallery(
     "change",
     () => void load(date.value, segment.value, 0),
   );
+  let pendingMediaWindow: { day: string; period: string } | undefined;
+  let savingMedia = false;
   controls.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (savingMedia) {
+      pendingMediaWindow = { day: date.value, period: segment.value };
+      return;
+    }
     void load(date.value, segment.value, 0);
   });
   async function initialRead(): Promise<void> {
@@ -1384,8 +1391,11 @@ export function renderGallery(
   queueMicrotask(() => void initialRead());
   mediaChoice.select.addEventListener("change", async () => {
     const chosen = mediaChoice.value();
+    const shown = activeWindow ?? { day: date.value, segment: segment.value };
+    savingMedia = true;
     mediaChoice.select.disabled = true;
     mediaStatus.textContent = "";
+    let saved = false;
     try {
       const current = await request<DisplayPreference>(displayEndpoint, {
         media: chosen,
@@ -1393,13 +1403,34 @@ export function renderGallery(
       if (!section.isConnected || section.closest("[hidden]")) return;
       savedMedia = mediaSelection(current.media);
       mediaChoice.select.value = savedMedia;
-      void load(date.value, segment.value, 0);
+      saved = true;
     } catch {
       mediaChoice.select.value = savedMedia;
       mediaStatus.textContent =
         "The media choice could not be saved. The previous filter is unchanged.";
     } finally {
+      savingMedia = false;
       mediaChoice.select.disabled = false;
+      const explicit = pendingMediaWindow;
+      pendingMediaWindow = undefined;
+      if (section.isConnected && !section.closest("[hidden]")) {
+        if (explicit) void load(explicit.day, explicit.period, 0);
+        else if (saved) {
+          const keepDraft =
+            date.value !== shown.day || segment.value !== shown.segment;
+          void load(
+            shown.day,
+            shown.segment,
+            0,
+            undefined,
+            undefined,
+            undefined,
+            false,
+            undefined,
+            keepDraft,
+          );
+        }
+      }
     }
   });
   return () =>

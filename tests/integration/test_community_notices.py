@@ -42,6 +42,7 @@ def test_notice_uses_current_content_and_media_rules_without_admitting_new_art()
             "creatorId": 102,
             "media": "image",
             "createdDay": None,
+            "models": ("Unknown",),
             "recommender": "Fixture member",
             "submittedAt": "2024-11-22T12:00:00+00:00",
         }

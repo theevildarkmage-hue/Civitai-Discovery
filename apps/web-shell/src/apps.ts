@@ -169,6 +169,7 @@ export function createAppPanel(
   onContentChanged: () => void,
   addContentSummary: (section: HTMLElement) => void,
   addCaptureControls: (section: HTMLElement) => void,
+  openContentSettings: () => void,
 ): {
   load: () => void;
   open: (id: string, focus?: boolean) => Promise<void>;
@@ -681,6 +682,7 @@ export function createAppPanel(
                   )
               : undefined,
             saved?.owner === readingScope() ? saved?.bookmark : undefined,
+            openContentSettings,
           );
           communityBookmarks.delete(id);
           activeCommunity = { id, owner: readingScope(), ...view };

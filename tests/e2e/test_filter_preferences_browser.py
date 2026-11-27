@@ -127,6 +127,15 @@ def test_media_choice_survives_a_new_client_and_model_limit_is_explicit(
             path, json={"media": "image", "if_missing": True}, headers=origin
         ).json() == {"media": "video", "saved": True}
 
+        date = page.get_by_label("Archive date")
+        date.fill("2024-11-04")
+        media.select_option("all")
+        expect(cards).to_have_count(12)
+        expect(date).to_have_value("2024-11-04")
+        date.fill(DAY.isoformat())
+        media.select_option("video")
+        expect(cards.locator(".artist-stage strong")).to_have_text(["Fixture artist 21"])
+
         def failed_save(route: Route) -> None:
             if route.request.method == "PUT":
                 route.fulfill(status=503, json={"detail": "Fixture settings unavailable."})

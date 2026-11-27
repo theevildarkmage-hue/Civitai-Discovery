@@ -15,6 +15,7 @@ from .archive import LEVELS
 from .civitai_gateway import bounded_int, bounded_text
 from .community_wire import CommunityArt, CommunityError, EdgeOperation
 from .content_policy import Audience
+from .gallery_models import model_labels
 from .media_availability import MissingArtwork
 
 PAGE = 8
@@ -147,6 +148,16 @@ def _permitted(scope: CommunityScope, art: CommunityArt, *, display: bool) -> bo
     return audience.allows(art.id, art.creator, art.username)
 
 
+def _labels(artwork: CommunityArt) -> tuple[str, ...]:
+    return model_labels(artwork.base_model) or ("Unknown",)
+
+
+def _matches_filters(artwork: CommunityArt, media: str, models: tuple[str, ...]) -> bool:
+    return (media == "all" or artwork.media == media) and (
+        not models or not set(models).isdisjoint(_labels(artwork))
+    )
+
+
 class Community:
     def __init__(self, backend: CommunityBackend, artwork: ArtworkBackend):
         self.backend = backend
@@ -180,6 +191,7 @@ class Community:
             "creatorId": art.creator,
             "media": art.media,
             "createdDay": art.created_day,
+            "models": _labels(art),
         }
 
     def _lookup(
@@ -399,7 +411,12 @@ class Community:
         }
 
     def notice(
-        self, scope: CommunityScope, media: NoticeMedia, allowed: Callable[[], bool]
+        self,
+        scope: CommunityScope,
+        media: NoticeMedia,
+        allowed: Callable[[], bool],
+        *,
+        models: tuple[str, ...] = (),
     ) -> dict[str, object]:
         """Compare the current authorized feed against what the owner already read."""
         if not self.notices.acquire(blocking=False):
@@ -437,7 +454,7 @@ class Community:
                         raise CommunityError("unavailable")
                     known.add(row.ident)
                     artwork = self._eligible(scope, row, allowed, deadline)
-                    if artwork is not None and (media == "all" or artwork.media == media):
+                    if artwork is not None and _matches_filters(artwork, media, models):
                         found.add(row.ident)
                         restored |= newest is not None and row.stamp <= newest
                 capped = bool(cursor) and not ended
@@ -588,13 +605,15 @@ class Community:
         destination: Literal["newer", "older"] | int,
         media_filter: str,
         missing: frozenset[MissingArtwork] = frozenset(),
+        *,
+        models: tuple[str, ...] = (),
     ) -> dict[str, object]:
         page = self._presentation(scope)
         if page is None or (artwork is None) == (creator is None):
             raise CommunityError("expired")
 
         def permitted(item: CommunityArt) -> bool:
-            return (media_filter == "all" or item.media == media_filter) and _permitted(
+            return _matches_filters(item, media_filter, models) and _permitted(
                 scope, item, display=True
             )
 

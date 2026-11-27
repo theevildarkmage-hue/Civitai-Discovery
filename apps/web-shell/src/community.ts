@@ -27,6 +27,7 @@ import {
 import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
 import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
 import { renderArtworkAttribution } from "../../../packages/sdk/src/artwork-attribution";
+import { modelPicker } from "../../../packages/sdk/src/model-picker";
 import {
   captureViewport,
   layoutKey,
@@ -38,6 +39,8 @@ import { RequestError } from "./request-error";
 import {
   communityCredit,
   communityGroups,
+  communityModelCounts,
+  matchesCommunityFilter,
   type CommunityCard as Card,
 } from "./community-deck";
 type Quota = { used: number; limit: number; resetsAt: string };
@@ -61,6 +64,7 @@ export type CommunityPosition = {
   key: string;
   pages: number;
   media: MediaSelection;
+  models: readonly string[];
   layout: string;
   selection: ReadonlyArray<readonly [string, number]>;
   viewport: ViewportPosition;
@@ -147,6 +151,7 @@ export function renderCommunity(
   react?: ArtworkReactionAction,
   follow?: CreatorFollowAction,
   reading?: CommunityPosition,
+  openContentSettings?: () => void,
 ) {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -161,6 +166,7 @@ export function renderCommunity(
   const endpoint = `/api/app-community?app_id=${encodeURIComponent(app)}`;
   let generation = 0;
   let localFilter: MediaSelection = reading?.media ?? "all";
+  let localModels = [...(reading?.models ?? [])];
   let capture: (() => CommunityPosition | undefined) | undefined;
   let pageRead: AbortController | undefined;
   let disposeCards: (() => void) | undefined;
@@ -214,13 +220,11 @@ export function renderCommunity(
     const controller = new AbortController();
     noticeRead = controller;
     try {
-      const result = await request<Notice>(
-        `${endpoint}&notice=${localFilter}`,
-        undefined,
-        {
-          signal: controller.signal,
-        },
-      );
+      const choice = new URLSearchParams({ notice: localFilter });
+      for (const model of localModels) choice.append("model", model);
+      const result = await request<Notice>(`${endpoint}&${choice}`, undefined, {
+        signal: controller.signal,
+      });
       if (controller.signal.aborted || !validNoticeSurface()) return;
       if (result.state === "denied" || result.state === "reconnect") {
         closeUnverifiedFeed(result);
@@ -749,9 +753,33 @@ export function renderCommunity(
     }
     showQuota(notice);
     const filter = mediaFilter("Media on this page", localFilter);
-    controls.className = "community-controls";
+    const modelPanel = node("details");
+    modelPanel.className = "community-model-filters";
+    const modelSummary = node("summary", "Generation filters");
+    const modelControls = modelPicker(() => {
+      localModels = modelControls.selection();
+      updateFilters();
+    });
+    const reset = button("Clear Community filters", () => {
+      localFilter = "all";
+      filter.select.value = "all";
+      localModels = [];
+      updateFilters();
+    });
+    modelPanel.append(modelSummary, modelControls.root, reset);
+    if (openContentSettings) {
+      const content = node("div");
+      content.className = "community-content-shortcut";
+      content.append(
+        node("small", "Viewing ratings and hidden content follow Settings."),
+        button("Open content settings", openContentSettings),
+      );
+      modelPanel.append(content);
+    }
+    controls.className = "community-controls community-browse-toolbar";
     controls.append(
       filter.label,
+      modelPanel,
       button(
         cursor ? "Start over" : "Refresh recommendations",
         () => void load(null),
@@ -785,7 +813,41 @@ export function renderCommunity(
         media_filter: localFilter,
         ...params,
       });
+      for (const model of localModels) query.append("model", model);
       return request<ArtworkSelection>(`/api/app-community-artwork?${query}`);
+    }
+
+    function currentModelOptions() {
+      const models = communityModelCounts(
+        [...items.values()].filter((row) => !excluded.has(row.artwork)),
+        localFilter,
+      );
+      const labels = [...models]
+        .sort(([a, ac], [b, bc]) => bc - ac || a.localeCompare(b))
+        .map(([name]) => name);
+      modelControls.update(localModels, labels, models);
+      modelSummary.textContent = localModels.length
+        ? `Generation filters · ${localModels.length}`
+        : "Generation filters";
+    }
+
+    function layoutIdentity() {
+      return layoutKey(
+        [...items.values()]
+          .filter(
+            (item) =>
+              !excluded.has(item.artwork) &&
+              matchesCommunityFilter(item, localFilter, localModels),
+          )
+          .map((item) => item.artwork),
+      );
+    }
+
+    function updateFilters() {
+      currentModelOptions();
+      cancelNotice(true);
+      scheduleNotice();
+      paint();
     }
 
     function paint(append = false, selection?: CommunityPosition["selection"]) {
@@ -808,6 +870,7 @@ export function renderCommunity(
       const groups = communityGroups(
         [...items.values()].filter((item) => !excluded.has(item.artwork)),
         localFilter,
+        localModels,
       );
       for (const [key, group] of groups) {
         const existing = mounted.get(key);
@@ -940,13 +1003,12 @@ export function renderCommunity(
     }
     filter.select.addEventListener("change", () => {
       localFilter = filter.value();
-      cancelNotice(true);
-      scheduleNotice();
-      paint();
+      const available = communityModelCounts(items.values(), localFilter);
+      localModels = localModels.filter((name) => available.has(name));
+      updateFilters();
     });
-    const match = Boolean(
-      saved && saved.layout === layoutKey([...items.keys()]),
-    );
+    const match = Boolean(saved && saved.layout === layoutIdentity());
+    currentModelOptions();
     paint(false, match ? saved?.selection : undefined);
     capture = () => {
       if (!current.resumeKey || !current.requestedPages || !active()) return;
@@ -954,7 +1016,8 @@ export function renderCommunity(
         key: current.resumeKey,
         pages: current.requestedPages,
         media: localFilter,
-        layout: layoutKey([...items.keys()]),
+        models: [...localModels],
+        layout: layoutIdentity(),
         selection: [...mounted].map(
           ([key, rendered]) => [key, rendered.artwork()] as const,
         ),
@@ -984,6 +1047,7 @@ export function renderCommunity(
           for (const item of result.items)
             if (!items.has(item.artwork)) items.set(item.artwork, item);
           current = result;
+          currentModelOptions();
           scheduleNotice();
           if (!current.submissions) contribution.replaceChildren();
           showQuota("More recommendations loaded.");

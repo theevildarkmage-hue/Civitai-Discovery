@@ -767,6 +767,7 @@ function mountWorkspace(registry?: Registry): void {
         storage: () => open("data", true),
         diagnostics: () => open("diagnostics", true),
       }),
+    () => open("settings", true),
   );
   function open(
     active: PageId,
