@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 APP_ID = 0x43443430
 SCHEMA_VERSION = 1
 LEVELS = {"PG": 1, "PG-13": 2, "R": 4, "X": 8, "XXX": 16}
+ALL_RATINGS = tuple(LEVELS.values())
 CHICAGO = ZoneInfo("America/Chicago")
 MAX_PAGE = 100
 BACKUP_NAME = re.compile(r"snapshot-[a-f0-9]{32}\.sqlite")
@@ -96,6 +97,14 @@ class Window:
         return cls(
             day.isoformat(), segment, int(start.timestamp() * 1000), int(end.timestamp() * 1000)
         )
+
+
+def checked_ratings(ratings: tuple[int, ...]) -> tuple[int, ...]:
+    if not ratings or any(
+        type(rating) is not int or rating not in ALL_RATINGS for rating in ratings
+    ):
+        raise ValueError("Select supported collection ratings.")
+    return tuple(dict.fromkeys(ratings))
 
 
 def finished_windows(now: datetime, days: int = 3) -> list[Window]:
@@ -240,11 +249,16 @@ class Archive:
                 db.rollback()
                 raise
 
-    def queue(self, windows: Sequence[Window], *, explicit: bool = False) -> int:
+    def queue(
+        self,
+        windows: Sequence[Window],
+        *,
+        explicit: bool = False,
+        ratings: tuple[int, ...] = ALL_RATINGS,
+    ) -> int:
+        selected = checked_ratings(ratings)
         rows = [
-            (w.day, w.segment, level, w.start_ms, w.end_ms)
-            for w in windows
-            for level in LEVELS.values()
+            (w.day, w.segment, level, w.start_ms, w.end_ms) for w in windows for level in selected
         ]
         with self.write() as db:
             db.executemany(
@@ -256,17 +270,19 @@ class Archive:
             if explicit:
                 db.executemany(
                     """UPDATE feeds SET status='queued',due=0,attempts=0,problem=NULL
-                    WHERE day=? AND segment=? AND status IN ('partial','paused')""",
-                    {(w.day, w.segment) for w in windows},
+                    WHERE day=? AND segment=? AND rating=? AND status IN ('partial','paused')""",
+                    {(w.day, w.segment, level) for w in windows for level in selected},
                 )
             return added
 
-    def due(self, now: int) -> Feed | None:
+    def due(self, now: int, *, ratings: tuple[int, ...] = ALL_RATINGS) -> Feed | None:
+        selected = checked_ratings(ratings)
+        rating_params = ",".join("?" for _ in selected)
         with self.connection() as db:
             row = db.execute(
-                """SELECT * FROM feeds WHERE status IN ('queued','partial') AND due<=?
-                ORDER BY start_ms,rating LIMIT 1""",
-                (now,),
+                f"""SELECT * FROM feeds WHERE status IN ('queued','partial') AND due<=?
+                AND rating IN ({rating_params}) ORDER BY start_ms,rating LIMIT 1""",  # noqa: S608
+                (now, *selected),
             ).fetchone()
         if row is None:
             return None
@@ -373,20 +389,26 @@ class Archive:
             )
         return complete
 
-    def overview(self) -> dict[str, object]:
+    def overview(self, *, ratings: tuple[int, ...] = ALL_RATINGS) -> dict[str, object]:
+        selected = frozenset(checked_ratings(ratings))
         with self.connection() as db:
             db.execute("BEGIN")
+            db.create_function(
+                "selected_rating", 1, lambda rating: rating in selected, deterministic=True
+            )
             count = db.execute("SELECT count(*) FROM metadata").fetchone()[0]
             days = db.execute(
-                """SELECT day, COUNT(*) AS feeds, SUM(status='complete') AS complete,
-                SUM(status='paused') AS paused, SUM(pages) AS pages
-                FROM feeds GROUP BY day ORDER BY day DESC LIMIT 31"""
+                """SELECT day, SUM(chosen) AS feeds, SUM(chosen AND status='complete') AS complete,
+                SUM(chosen AND status='paused') AS paused, SUM(chosen * pages) AS pages
+                FROM (SELECT *, selected_rating(rating) AS chosen FROM feeds)
+                GROUP BY day ORDER BY day DESC LIMIT 31"""
             ).fetchall()
             summaries = [
-                {**dict(day), "dayComplete": day["complete"] == 2 * len(LEVELS)} for day in days
+                {**dict(day), "dayComplete": day["complete"] == 2 * len(selected)} for day in days
             ]
             failed = db.execute(
-                "SELECT DISTINCT problem FROM feeds WHERE problem IS NOT NULL ORDER BY problem LIMIT 10"
+                """SELECT DISTINCT problem FROM feeds WHERE problem IS NOT NULL
+                AND selected_rating(rating) ORDER BY problem LIMIT 10"""
             ).fetchall()
             return {"records": count, "days": summaries, "notices": [r[0] for r in failed]}
 

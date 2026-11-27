@@ -14,6 +14,8 @@ Use the legacy fixed Civitai creator and artwork reads behind a bounded core bro
 
 Store the show, dim or hide display choice in a per-module browser-origin key. This is an installation UI preference for that browser, not an authority or a copy of account activity. The SDK falls back to the default if storage is unavailable or an enum value does not apply to the module. Core viewing history and content decisions remain unchanged.
 
+Card size is a separate device-local presentation preference. Use the v3 Small, Medium and Large choices and restore the chosen size before painting cards. Keep the approved large layout as default. Smaller cards shrink artwork and supporting identity without reducing play, navigation or menu hit targets. Reset only the size. Core persists the detail-video sound preference at installation scope, on by default. Until the setting loads, the SDK stays muted rather than starting unexpected audio. Inline video starts muted regardless of the detail preference. Selecting a playback preference does not refresh a content window.
+
 For tab return, keep the Daily Gallery location in the current shell only. Re-read the scoped result rather than keeping detached card DOM or expired media URLs. Apply the saved scroll only after the result window, approved order and generation match. Capture before focus moves to a neighboring view, and leave viewed history unchanged when restoring a position.
 
 ## Photo cover recovery

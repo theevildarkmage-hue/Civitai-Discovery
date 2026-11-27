@@ -6,6 +6,7 @@ import {
   releaseArtworkMedia,
 } from "./artwork-media";
 import type { ArtistArtwork, ArtworkCarousel } from "./artwork-card";
+import { detailVideoMuted } from "./artwork-appearance";
 import { createVideoFeedback } from "./video-feedback";
 import { VideoPlayback } from "./video-playback";
 import "./artwork-action-dialog.css";
@@ -156,7 +157,7 @@ function mountDetailVideo(
   const playback = new VideoPlayback({
     source,
     inline: false,
-    muted: false,
+    muted: detailVideoMuted(),
     eligible: () =>
       !document.hidden &&
       target.isConnected &&

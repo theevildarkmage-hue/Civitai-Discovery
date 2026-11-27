@@ -33,6 +33,8 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
                 "preview_ratings": ["PG", "PG-13"],
                 "port": 8907,
                 "collection_hours": 24,
+                "collection_coverage": "all",
+                "detail_video_sound": True,
                 "apply_account_filters": True,
                 "apply_artwork_filters": True,
                 "apply_tag_filters": True,
@@ -57,6 +59,13 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
             ).status_code
             == 422
         )
+        for invalid in ({"collection_coverage": "unlimited"}, {"detail_video_sound": "false"}):
+            assert (
+                client.put(
+                    "/api/settings", json={"revision": 0, "values": invalid}, headers=with_origin
+                ).status_code
+                == 422
+            )
         assert (
             client.put(
                 "/api/settings",
@@ -163,6 +172,8 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
                     "port": 8919,
                     "preview_ratings": ["PG"],
                     "apply_tag_filters": False,
+                    "collection_coverage": "mature",
+                    "detail_video_sound": False,
                 },
             }
             assert client.put("/api/settings", json=body, headers={"Origin": app.url}).is_success
@@ -177,6 +188,8 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
                 "port": 8919,
                 "preview_ratings": ["PG"],
                 "collection_hours": 24,
+                "collection_coverage": "mature",
+                "detail_video_sound": False,
                 "apply_account_filters": True,
                 "apply_artwork_filters": True,
                 "apply_tag_filters": False,

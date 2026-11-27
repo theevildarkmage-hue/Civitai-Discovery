@@ -1,0 +1,93 @@
+:root[data-artwork-size="small"] {
+  --artwork-scale: 0.6;
+}
+
+:root[data-artwork-size="medium"] {
+  --artwork-scale: 0.8;
+}
+
+:root[data-artwork-size] .daily-gallery .artist-deck {
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(8rem, calc(12.7rem * var(--artwork-scale)))), 1fr)
+  );
+}
+
+:root[data-artwork-size] .sdk-artwork-grid {
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(9rem, calc(13rem * var(--artwork-scale)))), 1fr)
+  );
+}
+
+:root[data-artwork-size] .artist-initial {
+  width: calc(2rem * (0.5 + var(--artwork-scale) / 2));
+}
+
+:root[data-artwork-size] .artist-identity strong {
+  font-size: calc(1rem * (0.55 + var(--artwork-scale) * 0.45));
+}
+
+:root[data-artwork-size] .artist-stats {
+  padding-block: calc(0.45rem * var(--artwork-scale));
+}
+
+.sdk-artwork-appearance {
+  position: relative;
+  margin-inline-start: auto;
+}
+
+.sdk-artwork-appearance > summary {
+  inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--bar);
+  cursor: pointer;
+  list-style: none;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.sdk-artwork-appearance > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sdk-artwork-appearance > section {
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 12;
+  display: grid;
+  gap: 0.85rem;
+  inline-size: min(15.5rem, 72vw);
+  margin: 0.35rem 0 0;
+  padding: 0.85rem;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--panel);
+}
+
+.sdk-card-size {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.2rem 0.75rem;
+  min-width: 0;
+}
+
+.sdk-card-size > input {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  inline-size: 100%;
+  margin: 0;
+  min-block-size: 2rem;
+}
+
+.sdk-card-size-value {
+  grid-column: 2;
+  grid-row: 1;
+  font-weight: 650;
+}

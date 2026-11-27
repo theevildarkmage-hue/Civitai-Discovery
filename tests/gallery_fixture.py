@@ -4,10 +4,26 @@ from datetime import date
 from pathlib import Path
 
 from discovery_core.archive import UPSERT, Archive, Artwork, Window
+from playwright.sync_api import Locator
 
 DAY = date(2024, 11, 3)
 CDN = "https://image.civitai.com/fixture/sample.png"
 VIDEO = "https://image.civitai.com/fixture/sample.webm"
+
+
+def wait_for_playback(player: Locator) -> None:
+    player.evaluate("""(video) => {
+        if (video.currentTime > 0 && !video.paused) return;
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('Native playback did not advance')), 6000);
+            video.addEventListener('timeupdate', () => {
+                if (video.currentTime > 0 && !video.paused) {
+                    clearTimeout(timer);
+                    resolve(true);
+                }
+            });
+        });
+    }""")
 
 
 def gallery_fixture(root: Path) -> Archive:

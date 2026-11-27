@@ -132,7 +132,13 @@ export function createDataPanel(request: RequestJson): () => void {
       for (const day of result.days) {
         const row = document.createElement("p");
         row.className = "archive-row";
-        row.textContent = `${day.day} · ${day.dayComplete ? "Complete" : "Incomplete"} · ${day.complete}/${day.feeds} feeds · ${day.paused} paused`;
+        const coverageState =
+          day.feeds === 0
+            ? "Not collected for selected ratings"
+            : day.dayComplete
+              ? "Complete"
+              : "Incomplete";
+        row.textContent = `${day.day} · ${coverageState} · ${day.complete}/${day.feeds} feeds · ${day.paused} paused`;
         coverage.append(row);
       }
       const selected = backup.value;

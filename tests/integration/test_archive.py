@@ -15,7 +15,9 @@ from discovery_core.archive import (
 )
 from discovery_core.civitai_gateway import GatewayError, ListingGateway, Page, retry_after
 from discovery_core.collection import Collection
+from discovery_core.data_http import DataAction, DataServices
 from discovery_core.snapshots import Snapshots
+from discovery_core.state import CorePreferences, CoreSettingsUpdate, SettingsStore
 
 DAY = date(2026, 11, 24)
 WINDOW = Window.on(DAY, "morning")
@@ -40,6 +42,56 @@ def test_chicago_days_keep_dst_and_never_collect_open_windows() -> None:
     assert spring.end_ms - spring.start_ms == 11 * 3600 * 1000
     assert fall.end_ms - fall.start_ms == 13 * 3600 * 1000
     assert finished_windows(datetime(2026, 11, 25, 0, tzinfo=UTC))[-1].segment == "morning"
+
+
+def test_collection_coverage_does_not_depend_on_browsing_and_keeps_other_checkpoints(
+    tmp_path: Path,
+) -> None:
+    settings = SettingsStore(tmp_path / "settings.json")
+    requested: list[int] = []
+
+    def fetch(rating: int, cursor: str | None, stop: Event) -> Page:
+        assert not stop.is_set() and cursor is None
+        requested.append(rating)
+        return Page((art(100 + rating, -2, rating),), None, covered=True)
+
+    service = DataServices(tmp_path, settings, lambda: None, fetch)
+    service.collection.clock = lambda: datetime(2026, 11, 29, tzinfo=UTC)
+    evening = Window.on(DAY, "evening")
+    service.archive.queue([WINDOW, evening])
+    service.archive.pause()
+    settings.update_core(
+        CoreSettingsUpdate(
+            revision=0,
+            values=CorePreferences(preview_ratings=("PG",), collection_coverage="mature"),
+        )
+    )
+    service.perform(DataAction(action="refresh", day=DAY.isoformat()), manual_worker=True)
+    assert requested == [1, 2, 4]
+    with service.archive.connection() as db:
+        other = db.execute("SELECT status FROM feeds WHERE rating IN (8,16)").fetchall()
+    assert len(other) == 4 and all(row["status"] == "paused" for row in other)
+    settings.update_core(
+        CoreSettingsUpdate(
+            revision=1,
+            values=CorePreferences(preview_ratings=("XXX",), collection_coverage="safe"),
+        )
+    )
+    service.collection.tick()
+    assert requested == [1, 2, 4, 1, 2]
+    held = service.archive.due(int(service.collection.clock().timestamp()))
+    assert held is not None and held.rating == 4
+    assert service.archive.overview()["days"] != service.overview()["days"]
+    assert service.overview()["days"] == [
+        {
+            "day": DAY.isoformat(),
+            "feeds": 4,
+            "complete": 4,
+            "paused": 0,
+            "pages": 4,
+            "dayComplete": True,
+        }
+    ]
 
 
 def test_checkpoint_restart_and_conservative_completion(tmp_path: Path) -> None:

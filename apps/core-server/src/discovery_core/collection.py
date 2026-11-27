@@ -5,7 +5,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 
-from .archive import Archive, CoverageError, Window, finished_windows
+from .archive import ALL_RATINGS, Archive, CoverageError, Window, finished_windows
 from .civitai_gateway import GatewayError, Page
 
 
@@ -16,10 +16,12 @@ class Collection:
         fetch: Callable[[int, str | None, threading.Event], Page],
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        ratings: Callable[[], tuple[int, ...]] = lambda: ALL_RATINGS,
     ) -> None:
         self.archive = archive
         self.fetch = fetch
         self.clock = clock
+        self.ratings = ratings
         self.active = threading.Lock()
         self.cancel = threading.Event()
 
@@ -36,7 +38,7 @@ class Collection:
             windows = [Window.on(day, "morning"), Window.on(day, "evening")]
             if windows[-1].end_ms > stamp * 1000:
                 raise ValueError("Choose a finished calendar day.")
-        count = self.archive.queue(windows, explicit=manual)
+        count = self.archive.queue(windows, explicit=manual, ratings=self.ratings())
         if manual:
             self.cancel = threading.Event()
         if day is None:
@@ -57,7 +59,7 @@ class Collection:
                 if cancel.is_set():
                     break
                 now = int(self.clock().timestamp())
-                feed = self.archive.due(now)
+                feed = self.archive.due(now, ratings=self.ratings())
                 if feed is None:
                     break
                 if feed.pages >= 1000:

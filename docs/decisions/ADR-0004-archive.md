@@ -8,4 +8,6 @@ Adapt the legacy V1 cursor source rather than embedding a search key. Retain fiv
 
 The scheduler asks for a credential only when collection work is due. All listing requests use a fixed Civitai HTTPS origin, deny redirects and cap size, concurrency and elapsed time. Backoff applies to both request lanes, reserving independent room for interactive reads. Cache and coalescing are account-scoped. The fixed host does not grant modules arbitrary egress, and P5/P6 own permission quotas for module-level operations and external services.
 
+Retain the all-authorized collection default. The owner may explicitly narrow future collection to PG and PG-13 or through R, independently of preview ratings. Queue and resume only the selected feeds and apply the current selection before each subsequent provider page. Keep saved metadata and unselected checkpoints intact, including previously prepared or paused feeds. Storage reports completeness for both halves of the day at the selected collection levels. Daily Gallery still reports coverage for its own preview projection.
+
 [SQLite WAL documentation](https://www.sqlite.org/wal.html) [SQLite online backup API](https://www.sqlite.org/backup.html)

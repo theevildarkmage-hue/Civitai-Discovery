@@ -14,6 +14,7 @@ import {
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
+import { artworkAppearanceMenu } from "../../../packages/sdk/src/artwork-appearance";
 import {
   viewingPreference,
   watchSeen,
@@ -298,6 +299,7 @@ export function renderGallery(
     controls.append(
       viewingPreference(section, { app, initial: "dim", allowHide: false }),
     );
+  controls.append(artworkAppearanceMenu());
   let generation = 0;
   let clearCovers: ReturnType<typeof watchArtworkCovers> | undefined;
   let stopSeen: (() => void) | undefined;

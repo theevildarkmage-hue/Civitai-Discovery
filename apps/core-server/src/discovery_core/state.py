@@ -71,6 +71,8 @@ class CorePreferences(BaseModel):
     preview_ratings: tuple[Literal["PG", "PG-13", "R", "X", "XXX"], ...] = ("PG", "PG-13")
     port: int = 8907
     collection_hours: Literal[12, 24] = 24
+    collection_coverage: Literal["safe", "mature", "all"] = "all"
+    detail_video_sound: bool = True
     apply_account_filters: bool = True
     apply_artwork_filters: bool = True
     apply_tag_filters: bool = True

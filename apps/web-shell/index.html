@@ -152,13 +152,37 @@
               ></span>
             </label>
           </div>
-          <label class="field" for="collection-interval"
-            >Collection interval
-            <select name="collection-interval" id="collection-interval">
-              <option value="12">Every 12 hours</option>
-              <option value="24">Every 24 hours</option>
-            </select>
-          </label>
+          <fieldset>
+            <legend>Artwork playback</legend>
+            <label>
+              <input type="checkbox" id="detail-video-sound" />
+              Play sound in artwork details
+            </label>
+            <p class="hint">Inline gallery videos always start muted.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Metadata collection</legend>
+            <div class="fields">
+              <label for="collection-interval"
+                >Collection interval
+                <select name="collection-interval" id="collection-interval">
+                  <option value="12">Every 12 hours</option>
+                  <option value="24">Every 24 hours</option>
+                </select>
+              </label>
+              <label for="collection-coverage"
+                >Collection ratings
+                <select id="collection-coverage">
+                  <option value="safe">PG + PG-13</option>
+                  <option value="mature">Through R</option>
+                  <option value="all">All ratings</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint">
+              Applies to future collection. Saved metadata is kept.
+            </p>
+          </fieldset>
           <fieldset>
             <legend>Allowed preview ratings</legend>
             <div class="levels">
@@ -176,8 +200,7 @@
               >
             </div>
             <p class="hint">
-              Applied to previews without recollecting metadata. Media is not
-              collected in this build.
+              Changes what you can preview without collecting metadata again.
             </p>
           </fieldset>
           <fieldset id="account-content-controls" hidden>

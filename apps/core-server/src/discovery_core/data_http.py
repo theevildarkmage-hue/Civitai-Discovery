@@ -12,11 +12,13 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .archive import Archive, ArchiveError
+from .archive import ALL_RATINGS, Archive, ArchiveError
 from .civitai_gateway import ListingGateway, Page
 from .collection import Collection
 from .snapshots import Snapshots
 from .state import SettingsStore
+
+COLLECTION_RATINGS = {"safe": ALL_RATINGS[:2], "mature": ALL_RATINGS[:3], "all": ALL_RATINGS}
 
 
 class DataAction(BaseModel):
@@ -40,14 +42,19 @@ class DataServices:
         self.settings = settings
         self.credential = credential
         self.gateway = ListingGateway(credential)
-        self.collection = Collection(self.archive, fetch or self.gateway.fetch)
+        self.collection = Collection(
+            self.archive, fetch or self.gateway.fetch, ratings=self.collection_ratings
+        )
         self.wake = threading.Event()
         self.shutdown = threading.Event()
         self.module_tick: Callable[[int], object] | None = None
 
+    def collection_ratings(self) -> tuple[int, ...]:
+        return COLLECTION_RATINGS[self.settings.read().core.collection_coverage]
+
     def overview(self) -> dict[str, object]:
         return {
-            **self.archive.overview(),
+            **self.archive.overview(ratings=self.collection_ratings()),
             "backups": self.snapshots.names(),
             "collectionActive": self.collection.active.locked(),
             "retentionPolicy": "unlimited",
@@ -117,7 +124,8 @@ class DataServices:
             try:
                 interval = self.settings.read().core.collection_hours
                 needs_work = (
-                    self.archive.scheduled(now, interval) or self.archive.due(now) is not None
+                    self.archive.scheduled(now, interval)
+                    or self.archive.due(now, ratings=self.collection_ratings()) is not None
                 )
                 if (
                     needs_work

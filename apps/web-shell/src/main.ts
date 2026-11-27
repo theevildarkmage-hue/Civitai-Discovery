@@ -2,6 +2,10 @@ import { buildNavigation, isPageId, pages, type PageId } from "./navigation";
 import { createDataPanel } from "./data";
 import { createAppPanel } from "./apps";
 import { RequestError } from "./request-error";
+import {
+  configureDetailVideoSound,
+  loadArtworkAppearance,
+} from "../../../packages/sdk/src/artwork-appearance";
 
 type Theme = "system" | "dark" | "light";
 type Preferences = {
@@ -9,6 +13,8 @@ type Preferences = {
   port: number;
   preview_ratings: string[];
   collection_hours: 12 | 24;
+  collection_coverage: "safe" | "mature" | "all";
+  detail_video_sound: boolean;
   apply_account_filters: boolean;
   apply_artwork_filters: boolean;
   apply_tag_filters: boolean;
@@ -87,6 +93,8 @@ const settingsMessage = element("settings-message");
 const theme = element<HTMLSelectElement>("theme");
 const port = element<HTMLInputElement>("port");
 const interval = element<HTMLSelectElement>("collection-interval");
+const collectionCoverage = element<HTMLSelectElement>("collection-coverage");
+const playbackSound = element<HTMLInputElement>("detail-video-sound");
 const portError = element("port-error");
 const safe = element<HTMLButtonElement>("safe-mode");
 const report = element<HTMLButtonElement>("export");
@@ -106,13 +114,23 @@ type ContentStatus = {
 };
 let controlPoll: number | undefined;
 let controlGeneration: string | null | undefined;
+loadArtworkAppearance();
 function announceContentChange(): void {
   window.dispatchEvent(new Event("discovery-content-change"));
-  localStorage.setItem("discovery-content-change", String(Date.now()));
+  try {
+    localStorage.setItem("discovery-content-change", String(Date.now()));
+  } catch {
+    // The settings commit and this tab still work without browser storage.
+  }
 }
 window.addEventListener("storage", (event) => {
   if (event.key === "discovery-content-change") {
     window.dispatchEvent(new Event("discovery-content-change"));
+  }
+  if (event.key === "discovery-preferences-revision") {
+    void request<Settings>("/api/settings")
+      .then(applyPreferences)
+      .catch(() => undefined);
   }
 });
 function showContent(data: ContentStatus): void {
@@ -168,11 +186,12 @@ const levelInputs = [
   ...form.querySelectorAll<HTMLInputElement>('input[name="rating"]'),
 ];
 
-let themeRevision = -1;
-function applyTheme(snapshot: Settings): void {
-  if (snapshot.revision < themeRevision) return;
-  themeRevision = snapshot.revision;
+let preferenceRevision = -1;
+function applyPreferences(snapshot: Settings): void {
+  if (snapshot.revision < preferenceRevision) return;
+  preferenceRevision = snapshot.revision;
   document.documentElement.dataset.theme = snapshot.values.theme;
+  configureDetailVideoSound(snapshot.values.detail_video_sound === true);
 }
 
 function clearPortError(): void {
@@ -190,13 +209,15 @@ async function loadSettings(): Promise<void> {
     theme.value = settings.values.theme;
     port.value = String(settings.values.port);
     interval.value = String(settings.values.collection_hours);
+    collectionCoverage.value = settings.values.collection_coverage;
+    playbackSound.checked = settings.values.detail_video_sound;
     for (const input of levelInputs)
       input.checked = settings.values.preview_ratings.includes(input.value);
     accountFilter.checked = settings.values.apply_account_filters;
     artworkFilter.checked = settings.values.apply_artwork_filters;
     tagFilter.checked = settings.values.apply_tag_filters;
     void loadContent();
-    applyTheme(settings);
+    applyPreferences(settings);
     settingsMessage.textContent = "";
     save.disabled = false;
   } catch {
@@ -229,14 +250,32 @@ async function saveSettings(snapshot: Settings): Promise<void> {
         port: port.valueAsNumber,
         preview_ratings: selected,
         collection_hours: Number(interval.value),
+        collection_coverage: collectionCoverage.value,
+        detail_video_sound: playbackSound.checked,
         apply_account_filters: accountFilter.checked,
         apply_artwork_filters: artworkFilter.checked,
         apply_tag_filters: tagFilter.checked,
       },
     });
-    applyTheme(settings);
+    applyPreferences(settings);
     settingsMessage.textContent = "Settings saved.";
-    announceContentChange();
+    const { values } = settings;
+    if (
+      values.preview_ratings.join() !==
+        snapshot.values.preview_ratings.join() ||
+      values.apply_account_filters !== snapshot.values.apply_account_filters ||
+      values.apply_artwork_filters !== snapshot.values.apply_artwork_filters ||
+      values.apply_tag_filters !== snapshot.values.apply_tag_filters
+    )
+      announceContentChange();
+    try {
+      localStorage.setItem(
+        "discovery-preferences-revision",
+        String(settings.revision),
+      );
+    } catch {
+      // The settings commit and this tab still work without browser storage.
+    }
   } catch (error) {
     if (port.valueAsNumber === 8765) {
       port.setAttribute("aria-invalid", "true");
@@ -610,7 +649,7 @@ function mountWorkspace(): void {
   );
   if (initial !== "settings") {
     void request<Settings>("/api/settings")
-      .then(applyTheme)
+      .then(applyPreferences)
       .catch(() => undefined);
   }
 }

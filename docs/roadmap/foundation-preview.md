@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 19 |
-| Partial | 59 |
+| Passed | 20 |
+| Partial | 58 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 3 |
@@ -85,6 +85,8 @@ Daily Gallery, Time Machine and Community now display a primary follow control o
 
 Verified rating changes now flow through the shared content policy before details, cards or media can reopen a newly excluded artwork. The open viewer retains the explanation and removes obsolete preview, links and actions. Daily selects an eligible same-creator replacement without passing the former work as a navigation anchor, keeps neighboring DOM and preserves scroll. Time Machine and Community remove the single work and keep navigation available without creating a viewing record, cursor change or report. The responsive screenshots in `artifacts/foundation/artwork-facts`, `artifacts/p7/time-machine` and `artifacts/p7/community` show the approved tag badges, in-place replacement and excluded viewer. Four pinned v3 cases and the v4 browser and content policy replays cover this checkpoint.
 
+The gallery gear now offers the three size choices without requests to reselect artwork, and resets size without changing the saved viewed-display preference. Settings persist detail-video sound independently of the always-muted inline start. A fresh browser context uses the saved detail preference in native playback. Collection ratings are independent of browsing levels and narrow future collection without deleting or rewriting saved metadata or unselected feed checkpoints. See `artifacts/foundation/artwork-appearance` for responsive size, Settings, and native muted-detail captures.
+
 ## Continuation point
 
-Continue D12 with the v3 persisted detail-video sound preference. Inspect pinned `static/app.js`, `static/ui/preferences.js` and `static/ui/video.js` before editing. The shared SDK should keep inline autoplay muted and apply the independent preference to real native detail playback, including startup and browser restart. The keyboard and responsive controls are C12. After that, prioritize D07 listing-provided media hints, and then M10/C13 Community carousel grouping and exact per-work attribution/actions. Do not widen Community authority beyond the items currently presented by the approved feed. Hosted Supabase remains deferred.
+Continue D07 with bounded listing-provided video still hints. Follow pinned `discovery/thumbnails.py` and `tests/video_thumbnail_hints.py`. Capture hints only from existing, verified listing responses. Keep them process-local and bound to viewer, artwork, original source and compatible rating scope. Keep the current strict v4 media URL policy. A bad or expired still must not hide a playable video or change archive metadata. Then prioritize C12 responsive controls and M10/C13 Community carousel grouping with exact per-work attribution and actions. Do not widen Community authority beyond the items currently presented by the approved feed. Hosted Supabase remains deferred.
