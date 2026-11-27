@@ -4,6 +4,7 @@ import "./artwork-facts.css";
 export type ArtworkFacts = {
   width: number | null;
   height: number | null;
+  createdAt: number | null;
   model: string | null;
   reactions: number | null;
   prompt: string | null;
@@ -15,6 +16,7 @@ export type ArtworkFacts = {
 
 type Source = {
   artwork: number;
+  creatorWorks?: number;
   full?: string;
   read: (signal: AbortSignal) => Promise<ArtworkFacts | { filtered: true }>;
   onFiltered?: () => void;
@@ -24,6 +26,24 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const element = document.createElement(tag);
   element.textContent = text;
   return element;
+}
+
+function createdTime(stamp: number | null): HTMLElement {
+  if (stamp === null || !Number.isSafeInteger(stamp))
+    return node("span", "Unknown");
+  const date = new Date(stamp);
+  if (!Number.isFinite(date.getTime())) return node("span", "Unknown");
+  const seconds = Math.max(0, (Date.now() - stamp) / 1000);
+  const label =
+    seconds < 3_600
+      ? `${Math.max(1, Math.floor(seconds / 60))} minutes ago`
+      : seconds < 86_400
+        ? `${Math.floor(seconds / 3_600)} hours ago`
+        : date.toLocaleDateString();
+  const time = node("time", label);
+  time.dateTime = date.toISOString();
+  time.title = date.toLocaleString();
+  return time;
 }
 
 export function renderArtworkFacts(
@@ -51,6 +71,11 @@ export function renderArtworkFacts(
   target.replaceChildren(title, links, status, facts);
   function paint(details: ArtworkFacts) {
     const properties = node("dl");
+    if (source.creatorWorks !== undefined)
+      properties.append(
+        node("dt", "Creator artworks"),
+        node("dd", source.creatorWorks.toLocaleString()),
+      );
     for (const [key, value] of [
       ["Model", details.model ?? "Unknown"],
       [
@@ -74,6 +99,9 @@ export function renderArtworkFacts(
     ]) {
       properties.append(node("dt", key), node("dd", value));
     }
+    const created = node("dd");
+    created.append(createdTime(details.createdAt));
+    properties.append(node("dt", "Created"), created);
     const prompt = node("p", details.prompt ?? "No prompt metadata available.");
     prompt.className = "sdk-artwork-prompt";
     facts.replaceChildren(properties, node("h4", "Generation prompt"), prompt);

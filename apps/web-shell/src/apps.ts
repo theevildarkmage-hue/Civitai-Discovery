@@ -339,6 +339,10 @@ export function createAppPanel(
       else if (customUrl) scoped.set("history", "true");
       stopFacts = renderArtworkFacts(detailFacts, {
         artwork: card.id,
+        creatorWorks:
+          "works" in card && typeof card.works === "number"
+            ? card.works
+            : undefined,
         full: card.hasMedia
           ? (customUrl ?? galleryMedia(app, card.id, window))
           : undefined,

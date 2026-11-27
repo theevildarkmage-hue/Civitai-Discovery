@@ -17,12 +17,12 @@ from .archive import LEVELS
 from .archive_gallery import ArchiveGallery, GalleryNavigation, GalleryOrder, GalleryWindow
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired
-from .artwork_facts import ArtworkDetailService, FactsFiltered
+from .artwork_facts import ArtworkDetailService, ArtworkFacts, FactsFiltered, FactsUnavailable
 from .card_metadata import CardMetadata, CardTarget
 from .community import Community, CommunityCommand, CommunityScope
 from .community_wire import CommunityError
 from .content_mirror import ContentMirror
-from .content_policy import Audience, Switches
+from .content_policy import Audience, ContentShape, Switches
 from .gallery_actions import ActionCommand, GalleryActions, Target
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
@@ -1219,6 +1219,8 @@ class ModuleRegistry:
 
         with self.lock:
             target, approval = binding(first)
+            initial_audience, _ = self._audience(first)
+        cached = initial_audience.known(artwork) if initial_audience is not None else None
 
         def allowed() -> bool:
             viewer = fresh()
@@ -1228,18 +1230,45 @@ class ModuleRegistry:
                 except ModuleUnavailable:
                     return False
 
-        facts = service.read(owner, target, allowed)
-        resolved = fresh()
-        with self.lock:
-            if binding(resolved) != (target, approval):
+        def policy(viewer: SessionState, facts: ArtworkFacts) -> Audience | None:
+            if binding(viewer) != (target, approval):
                 raise ModuleUnavailable("Artwork details are unavailable.")
             ratings = self.settings.read().core.preview_ratings
             if facts.rating not in {LEVELS[rating] for rating in ratings}:
                 raise FactsFiltered("This artwork is outside your current content controls.")
-            audience, _ = self._audience(resolved)
+            audience, _ = self._audience(viewer)
+            if audience is not None and not audience.allows(
+                artwork, facts.creator, target[1], skip_tags=True
+            ):
+                raise FactsFiltered("This artwork is outside your current content controls.")
+            return audience
+
+        def check_before_tags(projected: ArtworkFacts) -> None:
+            viewer = fresh()
+            with self.lock:
+                policy(viewer, projected)
+
+        facts = service.read(owner, target, allowed, check_before_tags, cached)
+        resolved = fresh()
+        with self.lock:
+            audience = policy(resolved, facts)
             if audience is not None:
-                if facts.tags is not None:
+                if cached is not None and audience.known(artwork) != cached:
+                    raise FactsUnavailable("Artwork information changed. Try again.")
+                if cached is None and facts.tags is not None:
                     verified = replace(facts.tags, observed=int(time.time()))
+                    if self.content is not None and audience.rules is not None:
+                        try:
+                            self.content.accept_tags(
+                                owner, audience.rules.generation, {artwork: verified}
+                            )
+                        except ContentShape as error:
+                            raise FactsUnavailable(
+                                "Artwork information changed. Try again."
+                            ) from error
+                        except OSError:
+                            # A local storage error must not turn a valid read into an empty tag set.
+                            pass
                     audience = replace(audience, evidence={**audience.evidence, artwork: verified})
                 if not audience.allows(artwork, facts.creator, target[1]):
                     raise FactsFiltered("This artwork is outside your current content controls.")

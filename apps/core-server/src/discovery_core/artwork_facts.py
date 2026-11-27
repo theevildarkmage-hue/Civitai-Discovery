@@ -6,10 +6,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from threading import Event, Lock
 
-from .archive import LEVELS
+from .archive import LEVELS, CoverageError, unix_milliseconds
 from .card_metadata import CardTarget
 from .civitai_gateway import bounded_int, bounded_text
-from .content_policy import ArtworkTags, normalize_artwork_tags
+from .content_policy import ArtworkTags, ContentShape, normalize_artwork_tags
 from .social_gateway import SocialError, SocialGateway
 
 
@@ -27,6 +27,7 @@ class ArtworkFacts:
     creator: int
     width: int | None
     height: int | None
+    created_ms: int | None
     model: str | None
     reactions: int | None
     prompt: str | None
@@ -39,6 +40,7 @@ class ArtworkFacts:
         return {
             "width": self.width,
             "height": self.height,
+            "createdAt": self.created_ms,
             "model": self.model,
             "reactions": self.reactions,
             "prompt": self.prompt,
@@ -119,12 +121,17 @@ def normalize_facts(raw: object, target: CardTarget, tags: ArtworkTags | None) -
     reactions = (
         bounded_int(stats.get("reactionCount"), zero=True) if isinstance(stats, dict) else None
     )
+    try:
+        created = unix_milliseconds(raw.get("createdAt"))
+    except CoverageError:
+        created = None
     assert rating is not None
     return ArtworkFacts(
         rating,
         creator,
         _dimension(raw.get("width")),
         _dimension(raw.get("height")),
+        created,
         bounded_text(raw.get("baseModel"), 200) or bounded_text(meta.get("Model"), 200),
         reactions,
         _prompt(meta.get("prompt")),
@@ -147,6 +154,8 @@ class ArtworkDetailService:
         owner: int,
         target: CardTarget,
         allowed: Callable[[], bool],
+        check: Callable[[ArtworkFacts], None],
+        cached_tags: ArtworkTags | None,
     ) -> ArtworkFacts:
         with self.rate:
             now = self.clock()
@@ -163,13 +172,16 @@ class ArtworkDetailService:
         except SocialError as error:
             raise FactsUnavailable("Artwork details could not be read. Try again.") from error
         # Do not initiate a second read for a rejected or invalid artwork.
-        initial = normalize_facts(raw[0], target, None)
+        initial = normalize_facts(raw[0], target, cached_tags)
+        check(initial)
+        if cached_tags is not None:
+            return initial
         try:
             tagged = self.gateway.trait_batch(
                 "tag.getVotableTags", (target[0],), owner, stop, deadline, allowed
             )
             tags = normalize_artwork_tags(tagged[0])
-        except SocialError:
+        except SocialError, ContentShape:
             tags = None
         if not allowed():
             raise FactsUnavailable("Artwork details are unavailable.")

@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import re
+import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,6 +14,8 @@ from conftest import serve
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.artwork_facts import ArtworkDetailService
+from discovery_core.content_mirror import ContentMirror
+from discovery_core.content_policy import normalize_controls
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
@@ -43,22 +46,31 @@ def test_artwork_details_follow_the_live_carousel_and_revalidate_provider_rating
         assert request.url.host == "civitai.red"
         item = json.loads(request.url.params["input"])["0"]["json"]
         ident = item["id"]
-        assert ident in (1, 2)
+        assert ident in (1, 2, 3)
         calls.append((operation, ident))
         if busy:
             return httpx.Response(503)
         if operation == "tag.getVotableTags":
             assert item["type"] == "image"
-            return httpx.Response(200, json=[envelope([{"id": 123, "name": "Portrait"}]).json()])
+            tags = {
+                1: [],
+                2: [{"id": 123, "name": "Portrait"}],
+                3: [{"id": "wrong", "name": "This is not verified tag evidence"}],
+            }[ident]
+            return httpx.Response(200, json=[envelope(tags).json()])
         assert operation == "image.get"
         data = {
             "id": ident,
-            "user": {"id": 719, "username": "DailyTotal"},
+            "user": {
+                "id": 720 if ident == 3 else 719,
+                "username": "SingleHit" if ident == 3 else "DailyTotal",
+            },
             "nsfwLevel": 16 if restricted else 1,
             "availability": "Public",
             "ingestion": "Scanned",
             "width": 768,
             "height": 1024,
+            "createdAt": "2024-11-03T16:55:00Z",
             "stats": {"reactionCount": 43 if ident == 2 else 72},
             "baseModel": "Example model",
             "meta": {
@@ -73,6 +85,24 @@ def test_artwork_details_follow_the_live_carousel_and_revalidate_provider_rating
         }
         return httpx.Response(200, json=[envelope(data).json()])
 
+    wire = SocialGateway(credentials, httpx.MockTransport(provider))
+    rules = normalize_controls(
+        {
+            "__v": 2,
+            "hiddenUsers": [],
+            "blockedUsers": [],
+            "blockedByUsers": [],
+            "hiddenImages": [],
+            "hiddenImagesImplicit": [],
+            "hiddenTags": [],
+        },
+        OWNER,
+        "a" * 32,
+        int(time.time()),
+    )
+    (tmp_path / "content-controls.json").write_text(rules.model_dump_json(), encoding="utf-8")
+    content = ContentMirror(tmp_path, wire)
+
     def registry(services: LocalServices) -> ModuleRegistry:
         return ModuleRegistry(
             tmp_path,
@@ -80,9 +110,8 @@ def test_artwork_details_follow_the_live_carousel_and_revalidate_provider_rating
             services.recovery,
             lambda _: [],
             ArchiveGallery(archive),
-            artwork_details=ArtworkDetailService(
-                SocialGateway(credentials, httpx.MockTransport(provider))
-            ),
+            content=content,
+            artwork_details=ArtworkDetailService(wire),
         )
 
     payload = io.BytesIO()
@@ -137,12 +166,16 @@ def test_artwork_details_follow_the_live_carousel_and_revalidate_provider_rating
         expect(panel.get_by_text("Example model", exact=True)).to_be_visible()
         expect(panel.get_by_text("768 × 1024", exact=True)).to_be_visible()
         expect(panel.get_by_text("portrait", exact=True)).to_be_visible()
+        expect(panel.get_by_text("Creator artworks", exact=True)).to_be_visible()
+        expect(panel.locator("time")).to_have_attribute("datetime", "2024-11-03T16:55:00.000Z")
         expect(panel.get_by_role("link", name="Open on Civitai")).to_have_attribute(
             "href", "https://civitai.com/images/2"
         )
         expect(panel.get_by_text("A bright <fixture> moon.", exact=False)).to_be_visible()
         expect(panel.locator("fixture")).to_have_count(0)
         assert calls == [("image.get", 2), ("tag.getVotableTags", 2)]
+        first_seen = ContentMirror(tmp_path, wire).tag_cache[2].observed
+        assert first_seen is not None
         page.screenshot(path=screenshot / f"details-overview-{width}.png")
         panel.get_by_role("button", name="Copy prompt").click()
         expect(panel.get_by_text("Prompt copied.", exact=True)).to_be_visible()
@@ -173,11 +206,15 @@ def test_artwork_details_follow_the_live_carousel_and_revalidate_provider_rating
         expect(panel.get_by_role("link")).to_have_count(0)
         modal.get_by_role("button", name="Older artwork").click()
         expect(panel.get_by_text("Artwork 1", exact=False)).to_be_visible()
+        expect(panel.get_by_text("No tags", exact=True)).to_be_visible()
         assert len(pending) == 1
         held = pending.pop()
         held.fulfill(response=held.fetch())
         expect(panel.get_by_text("Artwork 1", exact=False)).to_be_visible()
         expect(panel.get_by_text("Artwork 2", exact=False)).to_have_count(0)
+        assert calls.count(("tag.getVotableTags", 2)) == 1
+        reread = ContentMirror(tmp_path, wire).tag_cache
+        assert reread[2].observed == first_seen and not reread[1].names
         expect(panel.get_by_role("link", name="Open on Civitai")).to_have_attribute(
             "href", "https://civitai.com/images/1"
         )
@@ -191,7 +228,19 @@ def test_artwork_details_follow_the_live_carousel_and_revalidate_provider_rating
         retry.click()
         expect(panel.get_by_text("Artwork 1", exact=False)).to_be_visible()
         page.keyboard.press("Escape")
+        page.get_by_role("button", name="Open artwork by SingleHit", exact=True).click()
+        expect(panel.get_by_text("Tags unavailable", exact=True)).to_be_visible()
+        expect(panel.get_by_text("This is not verified tag evidence")).to_have_count(0)
+        assert 3 not in ContentMirror(tmp_path, wire).tag_cache
+        page.keyboard.press("Escape")
         restricted = True
+        before_calls = len(calls)
+        uncached_filtered = page.request.get(
+            f"{app.url}/api/app-artwork-facts",
+            params={"app_id": "daily-gallery", "day": DAY.isoformat(), "artwork": "3"},
+        )
+        assert uncached_filtered.status == 404
+        assert calls[before_calls:] == [("image.get", 3)]
         reclassified = page.request.get(
             f"{app.url}/api/app-artwork-facts",
             params={"app_id": "daily-gallery", "day": DAY.isoformat(), "artwork": "2"},
