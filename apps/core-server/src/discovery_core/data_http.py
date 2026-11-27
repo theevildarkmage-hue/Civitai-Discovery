@@ -16,6 +16,7 @@ from .archive import ALL_RATINGS, Archive, ArchiveError
 from .civitai_gateway import ListingGateway, Page
 from .collection import Collection
 from .snapshots import Snapshots
+from .social_gateway import SocialError
 from .state import SettingsStore
 
 COLLECTION_RATINGS = {"safe": ALL_RATINGS[:2], "mature": ALL_RATINGS[:3], "all": ALL_RATINGS}
@@ -48,6 +49,7 @@ class DataServices:
         self.wake = threading.Event()
         self.shutdown = threading.Event()
         self.module_tick: Callable[[int], object] | None = None
+        self.idle_tick: Callable[[], None] | None = None
 
     def collection_ratings(self) -> tuple[int, ...]:
         return COLLECTION_RATINGS[self.settings.read().core.collection_coverage]
@@ -136,7 +138,9 @@ class DataServices:
                     performed = self.collection.tick()
                     if performed:
                         continue
-            except ArchiveError, sqlite3.Error, ValueError, OSError:
+                if self.idle_tick is not None and not self.collection.active.locked():
+                    self.idle_tick()
+            except ArchiveError, sqlite3.Error, ValueError, OSError, SocialError:
                 # Checks are retried from durable state. No provider body or user data is logged.
                 pass
             self.wake.wait(5)

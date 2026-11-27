@@ -728,6 +728,13 @@ input[type="date"] {
   display: grid;
   gap: 0.75rem;
 }
+
+.profile-auto-refresh {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.45rem;
+}
 .profile-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));

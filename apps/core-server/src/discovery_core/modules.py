@@ -641,6 +641,32 @@ class ModuleRegistry:
             and any(block.social_actions for block in blocks),
         )
 
+    def schedule_profile(self, active_owner: Callable[[], int | None]) -> None:
+        """Use trusted scheduler authority only for the enabled first-party profile."""
+        app = "my-profile"
+        with self.lock:
+            if self.social is None or self.profile_features is None or not self._enabled(app):
+                return
+            package = self.packages[app]
+            if not {"profile.insights", "gallery.personal"}.issubset(
+                package.permissions
+            ) or not any(block.kind == "profile" for block in package.screen):
+                return
+            owner = active_owner()
+            if owner is None:
+                return
+            approval = self._approval(package)
+
+            def allowed() -> bool:
+                with self.lock:
+                    return (
+                        self._enabled(app)
+                        and self._approval(self.packages[app]) == approval
+                        and active_owner() == owner
+                    )
+
+            self.social.schedule(owner, app, approval, allowed)
+
     def profile(
         self,
         app: str,
@@ -663,24 +689,45 @@ class ModuleRegistry:
                 with self.lock:
                     try:
                         return (
-                            self._profile_for(app, viewer)[0] == owner
+                            self._profile_for(app, fresh())[0] == owner
                             and self._approval(self.packages[app]) == approval
                         )
                     except ModuleUnavailable:
                         return False
 
             if action == "import":
-                social.begin(owner, approved)
+                if not approved():
+                    raise ModuleUnavailable("My Profile is unavailable.")
+                social.begin(owner, approved, profile=app, approval=approval)
+                _, personal = social.read(owner)
+            if action in {"stop-import", "stop-analysis"}:
+                if not approved():
+                    raise ModuleUnavailable("My Profile is unavailable.")
+                if action == "stop-import":
+                    social.cancel_profile(owner, app)
+                    _, personal = social.read(owner)
+                else:
+                    features.cancel(owner, scope)
+            if action == "schedule":
+                if app != "my-profile" or desired is None or not approved():
+                    raise ModuleUnavailable("My Profile is unavailable.")
+                social.set_schedule(owner, app, approval, desired)
                 _, personal = social.read(owner)
             if action == "analyze" and snap is not None and ratings:
+                if not approved():
+                    raise ModuleUnavailable("My Profile is unavailable.")
 
                 def current() -> bool:
                     with self.lock:
+                        checked = fresh()
                         return (
-                            approved()
+                            checked.authenticated
+                            and checked.owner_id == owner
+                            and self._enabled(app)
+                            and self._approval(self.packages[app]) == approval
                             and social.read(owner)[1]["generation"] == personal["generation"]
                             and self.settings.read().core.preview_ratings == ratings
-                            and self._audience(viewer)[1] == policy
+                            and self._audience(checked)[1] == policy
                         )
 
                 omitted = (
@@ -703,6 +750,10 @@ class ModuleRegistry:
                 return {
                     **summary,
                     "personal": personal,
+                    "importProgress": social.profile_progress(owner, app),
+                    "automaticRefresh": social.schedule_enabled(owner, approval)
+                    if app == "my-profile"
+                    else None,
                     "analysis": features.status(owner, scope),
                     "canFollow": write,
                 }

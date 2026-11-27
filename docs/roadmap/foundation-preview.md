@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 30 |
-| Partial | 50 |
+| Passed | 31 |
+| Partial | 49 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -101,6 +101,10 @@ The Time Machine walk now shows prepared-creator and per-card progress without r
 
 Within a creator's history, a real downward scroll now appends saved artwork and refills an unfinished history at its existing cursor. Programmatic scrolling did not request another page. Browser tests retained the first artwork, kept a restricted item out, continued once through the provider fixture, and removed and restored the creator without losing that checkpoint. The first captures exposed a cover budget issue. The shared cover queue now waits for a local slot and retries the still-visible frame once, without raising the request limit. The final dark desktop and light tablet captures under `artifacts/foundation/time-machine-continuation` show the continued works decoded, without spurious Retry controls.
 
+My Profile now confirms and deletes the current owner's local discovery data. Cancel made no request. Confirm cleared local activity and relevant derived data while leaving sign-in, another owner's records, archive metadata and viewing history intact. The Time Machine checkpoint remained saved even though the view required reimport. Captures of cancel and confirmation at desktop dark and tablet light are under `artifacts/foundation/profile-reset`. The full 201-test gate passed at that checkpoint.
+
+The next browser batch stopped a held profile activity import at its second page, kept the prior summary visible, and resumed from the first page's saved cursor after reload. The isolated scheduler did not read activity before consent or during a simulated unavailable account. Another fixture owner saw neither the partial nor completed activity. The same views also exercised stopping and resuming bounded creative analysis. Process-level replays verify the retry window and saved consent, and show that reset forgets the owner's schedule. Screenshots are under `artifacts/foundation/profile-import`. These provider fixtures do not substitute for live verification of Civitai account activity or hosted enrollment.
+
 ## Continuation point
 
-Continue with My Profile P02. The pinned v3 `profile_auto_refresh.py` and `taste.py:_run_sync` establish 24-hour freshness, the recent-attempt guard, progress, stopping and resuming. Preserve a completed snapshot while handling interrupted reads, bind ongoing authority to the current owner and package, and prevent scheduled provider reads until the user has permitted them. Verify across reload, Stop, a held response, resumable data and an owner transition. Continue P01, P03 and P04 separately. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.
+Continue My Profile P06 against the pinned v3 `hidden_preferences_note.py`, existing core content mirror and Settings controls. Reuse a shared SDK control in Settings and My Profile, and keep refresh read-only and bound to the current owner. Verify never imported, real empty rules, changed category counts, failed refresh retaining the saved controls, and behavior in the next Daily view. Then continue P01, P03 and P04. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.

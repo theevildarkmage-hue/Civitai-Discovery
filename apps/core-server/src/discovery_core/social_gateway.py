@@ -3,7 +3,7 @@
 import json
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from threading import Event
 from typing import Literal
 
@@ -21,6 +21,8 @@ REACTIONS = ("Like", "Dislike", "Heart", "Laugh", "Cry")
 Procedure = Literal["user.getFollowingUsers", "image.getInfinite"]
 TraitProcedure = Literal["tag.getVotableTags", "user.getCreator", "image.getResources", "image.get"]
 Cursor = str | int
+ReactionRow = tuple[int, int, str | None, frozenset[str]]
+ReactionPage = tuple[list[ReactionRow], Cursor | None]
 
 
 class SocialError(RuntimeError):
@@ -46,9 +48,7 @@ def following(value: object) -> frozenset[int]:
     return frozenset(members)
 
 
-def reaction_page(
-    value: object, owner: int
-) -> tuple[list[tuple[int, int, str | None, frozenset[str]]], Cursor | None]:
+def reaction_page(value: object, owner: int) -> ReactionPage:
     if not isinstance(value, dict) or not isinstance(items := value.get("items"), list):
         raise SocialError("provider-shape")
     if len(items) > PAGE_SIZE or "nextCursor" not in value:
@@ -320,6 +320,9 @@ class SocialGateway:
         allowed: Callable[[], bool],
         record_counts: Callable[[dict[int, int]], object] | None = None,
         record_profile: Callable[[dict[int, str], dict[str, int]], object] | None = None,
+        *,
+        saved: Sequence[ReactionPage] = (),
+        record_page: Callable[[int, ReactionPage, int, int], None] | None = None,
     ) -> tuple[frozenset[int], frozenset[int], frozenset[str], int]:
         deadline = time.monotonic() + 180
         followed = following(
@@ -334,21 +337,27 @@ class SocialGateway:
         cursors: set[str] = set()
         cursor: Cursor | None = None
         stagnant = 0
-        for _ in range(MAX_PAGES):
-            if stop.wait(0.15):
-                raise SocialError("request-budget")
-            payload: dict[str, object] = {
-                "limit": PAGE_SIZE,
-                "period": "AllTime",
-                "sort": "Newest",
-                "reactions": REACTIONS,
-                "browsingLevel": sum(LEVELS.values()),
-            }
-            if cursor is not None:
-                payload["cursor"] = cursor
-            rows, cursor = reaction_page(
-                self._read("image.getInfinite", payload, owner, stop, deadline, allowed), owner
-            )
+        for index in range(MAX_PAGES):
+            resumed = index < len(saved)
+            if resumed:
+                page = saved[index]
+            else:
+                if stop.wait(0.15):
+                    raise SocialError("request-budget")
+                payload: dict[str, object] = {
+                    "limit": PAGE_SIZE,
+                    "period": "AllTime",
+                    "sort": "Newest",
+                    "reactions": REACTIONS,
+                    "browsingLevel": sum(LEVELS.values()),
+                }
+                if cursor is not None:
+                    payload["cursor"] = cursor
+                page = reaction_page(
+                    self._read("image.getInfinite", payload, owner, stop, deadline, allowed),
+                    owner,
+                )
+            rows, cursor = page
             before = len(images)
             for image, creator, name, reactions in rows:
                 if images.setdefault(image, creator) != creator:
@@ -363,6 +372,21 @@ class SocialGateway:
                     if name is not None:
                         names.add(name.casefold())
                         display_names.setdefault(creator, name)
+            if cursor is not None:
+                stagnant = stagnant + 1 if len(images) == before else 0
+                token = str(cursor)
+                if token in cursors or stagnant >= 3:
+                    raise SocialError("provider-cursor")
+                if index + 1 == MAX_PAGES:
+                    raise SocialError("profile-page-cap")
+                cursors.add(token)
+            if not resumed and record_page is not None:
+                if stop.is_set() or not allowed():
+                    raise SocialError("account-unavailable")
+                grant = self.credential()
+                if grant is None or grant[0] != owner:
+                    raise SocialError("account-unavailable")
+                record_page(index + 1, page, len(images), len(followed))
             if cursor is None:
                 if record_counts is not None:
                     counts: dict[int, int] = {}
@@ -375,9 +399,4 @@ class SocialGateway:
                     )
                     record_profile(display_names, dict(totals))
                 return followed, frozenset(authors), frozenset(names), len(images)
-            stagnant = stagnant + 1 if len(images) == before else 0
-            token = str(cursor)
-            if token in cursors or stagnant >= 3:
-                raise SocialError("provider-cursor")
-            cursors.add(token)
         raise SocialError("request-budget")

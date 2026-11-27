@@ -2,6 +2,7 @@
 
 import argparse
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
@@ -136,7 +137,7 @@ class HistoryUpdate(BaseModel):
 
 class ProfileUpdate(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    action: Literal["import", "analyze", "follow"]
+    action: Literal["import", "stop-import", "analyze", "stop-analysis", "schedule", "follow"]
     creator: int | None = Field(default=None, gt=0, le=2**53 - 1)
     desired: bool | None = None
 
@@ -907,6 +908,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 command = ProfileUpdate.model_validate_json(await bounded_json(request))
             except ValidationError:
                 raise HTTPException(status_code=422, detail="Invalid profile operation.") from None
+            if (command.action == "follow") != (command.creator is not None) or (
+                command.action in {"follow", "schedule"}
+            ) != (command.desired is not None):
+                raise HTTPException(status_code=422, detail="Invalid profile operation.")
         try:
             return await run_in_threadpool(
                 registry.profile,
@@ -924,6 +929,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         except SocialError, ActionUncertain:
             raise HTTPException(
                 status_code=503, detail="Could not confirm the result. Refresh your profile."
+            ) from None
+        except OSError, sqlite3.Error:
+            raise HTTPException(
+                status_code=503, detail="Local profile storage is unavailable."
             ) from None
 
     @app.api_route("/api/app-community", methods=["GET", "PUT"])
@@ -1484,6 +1493,15 @@ def main() -> None:
             packages.stage_updates(now, authorized)
 
         data.module_tick = module_work
+        if social_identity is not None:
+            profile_ready = time.monotonic() + 10
+
+            def idle_profile_owner() -> int | None:
+                if time.monotonic() < profile_ready or data.collection.active.locked():
+                    return None
+                return social_identity.active_local_owner()
+
+            data.idle_tick = lambda: modules.schedule_profile(idle_profile_owner)
         media = MediaRelay(poster_hints=data.gateway.poster_hints)
         services = replace(
             services,

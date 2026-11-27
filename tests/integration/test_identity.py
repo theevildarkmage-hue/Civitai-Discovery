@@ -242,6 +242,23 @@ def test_access_only_provider_requires_relogin_at_expiry(tmp_path: Path) -> None
     assert fake.refreshes == 0
 
 
+def test_idle_profile_owner_check_never_renews_or_enrolls_an_account(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    assert auth.active_local_owner() is None
+    browser = authorize(auth, fake)
+    vault = auth.vault.load()
+    assert vault.civitai is not None
+    fake.clock = vault.civitai.expires_at
+    before = (fake.refreshes, fake.profile_reads, tuple(fake.edge_operations))
+    assert auth.active_local_owner() == MEMBER
+    assert (fake.refreshes, fake.profile_reads, tuple(fake.edge_operations)) == before
+    browser_expiry = vault.browser_sessions[digest(browser)]
+    fake.clock = browser_expiry
+    assert auth.active_local_owner() is None
+    assert (fake.refreshes, fake.profile_reads, tuple(fake.edge_operations)) == before
+
+
 def test_remote_callback_is_exact_and_never_legacy_loopback(tmp_path: Path) -> None:
     network = NetworkPolicy.remote("https://discovery.test", tls=False, port=8907)
     for redirect in ("http://localhost:8765/oauth/callback", "https://other.test/oauth/callback"):

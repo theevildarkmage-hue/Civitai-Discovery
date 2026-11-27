@@ -401,6 +401,23 @@ class Identity:
         """Trusted collection can run after the browser closes, until sign-out or denial."""
         return self._provider_credential(None, "social_write" if require_social else None)
 
+    def active_local_owner(self) -> int | None:
+        """Check scheduler ownership without a provider read or a token refresh."""
+        with self.lock:
+            try:
+                record = self._load()
+            except VaultError:
+                return None
+            now = int(self.clock())
+            if (
+                record.civitai is None
+                or record.cloud is None
+                or self.civitai_retry > now
+                or not any(expiry > now for expiry in record.browser_sessions.values())
+            ):
+                return None
+            return record.owner_id
+
     def provider_credential(
         self, owner: int, capability: CivitaiPermission
     ) -> tuple[int, str] | None:

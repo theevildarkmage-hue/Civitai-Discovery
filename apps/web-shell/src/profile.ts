@@ -19,15 +19,33 @@ type State = {
   followedCreators?: number;
   reactedCreators?: number;
   previousImport?: boolean;
+  automaticRefresh: boolean | null;
+  importProgress: {
+    canStop: boolean;
+    draining: boolean;
+    pages: number;
+    works: number;
+    follows: number;
+  };
   reactionMix?: Reaction[];
   topCreators?: Creator[];
   worthFollowing?: Creator[];
   worthFollowingThreshold?: number;
   personal: { state: string; refreshing: boolean; failed: boolean };
-  analysis: { running: boolean; failed: boolean; data: Insights | null };
+  analysis: {
+    running: boolean;
+    draining: boolean;
+    stopped: boolean;
+    canResume: boolean;
+    phase: string | null;
+    failed: boolean;
+    data: Insights | null;
+  };
   canFollow: boolean;
 };
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
+type Action = "import" | "stop-import" | "analyze" | "stop-analysis";
+type Command = { action: Action } | { action: "schedule"; desired: boolean };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const el = document.createElement(tag);
@@ -60,6 +78,7 @@ export function renderProfile(
   section.append(status, lastReset, actions, body);
   let generation = 0;
   let timer: number | undefined;
+  let lastKey: string | undefined;
   const endpoint = `/api/app-profile?app_id=${encodeURIComponent(app)}`;
   let followScope = {};
 
@@ -118,44 +137,84 @@ export function renderProfile(
     return panel;
   }
 
-  async function load(command?: "import" | "analyze"): Promise<void> {
+  function command(label: string, action: Action, key: string) {
+    const control = button(label, () => {
+      if (action === "import") {
+        followScope = {};
+        lastReset.hidden = true;
+      }
+      void load({ action });
+    });
+    control.dataset.profileControl = key;
+    return control;
+  }
+
+  async function load(action?: Command): Promise<void> {
     const current = ++generation;
+    const active = document.activeElement;
+    const focus =
+      active instanceof HTMLElement && section.contains(active)
+        ? active.dataset.profileControl
+        : undefined;
     window.clearTimeout(timer);
-    if (command) {
-      for (const action of actions.querySelectorAll("button"))
-        action.disabled = true;
+    if (action) {
+      for (const control of section.querySelectorAll<
+        HTMLButtonElement | HTMLInputElement
+      >("[data-profile-control]"))
+        control.disabled = true;
     }
-    status.textContent = "Reading My Profile.";
+    if (!status.textContent) status.textContent = "Reading My Profile.";
     try {
-      const state = await request<State>(
-        endpoint,
-        command ? { action: command } : undefined,
-      );
+      const state = await request<State>(endpoint, action);
       if (current !== generation || !section.isConnected) return;
+      const progress = state.importProgress;
+      const busy =
+        state.analysis.running ||
+        state.analysis.draining ||
+        state.personal.refreshing ||
+        progress.draining;
+      if (busy || state.automaticRefresh) {
+        timer = window.setTimeout(
+          () => {
+            if (section.isConnected && !section.closest("[hidden]"))
+              void load();
+          },
+          busy ? 1100 : 4000,
+        );
+      }
+      const key = JSON.stringify(state);
+      if (!action && key === lastKey) return;
+      lastKey = key;
       actions.replaceChildren();
       body.replaceChildren();
-      status.textContent = state.personal.refreshing
-        ? "Importing your follows and reactions from Civitai."
-        : state.personal.failed
-          ? "Import did not finish. Saved activity was kept."
-          : !state.available
-            ? "Import your activity to see your reactions, follows, and favorite creators."
-            : state.previousImport
-              ? "Refresh your import to see the reaction breakdown."
-              : state.personal.state === "stale"
-                ? "Saved activity may be out of date."
-                : "Showing your saved Civitai activity.";
-      if (!state.personal.refreshing) {
+      const statusText = progress.draining
+        ? "Stopping the Civitai import. Previously read pages are kept."
+        : state.personal.refreshing
+          ? "Importing your follows and reactions from Civitai."
+          : state.personal.failed
+            ? "Import did not finish. Saved activity was kept."
+            : progress.pages
+              ? "Import paused. Previously read pages are ready to resume."
+              : !state.available
+                ? "Import your activity to see your reactions, follows, and favorite creators."
+                : state.previousImport
+                  ? "Refresh your import to see the reaction breakdown."
+                  : state.personal.state === "stale"
+                    ? "Saved activity may be out of date."
+                    : "Showing your saved Civitai activity.";
+      if (status.textContent !== statusText) status.textContent = statusText;
+      if (progress.canStop) {
+        actions.append(command("Stop import", "stop-import", "import"));
+      } else if (!state.personal.refreshing && !progress.draining) {
         actions.append(
-          button(
-            state.available
-              ? "Refresh Civitai activity"
-              : "Import Civitai activity",
-            () => {
-              followScope = {};
-              lastReset.hidden = true;
-              void load("import");
-            },
+          command(
+            progress.pages
+              ? "Resume Civitai import"
+              : state.available
+                ? "Refresh Civitai activity"
+                : "Import Civitai activity",
+            "import",
+            "import",
           ),
         );
       }
@@ -182,7 +241,36 @@ export function renderProfile(
           });
         });
         reset.setAttribute("data-profile-reset", "");
+        reset.dataset.profileControl = "reset";
         actions.append(reset);
+      }
+      if (state.automaticRefresh !== null) {
+        const option = node("label");
+        option.className = "profile-auto-refresh";
+        const checkbox = node("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = state.automaticRefresh;
+        checkbox.dataset.profileControl = "automatic";
+        checkbox.addEventListener(
+          "change",
+          () => void load({ action: "schedule", desired: checkbox.checked }),
+        );
+        option.append(checkbox, " Automatically refresh Civitai activity");
+        actions.append(option);
+        body.append(
+          node(
+            "p",
+            "Automatic refresh reads follows and reactions at most once per day after a successful import. It does not change anything on Civitai.",
+          ),
+        );
+      }
+      if (progress.pages) {
+        body.append(
+          node(
+            "p",
+            `${progress.works.toLocaleString()} reacted ${progress.works === 1 ? "work" : "works"} and ${progress.follows.toLocaleString()} ${progress.follows === 1 ? "follow" : "follows"} read across ${progress.pages.toLocaleString()} ${progress.pages === 1 ? "page" : "pages"}. Saved activity stays in place until the import finishes.`,
+          ),
+        );
       }
       if (state.available) {
         const stats = node("dl");
@@ -226,15 +314,42 @@ export function renderProfile(
         const analysis = node("section");
         analysis.className = "profile-panel";
         analysis.append(node("h5", "Taste and recent work"));
-        if (state.analysis.running)
+        if (state.analysis.running) {
           analysis.append(
-            node("p", "Analyzing recent work and reaction tags."),
+            node(
+              "p",
+              state.analysis.phase === "recent"
+                ? "Reading recent published work."
+                : state.analysis.phase === "baseline"
+                  ? "Sampling the Civitai tag baseline."
+                  : "Analyzing recent work and reaction tags.",
+            ),
+            command("Stop analysis", "stop-analysis", "analysis"),
           );
-        else {
+        } else if (state.analysis.draining) {
+          analysis.append(node("p", "Stopping analysis."));
+        } else {
           if (state.analysis.failed)
             analysis.append(node("p", "Analysis did not finish."));
+          if (state.analysis.stopped)
+            analysis.append(
+              node(
+                "p",
+                state.analysis.data
+                  ? "Analysis stopped. Saved results were kept."
+                  : "Analysis stopped. No new results were saved.",
+              ),
+            );
           analysis.append(
-            button("Analyze recent work and tags", () => void load("analyze")),
+            command(
+              state.analysis.canResume
+                ? "Resume analysis"
+                : state.analysis.stopped
+                  ? "Restart analysis"
+                  : "Analyze recent work and tags",
+              "analyze",
+              "analysis",
+            ),
           );
         }
         const evidence = state.analysis.data;
@@ -242,7 +357,7 @@ export function renderProfile(
           analysis.append(
             node(
               "p",
-              `${evidence.recentWorks} recent works · ${evidence.reactionSample} tagged reactions · ${evidence.baselineSample} baseline works sampled.`,
+              `${evidence.recentWorks} recent ${evidence.recentWorks === 1 ? "work" : "works"} · ${evidence.reactionSample} tagged ${evidence.reactionSample === 1 ? "reaction" : "reactions"} · ${evidence.baselineSample} baseline ${evidence.baselineSample === 1 ? "work" : "works"} sampled.`,
             ),
           );
           if (evidence.partial)
@@ -279,13 +394,18 @@ export function renderProfile(
         }
         body.append(analysis);
       }
-      if (state.analysis.running || state.personal.refreshing) {
-        timer = window.setTimeout(() => {
-          if (section.isConnected && !section.closest("[hidden]")) void load();
-        }, 1100);
+      if (
+        focus &&
+        (document.activeElement === document.body ||
+          document.activeElement === active)
+      ) {
+        section
+          .querySelector<HTMLElement>(`[data-profile-control="${focus}"]`)
+          ?.focus({ preventScroll: true });
       }
     } catch {
       if (current !== generation || !section.isConnected) return;
+      lastKey = undefined;
       status.textContent = "My Profile could not be loaded.";
       actions.replaceChildren(button("Try again", () => void load()));
     }

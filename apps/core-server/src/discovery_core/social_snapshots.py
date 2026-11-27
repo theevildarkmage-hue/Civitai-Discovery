@@ -1,5 +1,6 @@
 """Owner-bound complete snapshots, deliberately separate from shared archive metadata."""
 
+import sqlite3
 import threading
 import time
 import uuid
@@ -10,12 +11,16 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .social_gateway import SocialError, SocialGateway
+from .profile_import import ImportProgress, ProfileImport
+from .social_gateway import ReactionPage, SocialError, SocialGateway
 from .state import atomic_write
 
 MAX_SNAPSHOT = 4 * 1024 * 1024
 STALE_AFTER = 7 * 86400
 MANUAL_COOLDOWN = 15
+REFRESH_AGE = 86400
+ATTEMPT_COOLDOWN = 60
+OPT_IN_DELAY = 10
 
 
 ProviderID = Annotated[int, Field(gt=0, le=9_007_199_254_740_991)]
@@ -45,6 +50,7 @@ class SocialSnapshot(BaseModel):
 class SocialSnapshots:
     def __init__(self, path: Path, gateway: SocialGateway, clock: Callable[[], float] = time.time):
         self.path = path
+        self.journal = ProfileImport(path.with_suffix(".profile-import.sqlite3"))
         self.gateway = gateway
         self.clock = clock
         self.lock = threading.Lock()
@@ -52,6 +58,8 @@ class SocialSnapshots:
         self.worker: threading.Thread | None = None
         self.job_cancel: threading.Event | None = None
         self.in_progress: int | None = None
+        self.profile_app: str | None = None
+        self.scheduled = False
         self.failed: int | None = None
         self.retry_at = 0.0
         self.retry_owner: int | None = None
@@ -88,23 +96,121 @@ class SocialSnapshots:
                 "generation": snap.generation if snap else None,
             }
 
-    def begin(self, owner: int, allowed: Callable[[], bool]) -> None:
+    def profile_progress(self, owner: int, app: str) -> dict[str, object]:
+        with self.lock:
+            can_stop = bool(
+                self.in_progress == owner
+                and self.profile_app == app
+                and self.job_cancel
+                and not self.job_cancel.is_set()
+            )
+            try:
+                progress = self.journal.progress(owner, int(self.clock()))
+            except OSError, sqlite3.Error, SocialError:
+                progress = None
+            return {
+                "canStop": can_stop,
+                "draining": bool(
+                    self.in_progress == owner and self.job_cancel and self.job_cancel.is_set()
+                ),
+                "pages": progress.pages if progress else 0,
+                "works": progress.works if progress else 0,
+                "follows": progress.follows if progress else 0,
+            }
+
+    def begin(
+        self,
+        owner: int,
+        allowed: Callable[[], bool],
+        *,
+        profile: str | None = None,
+        approval: str = "",
+    ) -> None:
         with self.lock:
             if self.stop.is_set():
                 raise SocialError("account-unavailable")
             if self.in_progress is not None or self.clock() < self.retry_at:
                 return
-            self.in_progress = owner
-            self.failed = None
-            cancel = threading.Event()
-            self.job_cancel = cancel
-            self.worker = threading.Thread(
-                target=self._refresh,
-                args=(owner, allowed, cancel),
-                daemon=True,
-                name="social-refresh",
-            )
-            self.worker.start()
+            self._begin(owner, allowed, profile, approval, scheduled=False)
+
+    def _begin(
+        self,
+        owner: int,
+        allowed: Callable[[], bool],
+        profile: str | None,
+        approval: str,
+        *,
+        scheduled: bool,
+    ) -> None:
+        if approval:
+            self.journal.attempted(owner, approval, int(self.clock()))
+        self.in_progress = owner
+        self.profile_app = profile
+        self.scheduled = scheduled
+        self.failed = None
+        cancel = threading.Event()
+        self.job_cancel = cancel
+        self.worker = threading.Thread(
+            target=self._refresh,
+            args=(owner, allowed, cancel, profile is not None),
+            daemon=True,
+            name="social-refresh",
+        )
+        self.worker.start()
+
+    def schedule(self, owner: int, app: str, approval: str, allowed: Callable[[], bool]) -> None:
+        """Called only by the idle core scheduler. A read-only UI status never starts a job."""
+        with self.lock:
+            now = int(self.clock())
+            if self.stop.is_set() or self.in_progress is not None or now < self.retry_at:
+                return
+            consent = self.journal.consent(owner, approval)
+            if (
+                consent is None
+                or now < consent.opted_at + OPT_IN_DELAY
+                or (consent.last_attempt and now < consent.last_attempt + ATTEMPT_COOLDOWN)
+                or (
+                    self.current is not None
+                    and self.current.owner == owner
+                    and now < self.current.completed + REFRESH_AGE
+                )
+            ):
+                return
+
+            def still_consented() -> bool:
+                if not allowed():
+                    return False
+                with self.lock:
+                    return bool(
+                        self.job_cancel
+                        and not self.job_cancel.is_set()
+                        and self.journal.consent(owner, approval)
+                    )
+
+            self._begin(owner, still_consented, app, approval, scheduled=True)
+
+    def schedule_enabled(self, owner: int, approval: str) -> bool:
+        with self.lock:
+            return self.journal.consent(owner, approval) is not None
+
+    def set_schedule(self, owner: int, app: str, approval: str, enabled: bool) -> None:
+        with self.lock:
+            self.journal.set_consent(owner, approval, enabled, int(self.clock()))
+            if (
+                not enabled
+                and self.in_progress == owner
+                and self.profile_app == app
+                and self.scheduled
+                and self.job_cancel
+            ):
+                self.job_cancel.set()
+
+    def cancel_profile(self, owner: int, app: str) -> None:
+        with self.lock:
+            if self.in_progress == owner and self.profile_app == app and self.job_cancel:
+                if app == "my-profile":
+                    self.journal.set_consent(owner, "", False, int(self.clock()))
+                self.job_cancel.set()
 
     def erase(self, owner: int) -> None:
         with self.lock:
@@ -115,10 +221,17 @@ class SocialSnapshots:
                     raise SocialError("snapshot-path")
                 self.path.unlink(missing_ok=True)
                 self.current = None
+            self.journal.clear(owner, forget=True)
             if self.failed == owner:
                 self.failed = None
 
-    def _refresh(self, owner: int, allowed: Callable[[], bool], cancel: threading.Event) -> None:
+    def _refresh(
+        self,
+        owner: int,
+        allowed: Callable[[], bool],
+        cancel: threading.Event,
+        profile: bool,
+    ) -> None:
         delay: float = MANUAL_COOLDOWN
         try:
             if not allowed():
@@ -131,12 +244,28 @@ class SocialSnapshots:
                 creator_names.update(names)
                 reactions.update(totals)
 
+            def checkpoint(ordinal: int, page: ReactionPage, works: int, follows: int) -> None:
+                with self.lock:
+                    if cancel.is_set():
+                        raise SocialError("account-unavailable")
+                    self.journal.append(
+                        owner, ImportProgress(ordinal, works, follows), int(self.clock()), page
+                    )
+
+            saved = []
+            if profile:
+                with self.lock:
+                    if cancel.is_set():
+                        return
+                    saved = self.journal.load(owner, int(self.clock()))
             followed, reacted, names, works = self.gateway.collect(
                 owner,
                 cancel,
                 allowed,
                 reaction_counts.update,
                 capture,
+                saved=saved,
+                record_page=checkpoint if profile else None,
             )
             snap = SocialSnapshot(
                 owner=owner,
@@ -178,17 +307,29 @@ class SocialSnapshots:
                     raise SocialError("snapshot-path")
                 atomic_write(self.path, payload)
                 self.current = snap
-        except (SocialError, OSError, ValidationError) as error:
+                self.journal.clear(owner)
+        except (SocialError, OSError, ValidationError, sqlite3.Error) as error:
             if isinstance(error, SocialError):
                 delay = max(delay, error.retry)
             with self.lock:
                 if not cancel.is_set():
                     self.failed = owner
+                    if isinstance(error, SocialError) and str(error) in {
+                        "profile-page-cap",
+                        "provider-cursor",
+                        "snapshot-shrank",
+                    }:
+                        try:
+                            self.journal.clear(owner)
+                        except OSError, sqlite3.Error, SocialError:
+                            pass
         finally:
             with self.lock:
                 self.retry_at = self.clock() + (0 if cancel.is_set() else delay)
                 self.retry_owner = owner
                 self.in_progress = None
+                self.profile_app = None
+                self.scheduled = False
                 self.job_cancel = None
 
     @contextmanager
