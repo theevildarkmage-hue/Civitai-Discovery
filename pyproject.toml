@@ -14,6 +14,9 @@ dependencies = [
 [project.scripts]
 discovery = "discovery_core.main:main"
 
+[project.optional-dependencies]
+windows-tray = ["pillow==13.0.0; sys_platform == 'win32'", "pystray==0.19.5; sys_platform == 'win32'"]
+
 [build-system]
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"

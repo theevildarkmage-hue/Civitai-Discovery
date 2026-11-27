@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import sqlite3
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
@@ -1895,24 +1896,30 @@ def build_local_server(
     cert: str | Path | None = None,
     key: str | Path | None = None,
     web: Path = WEB,
+    windows_tray: bool = False,
 ) -> uvicorn.Server:
     def close() -> None:
         server.should_exit = True
 
     if services.network.mode == "loopback" and not services.settings_recovery:
         services = replace(services, close_server=close)
-    server = uvicorn.Server(
-        uvicorn.Config(
-            create_app(services, web),
-            host=services.network.bind_host,
-            port=port,
-            proxy_headers=False,
-            access_log=False,
-            timeout_graceful_shutdown=8,
-            ssl_certfile=cert,
-            ssl_keyfile=key,
-        )
+    config = uvicorn.Config(
+        create_app(services, web),
+        host=services.network.bind_host,
+        port=port,
+        proxy_headers=False,
+        access_log=False,
+        timeout_graceful_shutdown=8,
+        ssl_certfile=cert,
+        ssl_keyfile=key,
     )
+    server: uvicorn.Server
+    if windows_tray and sys.platform == "win32" and services.close_server is close:
+        from .windows_tray import TrayServer
+
+        server = TrayServer(config, f"http://127.0.0.1:{port}")
+    else:
+        server = uvicorn.Server(config)
     return server
 
 
@@ -1929,6 +1936,9 @@ def main() -> None:
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
     parser.add_argument("--safe-mode", action="store_true")
+    parser.add_argument(
+        "--windows-tray", action="store_true", help="Enable the optional Windows local tray."
+    )
     parser.add_argument("--app-catalog", type=Path, help="Owner-signed catalog envelope.")
     parser.add_argument(
         "--app-catalog-url", help="Optional pinned Supabase public catalog function."
@@ -1946,6 +1956,10 @@ def main() -> None:
         help="Use real Civitai OAuth in an isolated loopback preview without a Supabase connection.",
     )
     args = parser.parse_args()
+    if args.windows_tray and (sys.platform != "win32" or args.public_origin):
+        parser.error("The Windows tray is available only for the Windows loopback listener.")
+    if args.windows_tray and args.port is not None and not 1 <= args.port <= 65535:
+        parser.error("The Windows tray requires a fixed local port.")
     if args.legacy_archive is not None and args.public_origin:
         parser.error("A legacy archive can only be selected on the local loopback listener.")
     if (args.app_catalog and args.app_catalog_url) or (
@@ -2171,7 +2185,9 @@ def main() -> None:
             history.lifecycle(),
             profile.lifecycle(),
         ):
-            build_local_server(services, port, cert=args.tls_cert, key=args.tls_key).run()
+            build_local_server(
+                services, port, cert=args.tls_cert, key=args.tls_key, windows_tray=args.windows_tray
+            ).run()
         services.recovery.finish()
         services.diagnostics.append("shutdown")
 
