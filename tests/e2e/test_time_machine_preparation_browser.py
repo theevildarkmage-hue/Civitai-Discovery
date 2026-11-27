@@ -154,6 +154,10 @@ def test_time_machine_stops_and_resumes_without_losing_a_committed_creator(
             cedar = page.get_by_role("button", name="Open oldest unseen work by Cedar")
             expect(cedar).to_be_visible()
             cedar.locator(".artist-preview img").evaluate("(img) => img.decode()")
+            cedar.evaluate("card => card.setAttribute('data-same-card', 'yes')")
+            progress = page.get_by_role("progressbar", name="Followed creators prepared")
+            expect(progress).to_have_attribute("value", "1")
+            expect(cedar.get_by_text("0 of 1 seen", exact=True)).to_be_visible()
             checkpoint = store.checkpoint(OWNER, 451)
             assert checkpoint is not None and checkpoint.finished
             jobs.stop(OWNER + 1, MODULE)
@@ -164,13 +168,16 @@ def test_time_machine_stops_and_resumes_without_losing_a_committed_creator(
             page.get_by_role("button", name="Stop history preparation").click()
             expect(page.get_by_text("Stopping history preparation.", exact=False)).to_be_visible()
             expect(cedar).to_be_visible()
+            expect(cedar).to_have_attribute("data-same-card", "yes")
             assert reads == [451, 452]
             assert store.checkpoint(OWNER, 452) is None
             cedar.click()
             detail = page.get_by_role("dialog")
             expect(detail.get_by_text("Collection record 551", exact=False)).to_be_visible()
+            detail.locator("img").evaluate("(img) => img.decode()")
             page.screenshot(path=captures / f"detail-during-stop-{width}.png")
             detail.get_by_role("button", name="Close detail", exact=True).click()
+            expect(cedar).to_be_focused()
             release.set()
             expect(page.get_by_text("History preparation stopped.", exact=False)).to_be_visible()
             assert reads == [451, 452] and store.checkpoint(OWNER, 451) == checkpoint
@@ -186,6 +193,8 @@ def test_time_machine_stops_and_resumes_without_losing_a_committed_creator(
             expect(
                 page.get_by_role("button", name="Open oldest unseen work by Elm")
             ).to_be_visible()
+            expect(progress).to_have_attribute("value", "3")
+            expect(cedar).to_have_attribute("data-same-card", "yes")
             assert reads == [451, 452, 452, 453] and store.checkpoint(OWNER, 451) == checkpoint
             page.screenshot(path=captures / f"resumed-{width}.png")
             assert not errors

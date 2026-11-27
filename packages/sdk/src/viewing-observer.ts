@@ -3,10 +3,9 @@ const DWELL_MS = 650;
 const INPUT_WINDOW = 3500;
 
 export function watchSeen(
-  nodes: ReadonlyMap<HTMLElement, number | (() => number)>,
+  nodes: Map<HTMLElement, number | (() => number)>,
   save: (ids: number[], leaving: boolean) => Promise<readonly number[]>,
-): () => void {
-  if (!nodes.size) return () => undefined;
+) {
   const entered = new Map<
     HTMLElement,
     { when: number; top: number; id: number }
@@ -119,29 +118,47 @@ export function watchSeen(
     },
     { threshold: [0, 0.5] },
   );
-  for (const node of nodes.keys()) observer.observe(node);
   // A carousel can change artwork without a fresh intersection. Reset the dwell
   // for that stage rather than attributing a pass to its previous artwork.
-  const cardChanges = new AbortController();
-  for (const [node, resolver] of nodes)
+  function resetDwell(event: Event) {
+    const node = event.currentTarget;
+    if (!(node instanceof HTMLElement) || !nodes.has(node)) return;
+    entered.delete(node);
+    observer.unobserve(node);
+    observer.observe(node);
+  }
+
+  function observe(node: HTMLElement, resolver: number | (() => number)) {
+    if (!active) return;
+    observer.observe(node);
     if (typeof resolver === "function") {
-      node.addEventListener(
-        "discovery-artwork-changed",
-        () => {
-          entered.delete(node);
-          observer.unobserve(node);
-          observer.observe(node);
-        },
-        { signal: cardChanges.signal },
-      );
+      node.addEventListener("discovery-artwork-changed", resetDwell, {
+        signal: lifecycle.signal,
+      });
     }
-  return () => {
-    active = false;
-    observer.disconnect();
-    lifecycle.abort();
-    cardChanges.abort();
-    window.clearTimeout(timer);
-  };
+    nodes.set(node, resolver);
+  }
+
+  function forget(node: HTMLElement) {
+    const id = work(node);
+    if (id !== undefined && pending.get(id) === node) pending.delete(id);
+    nodes.delete(node);
+    entered.delete(node);
+    node.removeEventListener("discovery-artwork-changed", resetDwell);
+    observer.unobserve(node);
+  }
+
+  for (const [node, resolver] of nodes) observe(node, resolver);
+
+  return Object.assign(
+    () => {
+      active = false;
+      observer.disconnect();
+      lifecycle.abort();
+      window.clearTimeout(timer);
+    },
+    { observe, forget },
+  );
 }
 
 export function labelSeen(node: HTMLElement, artwork = false): void {

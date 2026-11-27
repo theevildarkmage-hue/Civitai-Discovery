@@ -19,3 +19,7 @@ The trusted shell remembers only a selected creator ID for each mounted history 
 ## Prepare and stop
 
 Bind the in-memory preparation job and cancellation to the current owner and requesting app. Keep one worker in the existing paced provider lane. Verify the current session, package approval, content rules, ratings and followed snapshot while the job runs. The Stop request signals only this job, stops admission of future work and leaves committed pages readable. If a transport call is still draining, show Stopping until it returns or times out. Recheck cancellation and authority before committing any returned page. Restart uses the saved creator checkpoints instead of reading completed creators again. An explicit stop is not reported as provider failure and cannot waive provider backoff.
+
+## Stable walk projection
+
+Use a single shared artwork deck and exposure observer for each approved history view. A preparation poll inserts or removes only changed works, reusing the artwork and focus state of unaffected cards. Save against the creator scope that produced the card, not the active selection at the time an async reply arrives. Core calculates exact current-policy counts for the creators on that page. Incomplete counts are marked as lower bounds. Source, media type, owner snapshot or coverage changes retire the affected presentation and its observers. No browser copy of a progress list grants access or permits a write.

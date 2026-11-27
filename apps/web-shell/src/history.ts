@@ -1,34 +1,16 @@
-import {
-  ArtworkDeck,
-  renderArtworkCard,
-  watchArtworkCovers,
-  type ArtworkExclusion,
-  type ArtworkReactionAction,
-  type ReactionUpdate,
+import type {
+  ArtworkExclusion,
+  ArtworkReactionAction,
+  ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
 import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
 import { mountSuggestionList } from "../../../packages/sdk/src/suggestion-list";
-import {
-  viewingPreference,
-  watchSeen,
-} from "../../../packages/sdk/src/viewing-observer";
-import {
-  decorateCardPage,
-  originalCover,
-  readCardDecorations,
-} from "./card-decorations";
+import { viewingPreference } from "../../../packages/sdk/src/viewing-observer";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
+import { mountHistoryCards, type HistoryCard } from "./history-cards";
 import { RequestError } from "./request-error";
 
-export type HistoryCard = {
-  id: number;
-  creator: string;
-  media_type: "image" | "video";
-  hasMedia: boolean;
-  createdDay?: string | null;
-  complete: boolean;
-  seenArtwork?: boolean;
-};
+export type { HistoryCard } from "./history-cards";
 
 type HistoryPage = {
   followed: number;
@@ -41,6 +23,7 @@ type HistoryPage = {
     state: "missing" | "ready" | "stale";
     refreshing: boolean;
     failed: boolean;
+    generation?: string | null;
   };
   running: boolean;
   stopping: boolean;
@@ -111,6 +94,10 @@ export function renderHistory(
   const status = node("p");
   status.setAttribute("role", "status");
   status.tabIndex = -1;
+  const progress = node("progress");
+  progress.className = "history-progress";
+  progress.setAttribute("aria-label", "Followed creators prepared");
+  progress.hidden = true;
   const tools = node("div");
   tools.className = "actions history-tools";
   const cards = node("div");
@@ -129,25 +116,31 @@ export function renderHistory(
   const searchStatus = node("p");
   searchStatus.className = "history-search-status";
   searchArea.append(label, suggestions, searchStatus);
-  section.append(status, searchArea, tools, cards, controls);
+  section.append(status, progress, searchArea, tools, cards, controls);
   let current = 0;
   let timer: number | undefined;
-  let stopSeen: (() => void) | undefined;
-  let releaseDeck: (() => void) | undefined;
+  let mounted:
+    { key: string; renderer: ReturnType<typeof mountHistoryCards> } | undefined;
   let read: AbortController | undefined;
   let live = true;
   let activeCreator = selection?.creator;
   const endpoint = `/api/app-history?app_id=${encodeURIComponent(app)}`;
 
-  function selectedPath(after?: number): string {
+  function historyPath(creator?: number, after?: number): string {
     return (
       endpoint +
-      (activeCreator === undefined ? "" : `&creator=${activeCreator}`) +
+      (creator === undefined ? "" : `&creator=${creator}`) +
       (after === undefined ? "" : `&after=${after}`)
     );
   }
 
+  function release() {
+    mounted?.renderer.dispose();
+    mounted = undefined;
+  }
+
   function selectCreator(creator?: number) {
+    if (creator !== activeCreator) release();
     activeCreator = creator;
     selection?.update(creator);
   }
@@ -169,11 +162,8 @@ export function renderHistory(
       }));
     },
     (creator) => {
-      stopSeen?.();
-      releaseDeck?.();
       search.blur();
       selectCreator(creator);
-      cards.replaceChildren();
       void load().then(() => {
         if (live && activeCreator === creator) status.focus();
       });
@@ -191,29 +181,35 @@ export function renderHistory(
   ): Promise<void> {
     if (!live) return;
     const generation = ++current;
+    const creator = activeCreator;
+    const path = historyPath(creator, after);
     read?.abort();
     const controller = command ? undefined : new AbortController();
     read = controller;
     window.clearTimeout(timer);
-    status.textContent = "Reading Time Machine.";
+    if (!mounted) status.textContent = "Reading Time Machine.";
     if (command) {
       for (const action of tools.querySelectorAll("button"))
         action.disabled = true;
     }
     try {
       const page = await request<HistoryPage>(
-        `${selectedPath(after)}&offset=${offset}`,
+        `${path}&offset=${offset}`,
         command,
         { signal: controller?.signal },
       );
       if (!live || generation !== current || !section.isConnected) return;
-      stopSeen?.();
-      releaseDeck?.();
       tools.replaceChildren();
-      cards.replaceChildren();
       controls.replaceChildren();
       searchArea.hidden = page.personal.state === "missing";
+      progress.hidden =
+        searchArea.hidden || creator !== undefined || !page.followed;
+      if (!progress.hidden) {
+        progress.max = page.followed;
+        progress.value = page.prepared;
+      }
       if (page.personal.state === "missing") {
+        release();
         status.textContent = page.personal.refreshing
           ? "Importing followed creators and reaction history from Civitai."
           : page.personal.failed
@@ -279,35 +275,60 @@ export function renderHistory(
             ),
           );
         tools.append(viewingPreference(section, { app, initial: "dim" }));
-        const list = node("div");
-        list.className = "sdk-artwork-grid";
-        const deck = new ArtworkDeck(
-          section,
-          document.getElementById("navigation") ?? undefined,
-        );
-        const sources = new Map<HTMLElement, string>();
-        const pending = new Map<HTMLElement, number>();
-        const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
-        for (const card of page.cards) {
-          const rendered = renderArtworkCard(
-            { ...card, works: 1 },
-            {
-              openLabel:
-                activeCreator === undefined
-                  ? `Open oldest unseen work by ${card.creator}`
-                  : `Open artwork ${card.id} by ${card.creator}`,
-              autoPlay: true,
-              react,
-              follow,
-              media: (id, cover) =>
-                `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
-              poster: (id) =>
-                `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", poster: "true" })}`,
-              menu,
-              focusFallback: status,
-              removed: (_artwork, reason) => {
-                pending.delete(rendered.trigger);
-                lookup.delete(card.id);
+        const key = `${path}&offset=${offset}:${page.personal.generation ?? ""}`;
+        if (mounted?.key !== key) {
+          release();
+          const renderer: ReturnType<typeof mountHistoryCards> =
+            mountHistoryCards(
+              section,
+              cards,
+              app,
+              (card) => ({
+                openLabel:
+                  creator === undefined
+                    ? `Open oldest unseen work by ${card.creator}`
+                    : `Open artwork ${card.id} by ${card.creator}`,
+                autoPlay: true,
+                react,
+                follow,
+                media: (id, cover) =>
+                  `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
+                poster: (id) =>
+                  `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", poster: "true" })}`,
+                menu,
+                focusFallback: status,
+                open: (
+                  _artwork,
+                  _trigger,
+                  _carousel,
+                  update,
+                  unavailable,
+                  exclusion,
+                ) =>
+                  open(
+                    card,
+                    async () => {
+                      await request(historyPath(creator), {
+                        action: "seen",
+                        artworks: [card.id],
+                      });
+                      if (mounted?.renderer === renderer)
+                        await load(offset, undefined, after);
+                    },
+                    unavailable,
+                    update,
+                    exclusion,
+                  ),
+              }),
+              async (artworks, leaving) =>
+                (
+                  await request<HistoryPage>(
+                    historyPath(creator),
+                    { action: "seen", artworks },
+                    { keepalive: leaving },
+                  )
+                ).viewed ?? [],
+              (reason) => {
                 if (reason === "filtered") {
                   status.textContent =
                     "An artwork no longer matches your content controls.";
@@ -315,75 +336,18 @@ export function renderHistory(
                 }
                 queueMicrotask(() => {
                   if (
-                    generation === current &&
-                    section.isConnected &&
+                    mounted?.renderer === renderer &&
+                    live &&
                     !section.closest("[hidden]")
                   )
                     void load(offset, undefined, after);
                 });
               },
-              open: (
-                _artwork,
-                _trigger,
-                _carousel,
-                update,
-                unavailable,
-                exclusion,
-              ) =>
-                open(
-                  card,
-                  async () => {
-                    await request(selectedPath(), {
-                      action: "seen",
-                      artworks: [card.id],
-                    });
-                    await load();
-                  },
-                  unavailable,
-                  update,
-                  exclusion,
-                ),
-            },
-            deck,
-            sources,
-          );
-          list.append(rendered.element);
-          pending.set(rendered.trigger, card.id);
-          lookup.set(card.id, rendered);
+              decorations ? request : undefined,
+            );
+          mounted = { key, renderer };
         }
-        if (page.cards.length) cards.append(list);
-        const releaseCovers = watchArtworkCovers(
-          section,
-          sources,
-          originalCover,
-        );
-        if (decorations && lookup.size) {
-          const scope = new URLSearchParams({ app_id: app, history: "true" });
-          void readCardDecorations(request, scope, lookup.keys())
-            .then((values) => {
-              if (generation === current && section.isConnected)
-                releaseCovers.add(decorateCardPage(scope, lookup, values));
-            })
-            .catch(() => undefined);
-        }
-        releaseDeck = () => {
-          releaseCovers();
-          deck.dispose();
-        };
-        stopSeen = watchSeen(
-          pending,
-          async (artworks, leaving) =>
-            (
-              await request<HistoryPage>(
-                selectedPath(),
-                {
-                  action: "seen",
-                  artworks,
-                },
-                { keepalive: leaving },
-              )
-            ).viewed ?? [],
-        );
+        mounted.renderer.paint(page.cards, status);
         if (activeCreator !== undefined) {
           if (after !== undefined)
             controls.append(
@@ -437,11 +401,9 @@ export function renderHistory(
   }
 
   const refresh = () => {
-    stopSeen?.();
-    releaseDeck?.();
+    release();
     searchChoices.reset();
     if (live && section.isConnected && !section.closest("[hidden]")) {
-      cards.replaceChildren();
       void load();
     }
   };
@@ -450,8 +412,7 @@ export function renderHistory(
     if (!live) return;
     live = false;
     read?.abort();
-    stopSeen?.();
-    releaseDeck?.();
+    release();
     window.clearTimeout(timer);
     searchChoices.dispose();
     window.removeEventListener("discovery-content-change", refresh);

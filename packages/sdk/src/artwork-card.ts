@@ -555,15 +555,24 @@ export function renderArtworkCard(
   let restoreFocusOnFilter = false;
   let scopeRevision = 0;
 
-  function removeCard(reason: "missing" | "filtered" = "missing"): void {
+  function disposeCard(): void {
+    ++scopeRevision;
+    closeAccountActions();
     deck.offer(stage);
     sources.delete(preview);
+    preview
+      .querySelectorAll("img")
+      .forEach((image) => image.removeAttribute("src"));
+    cell.remove();
+  }
+
+  function removeCard(reason: "missing" | "filtered" = "missing"): void {
     const focus = cell.contains(document.activeElement);
     const neighboring = (
       cell.nextElementSibling ?? cell.previousElementSibling
     )?.querySelector<HTMLButtonElement>(".gallery-card");
     replacement = neighboring ?? options.focusFallback;
-    cell.remove();
+    disposeCard();
     if (focus) replacement?.focus();
     options.removed?.(displayed, reason);
   }
@@ -639,6 +648,11 @@ export function renderArtworkCard(
     else removeCard();
   }
 
+  function setSubtitle(text: string) {
+    subtitle.textContent = text;
+    subtitle.hidden = !text;
+  }
+
   function paint(initial = false) {
     clearCoverRetry();
     const day = options.archiveDay ?? displayed.createdDay;
@@ -650,11 +664,11 @@ export function renderArtworkCard(
     date.dateTime = dateLine.hidden ? "" : (day ?? "");
     date.textContent =
       !dateLine.hidden && dateValue ? cardDate.format(dateValue) : "";
-    subtitle.textContent =
+    setSubtitle(
       (typeof options.subtitle === "function"
         ? options.subtitle(displayed)
-        : options.subtitle) ?? "";
-    subtitle.hidden = !subtitle.textContent;
+        : options.subtitle) ?? "",
+    );
     const evidence = displayed.id === card.id ? card.indicator : undefined;
     kind.toggleAttribute("data-recommendation", !!evidence);
     kind.textContent =
@@ -930,6 +944,8 @@ export function renderArtworkCard(
     element: cell,
     trigger: action,
     artwork: () => displayed.id,
+    dispose: disposeCard,
+    setSubtitle,
     updateWorks: (works: number) => {
       if (
         !Number.isSafeInteger(works) ||

@@ -711,6 +711,11 @@ input[type="date"] {
 .history-search-status:empty {
   display: none;
 }
+.history-progress {
+  display: block;
+  inline-size: min(100%, 24rem);
+  accent-color: var(--accent);
+}
 .history-tools {
   margin-block-end: 0.75rem;
 }

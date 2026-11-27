@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 27 |
-| Partial | 52 |
+| Passed | 28 |
+| Partial | 51 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 2 |
@@ -97,6 +97,8 @@ Time Machine creator search now reports eligible progress, highlights results wi
 
 Time Machine preparation can now be stopped and resumed through its own controls. The responsive browser replay stopped a held second creator request, kept the first creator's saved detail usable while the request drained, discarded the late second page, and resumed only at the unfinished creators. The same workflow kept Daily's separately selected video filter while Time Machine had no Daily media or model controls. Captures are under `artifacts/foundation/time-machine-preparation`.
 
+The Time Machine walk now shows prepared-creator and per-card progress without resetting cards on a preparation poll. Browser tests kept the first card instance and returned focus to it through stop, open detail, Close and resume. A programmatic jump wrote nothing. A real wheel pass in the phone-sized viewport advanced only the first exposed work, and reload showed its creator's next work with the remaining creators unchanged. See the updated preparation screenshots and `walk-resumed-390.png` in the same directory.
+
 ## Continuation point
 
-Continue T01 and T05 with Time Machine walk progress, stable card reconciliation, and a real scroll-through acceptance case. The `time_machine`, `time_machine_ui` and `timemachine_filters_http` pinned replays passed. Keep provider pacing and seen state in core, card presentation and exposure in the SDK, and the walk workflow in Time Machine. Show how many followed creators are prepared, preserve unaffected cards and modal focus during preparation, and prove that only genuinely exposed works advance their owner-bound cursors. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.
+Continue T01. The pinned v3 walk requires explicit initial preparation. Its focused creator history automatically reads the next saved page or refills near the end of the current list. Implement bounded continuation without priming on ordinary tab entry or restarting a stopped job. Verify follow removal and return, current-policy paging, no reread of completed histories, and the actual browser experience of scrolling toward the next page. Then continue other open parity rows. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.

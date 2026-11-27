@@ -250,6 +250,19 @@ class TimeMachine:
                 AND creator IN (SELECT value FROM json_each(?)) AND pages>0""",
                 (owner, json.dumps(sorted(followed))),
             ).fetchone()[0]
+            counts = {
+                row["creator"]: (row["known"], row["seen"])
+                for row in db.execute(
+                    """SELECT p.creator,count(*) AS known,sum(w.position<=p.position) AS seen
+                    FROM progress p JOIN walk w ON w.owner=p.owner AND w.creator=p.creator
+                    WHERE p.owner=? AND p.creator IN (SELECT value FROM json_each(?))
+                    AND w.availability='available' AND w.media IN ('image','video')
+                    AND walk_visible(w.id,p.creator,p.name,w.rating)
+                    AND walk_playable(w.id,w.thumbnail,w.media)
+                    GROUP BY p.creator""",
+                    (owner, json.dumps([row["creator"] for row in rows[:PAGE_SIZE]])),
+                )
+            }
         return {
             "followed": len(followed),
             "prepared": checks,
@@ -264,6 +277,8 @@ class TimeMachine:
                     "hasMedia": bool(row["preview"]),
                     "complete": bool(row["finished"]),
                     "createdDay": artwork_day(row["created"]),
+                    "knownCount": counts[row["creator"]][0],
+                    "seenCount": counts[row["creator"]][1],
                 }
                 for row in rows[:PAGE_SIZE]
             ],
@@ -473,6 +488,7 @@ class TimeMachine:
                     "hasMedia": bool(row["preview"]),
                     "complete": bool(p["finished"]),
                     "createdDay": artwork_day(row["created"]),
+                    "historyPosition": row["position"],
                 }
                 for row in rows[:PAGE_SIZE]
             ],

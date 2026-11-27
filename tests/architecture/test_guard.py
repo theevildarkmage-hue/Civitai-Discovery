@@ -41,11 +41,15 @@ def test_sdk_cannot_call_transport_or_import_shell_or_core() -> None:
 
 def test_all_artwork_blocks_render_the_same_sdk_component() -> None:
     shell = ROOT / "apps/web-shell/src"
-    for adapter in ("gallery.ts", "history.ts", "community.ts", "apps.ts"):
+    for adapter in ("gallery.ts", "history-cards.ts", "community.ts", "apps.ts"):
         source = (shell / adapter).read_text(encoding="utf-8")
         assert "packages/sdk/src/artwork-card" in source
         assert "renderArtworkCard(" in source
         assert examine(f"apps/web-shell/src/{adapter}", source, []) == []
+    history = (shell / "history.ts").read_text(encoding="utf-8")
+    assert re.search(r'from ["\']\./history-cards["\']', history)
+    assert "mountHistoryCards(" in history
+    assert examine("apps/web-shell/src/history.ts", history, []) == []
 
 
 def test_primary_follow_control_is_shared_by_artwork_and_profile() -> None:
