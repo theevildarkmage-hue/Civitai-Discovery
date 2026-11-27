@@ -2,9 +2,11 @@
 
 An unofficial, single-user Civitai companion. This is a clean 4.0 development effort and is not affiliated with or endorsed by Civitai.
 
-The development build includes the workspace, settings, diagnostics, Safe Mode, SQLite storage, a package manager, and independent Daily Gallery, Time Machine, My Profile and Community packages at different stages of verification. Civitai OAuth has been verified in the actual 4.0 browser. A first-time workspace still requires verified Discovery enrollment. Live Development Supabase testing is paused and Community server-side acceptance remains open. The local archive importer is limited to saved metadata and verified coverage. Broader migration and end-user distribution are still open.
+The development build includes the workspace, settings, diagnostics, Safe Mode, SQLite storage, a package manager, and independent Daily Gallery, Time Machine, My Profile and Community packages. Civitai OAuth has been verified in the actual 4.0 browser. A first-time workspace still requires verified Discovery enrollment. Live Development Supabase testing is paused and Community server-side acceptance remains open. The local migration tools can import saved v3 archive metadata and selected settings, reliable creator visits and eligible owner-scoped caches. They do not import credentials or recreate live provider authority. End-user distribution remains open.
 
 See the [functional audit](docs/roadmap/functional-audit.md), [phase ledger](docs/roadmap/phase-ledger.md), [local development](CONTRIBUTING.md), [identity setup](docs/operations/identity.md), and [local storage](docs/operations/storage.md).
+
+See the [Foundation Preview readiness tracker](docs/roadmap/foundation-preview.md) for the current acceptance status and the [independent-review handoff](docs/roadmap/foundation-preview-handoff.md) for evidence and reproducible review steps.
 
 See [local core releases and updates](docs/operations/core-updates.md) to build and verify two Windows packages, exercise rollback, and launch a verified local installation without publishing it.
 

@@ -144,6 +144,8 @@ export function renderProfile(
   let generation = 0;
   let timer: number | undefined;
   let lastKey: string | undefined;
+  let activityControl: HTMLButtonElement | undefined;
+  let activityIntent: "import" | "stop-import" | undefined;
   let followedMetric: HTMLElement | undefined;
   let worthMetric: HTMLElement | undefined;
   const endpoint = `/api/app-profile?app_id=${encodeURIComponent(app)}`;
@@ -370,6 +372,30 @@ export function renderProfile(
     return control;
   }
 
+  function showActivity(label?: string, intent?: "import" | "stop-import") {
+    if (!label || !intent) {
+      activityControl?.remove();
+      activityControl = undefined;
+      activityIntent = undefined;
+      return;
+    }
+    // An unrelated poll can finish between pointerdown and pointerup. Keep
+    // the primary control in place unless its actual command has changed.
+    if (
+      activityIntent !== intent ||
+      activityControl?.parentElement !== actions
+    ) {
+      activityControl?.remove();
+      activityControl = command(label, intent, "import");
+      activityIntent = intent;
+      actions.prepend(activityControl);
+    } else {
+      if (activityControl.textContent !== label)
+        activityControl.textContent = label;
+      activityControl.disabled = false;
+    }
+  }
+
   async function load(action?: Command): Promise<void> {
     const current = ++generation;
     const active = document.activeElement;
@@ -406,7 +432,9 @@ export function renderProfile(
       const key = JSON.stringify(state);
       if (!action && key === lastKey) return;
       lastKey = key;
-      actions.replaceChildren();
+      for (const control of Array.from(actions.children)) {
+        if (control !== activityControl) control.remove();
+      }
       body.replaceChildren();
       followedMetric = undefined;
       worthMetric = undefined;
@@ -447,19 +475,18 @@ export function renderProfile(
                     : "Showing your saved Civitai activity.";
       if (status.textContent !== statusText) status.textContent = statusText;
       if (progress.canStop) {
-        actions.append(command("Stop import", "stop-import", "import"));
+        showActivity("Stop import", "stop-import");
       } else if (!state.personal.refreshing && !progress.draining) {
-        actions.append(
-          command(
-            progress.pages
-              ? "Resume Civitai import"
-              : state.available
-                ? "Refresh Civitai activity"
-                : "Import Civitai activity",
-            "import",
-            "import",
-          ),
+        showActivity(
+          progress.pages
+            ? "Resume Civitai import"
+            : state.available
+              ? "Refresh Civitai activity"
+              : "Import Civitai activity",
+          "import",
         );
+      } else {
+        showActivity();
       }
       if (platform) {
         const reset = button("Delete local discovery data", () => {
@@ -680,6 +707,7 @@ export function renderProfile(
       if (current !== generation || !section.isConnected) return;
       lastKey = undefined;
       status.textContent = "My Profile could not be loaded.";
+      showActivity();
       actions.replaceChildren(button("Try again", () => void load()));
     }
   }

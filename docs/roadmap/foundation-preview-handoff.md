@@ -8,12 +8,21 @@ The reviewed migration checkpoint is `e55bfad` (application merge `cccaa59`). It
 
 | Gate | Evidence at this checkpoint |
 | --- | --- |
-| Full regression, architecture and security | The nine-stage run `artifacts/verification/run-q42wopqd` is pending. The post-updater Settings correction passed all nine focused integration tests in `run-owhp2l0a`. The integrated migration passed 14 targeted cases in `run-vf_yl5ti`; 10 separate source-transfer integration cases passed in `run-yeyhtral`. |
-| Exact visual regression | All 8 canonical captures from `e55bfad` matched the unchanged references in bounded comparison `run-u1psuua1`. The same captures were inspected at desktop and tablet in both themes and preserved in `artifacts/foundation/visual-e55bfad`. Prior `run-yhmaizbw` had the intermittent 141-pixel dark-desktop carousel-edge discrepancy. |
+| Full regression, architecture and security | All eight pre-pytest stages passed in `artifacts/verification/run-q42wopqd`. Pytest finished with 484 passing and one failing after 14 minutes 15 seconds. In light tablet My Profile, the refresh remained at 205 reacted works instead of 206. The reproducing and original browser cases passed in the 12-test correction run `run-uym5gyji`. The full correction run is still needed. The post-updater Settings correction and migration passed both focused and combined tests. |
+| Exact visual regression | All 8 canonical captures from `e55bfad` matched the unchanged references in bounded comparison `run-u1psuua1` and again at suite completion in `run-t27tviql`. The same captures were inspected at desktop and tablet in both themes and preserved in `artifacts/foundation/visual-e55bfad`. Prior `run-yhmaizbw` had the intermittent 141-pixel dark-desktop carousel-edge discrepancy. |
 | Responsive browser behavior | The integrated Storage and Daily Gallery migration drove the real signed-in shell and package on desktop dark and tablet light. Review captures are under `artifacts/foundation/legacy-personal/worktree/artifacts/foundation/legacy-viewing-browser`. The main Gallery cases use production build assets at both resolutions in both themes. |
 | Live boundaries | The actual application previously completed Civitai browser OAuth and displayed enrollment pending without contacting Supabase. Local signed-in behavior and service faults use synthetic identities and test-only transports. Neither proves hosted enrollment. The separate D11 helper was driven in Chromium against an intercepted provider redirect to check same-origin form submission, read-only PKCE parameters, no external referrer and callback cookie disposal. That test does not count as the live provider read. |
 
 Verification receipts and screenshots are ignored local artifacts. Use the recorded cases to recreate them on a separate review installation. Do not share personal archive imports or screenshots from a real account.
+
+The inspected responsive workflow sheets are `artifacts/foundation/review-workflows-e55bfad.png` (Community, My Profile, Settings and staged update) and `artifacts/foundation/review-recovery-e55bfad.png` (Time Machine, content mirror and Gallery during simulated enrollment-service outage). They supplement, not replace, the unmodified visual reference check.
+
+| Review concern | Start with these acceptance cases |
+| --- | --- |
+| Shell, artwork and shared interaction | `test_daily_gallery.py` checks the served HTML, script and stylesheet against the build and exercises responsive Gallery and the account menu. `test_artwork_interactions_browser.py` and `test_time_machine_browser.py` exercise the shared controls and chronological workflow. |
+| OAuth, isolation and outages | `test_oauth.py` and `test_oauth_enrollment_outage.py` exercise the OAuth and enrollment split through the browser with controlled provider responses. `test_enrolled_gallery_during_outage.py` checks local access for a verified prior member and explicit denial handling. |
+| Policy and media | `test_content_controls_browser.py`, `test_profile_content_browser.py` and `test_cover_recovery_browser.py` exercise independent filters, protected read paths and safe recovery. `test_session_read_recovery.py` checks status refresh without replaying an action. |
+| Modules, migration and release trust | `tests/architecture/test_guard.py` enforces dependency direction and reuse. `test_packages_panel.py`, `test_legacy_viewing_browser.py` and `test_core_update_browser.py` exercise permissions, source protection and managed release controls. The two-package Windows acceptance is separately documented in ADR-0049. |
 
 ## Reproduce locally
 

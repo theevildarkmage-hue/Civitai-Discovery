@@ -11,13 +11,16 @@ from discovery_core.modules import ModuleRegistry
 from discovery_core.profile_features import ProfileFeatures
 from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import SocialSnapshot, SocialSnapshots
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Response, expect, sync_playwright
 from social_fixture import OWNER, credentials, envelope, reacted_work
 
 
-@pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (768, 1024, "light")])
+@pytest.mark.parametrize(
+    ("width", "height", "theme", "during_update"),
+    [(1440, 900, "dark", False), (768, 1024, "light", False), (768, 1024, "light", True)],
+)
 def test_profile_reacted_tags_walk_the_full_history_and_only_fetch_new_metadata(
-    tmp_path: Path, width: int, height: int, theme: str
+    tmp_path: Path, width: int, height: int, theme: str, during_update: bool
 ) -> None:
     activity = ["initial"]
     history_calls: list[tuple[str | None, bool]] = []
@@ -141,7 +144,18 @@ def test_profile_reacted_tags_walk_the_full_history_and_only_fetch_new_metadata(
             extra_http_headers=app.headers,
         )
         errors: list[str] = []
+        profile_responses: list[tuple[str, str, int]] = []
+
+        def record(response: Response) -> None:
+            if "/api/app-profile?" in response.url:
+                method = response.request.method
+                action = (
+                    response.request.post_data_json.get("action", "") if method == "PUT" else ""
+                )
+                profile_responses.append((method, action, response.status))
+
         page.on("pageerror", lambda error: errors.append(error.message))
+        page.on("response", record)
         page.goto(app.url)
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_role("button", name="Enable My Profile").click()
@@ -179,8 +193,41 @@ def test_profile_reacted_tags_walk_the_full_history_and_only_fetch_new_metadata(
         tags.screenshot(path=shots / f"matched-{theme}-{width}.png")
 
         activity[0] = "import"
-        page.get_by_role("button", name="Refresh Civitai activity").click()
-        expect(page.locator(".profile-metrics dd").first).to_have_text("206")
+        profile_responses.clear()
+        refresh = page.get_by_role("button", name="Refresh Civitai activity")
+        if during_update:
+            # Deliver a real concurrent preference change while the primary
+            # control is pressed, just as a background projection can repaint.
+            refresh.scroll_into_view_if_needed()
+            box = refresh.bounding_box()
+            assert box is not None
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.mouse.down()
+            assert page.evaluate(
+                """async () => {
+                  const response = await fetch("/api/app-profile?app_id=my-profile", {
+                    method: "PUT",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({action: "schedule", desired: true}),
+                  });
+                  if (!response.ok) return false;
+                  window.dispatchEvent(new Event("discovery-content-change"));
+                  return true;
+                }"""
+            )
+            expect(page.get_by_label("Automatically refresh Civitai activity")).to_be_checked()
+            page.mouse.up()
+        else:
+            refresh.click()
+        try:
+            expect(page.locator(".profile-metrics dd").first).to_have_text("206")
+        except AssertionError as error:
+            snapshot, state = snapshots.read(OWNER)
+            raise AssertionError(
+                f"{error}\nProfile responses: {profile_responses[-12:]}. "
+                f"Saved works: {snapshot.works if snapshot else None}; import state: {state}."
+            ) from error
+        assert [status for _, action, status in profile_responses if action == "import"] == [200]
         activity[0] = "incremental"
         run.click()
         expect(

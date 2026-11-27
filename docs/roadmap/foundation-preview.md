@@ -161,7 +161,9 @@ Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed
 
 ## Continuation point
 
-### Remaining acceptance in dependency order
+The latest application change corrects a My Profile interaction race and passed 12 focused acceptance tests. Run the complete bounded gate on the committed correction, then compare the eight unchanged visual references. The previous integrated `e55bfad` gate passed the eight non-pytest stages and 484 tests and had one tablet regression that the correction specifically exercises. D11 independently requires a consented read through the [local identity procedure](../operations/identity.md). Keep it partial until the actual provider returns a verified result. M07 remains the approved hosted deferral.
+
+### Historical acceptance plan
 
 | Batch | Rows | Evidence still needed to close |
 | --- | --- | --- |
@@ -270,3 +272,9 @@ D11 manual acceptance uses `scripts/verify_live_content_controls.py`. The loopba
 The complete integrated gate for `e55bfad` is `artifacts/verification/run-q42wopqd`. The first eight stages passed and pytest was still running at this checkpoint. The same shell invokes the unchanged visual comparator after pytest. Read both terminal receipts before starting another browser or packaging job. Inspect any remaining raster delta against the original references. D11 still needs the operator's consented provider receipt, which can be reproduced separately using the identity guide. The 80/1/1 parity disposition is unchanged.
 
 The canonical built Gallery cases in that suite finished their captures. Bounded `run-u1psuua1` found exact byte matches for all eight unchanged references. The Gallery and account captures were inspected in both themes and both sizes. The eight verified files are preserved under `artifacts/foundation/visual-e55bfad` with a separate review contact sheet. No test flags, references or comparator changed for this run.
+
+Full `run-q42wopqd` ended at 484 passed and one failed, with the exact visual check passing again in `run-t27tviql`. The controlled tablet reproduction in `run-nvf_pk8k` obtained the same 205-work outcome by changing the actual stored schedule between pointerdown and pointerup on the My Profile refresh button. It recorded the schedule write and subsequent reads, but no import request. The correction keeps the live primary control mounted while its command is unchanged, as in pinned v3. The original expectations still require 206 works and the exact incremental tag batch. The added case also requires one successful import dispatch. See [ADR-0021](../decisions/ADR-0021-reacted-tag-history.md).
+
+The D11 consent window expired without a provider receipt. The separately intercepted Chromium redirect confirmed the manual form, read-only scope and private callback path behave correctly. It did not read Civitai. No further manual listener is open. Resume with consent of a disposable test account using the [identity guide](../operations/identity.md). Do not treat this as an approved deferral or change the D11 disposition.
+
+Focused built-app verification `run-uym5gyji` passed all 12 cases, including the new controlled press and the unchanged desktop and tablet workflows. The refreshed dashboard and tag projection were inspected in both viewports. The local evidence sheet is `artifacts/foundation/profile-reacted-tags/review-profile-refresh.png`. A full repeat of the combined gate and canonical capture comparison is still required on the correction.
