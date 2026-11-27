@@ -1,5 +1,7 @@
 import base64
 import json
+from pathlib import Path
+from threading import Event, Thread
 from typing import Any
 
 import pytest
@@ -12,6 +14,7 @@ from discovery_core.core_release import (
     verify_release_document,
     version_key,
 )
+from discovery_core.core_update_checks import CHECK_INTERVAL, CoreUpdateChecks
 
 
 def release(version: str, platform: str = "windows-x64") -> dict[str, Any]:
@@ -33,9 +36,15 @@ def release(version: str, platform: str = "windows-x64") -> dict[str, Any]:
 
 
 def signed(
-    key: Ed25519PrivateKey, *releases: dict[str, Any], prefix: bytes = RELEASE_CONTEXT
+    key: Ed25519PrivateKey,
+    *releases: dict[str, Any],
+    prefix: bytes = RELEASE_CONTEXT,
+    issued: int = 100,
+    expires: int = 200,
 ) -> bytes:
-    payload = json.dumps({"schema": 1, "issued_at": 100, "expires_at": 200, "releases": releases})
+    payload = json.dumps(
+        {"schema": 1, "issued_at": issued, "expires_at": expires, "releases": releases}
+    )
     raw = payload.encode()
     return json.dumps(
         {
@@ -124,3 +133,93 @@ def test_release_checks_key_domain_clock_and_receipt_size() -> None:
     for now in (99, 200):
         with pytest.raises(CoreReleaseError, match="release-expired"):
             verify_release_document(receipt, key.public_key(), now)
+
+
+def test_update_checks_record_attempts_before_io_and_keep_manual_action(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    now = [150]
+    attempts: list[int] = []
+    path = tmp_path / "check.json"
+
+    def source() -> bytes:
+        attempts.append(now[0])
+        assert path.is_file()
+        if len(attempts) == 3:
+            raise TimeoutError("test source interrupted")
+        return signed(key, release("4.1.0"), expires=2 * CHECK_INTERVAL)
+
+    def boot() -> CoreUpdateChecks:
+        return CoreUpdateChecks(
+            path, key.public_key(), source, "4.0.0", "stable", "windows-x64", lambda: now[0]
+        )
+
+    assert boot().check(enabled=False) == boot().check(enabled=False, explicit=True) == "disabled"
+    assert attempts == [] and not path.exists()
+    assert boot().check(enabled=True) == "checked"
+    now[0] += 1
+    assert boot().check(enabled=True) == "recent"
+    assert boot().check(enabled=True, explicit=True) == "checked"
+    now[0] += CHECK_INTERVAL - 1
+    assert boot().check(enabled=True) == "recent"
+    now[0] += 1
+    assert boot().check(enabled=True) == "unavailable"
+    assert boot().check(enabled=True) == "recent"
+    assert attempts == [150, 151, CHECK_INTERVAL + 151]
+    available = boot().available()
+    assert available and available[0].version == "4.1.0"
+
+
+def test_expired_newer_release_receipt_rejects_replayed_stale_metadata(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    now = [250]
+    manifest = [signed(key, release("4.2.0"), issued=200, expires=300)]
+    service = CoreUpdateChecks(
+        tmp_path / "check.json",
+        key.public_key(),
+        lambda: manifest[0],
+        "4.0.0",
+        "stable",
+        "windows-x64",
+        lambda: now[0],
+    )
+    assert service.check(enabled=True) == "checked"
+    assert service.available() is not None
+    now[0] = 300
+    manifest[0] = signed(key, release("4.1.0"), issued=100, expires=400)
+    assert service.check(enabled=True, explicit=True) == "unavailable"
+    assert service.available() is None
+    manifest[0] = signed(key, release("4.3.0"), issued=290, expires=410)
+    assert service.check(enabled=True, explicit=True) == "checked"
+    available = service.available()
+    assert available and available[0].version == "4.3.0"
+
+
+def test_concurrent_check_cannot_launch_second_source_read(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    started, complete = Event(), Event()
+
+    def load() -> bytes:
+        started.set()
+        assert complete.wait(2)
+        return signed(key)
+
+    service = CoreUpdateChecks(
+        tmp_path / "check.json",
+        key.public_key(),
+        load,
+        "4.0.0",
+        "stable",
+        "windows-x64",
+        lambda: 150,
+    )
+    results: list[str] = []
+    worker = Thread(target=lambda: results.append(service.check(enabled=True)), daemon=True)
+    worker.start()
+    try:
+        assert started.wait(2)
+        assert service.check(enabled=True, explicit=True) == "busy"
+    finally:
+        complete.set()
+        worker.join(3)
+    assert not worker.is_alive() and results == ["checked"]
+    assert service.available() is None

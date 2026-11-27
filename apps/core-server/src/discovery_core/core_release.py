@@ -86,7 +86,7 @@ class ReleaseEnvelope(ReleaseModel):
     signature: Annotated[str, Field(min_length=88, max_length=88)]
 
 
-def verify_release_document(raw: bytes, key: Ed25519PublicKey, now: int) -> CoreReleaseDocument:
+def authenticate_release_document(raw: bytes, key: Ed25519PublicKey) -> CoreReleaseDocument:
     if len(raw) > MAX_RECEIPT:
         raise CoreReleaseError("release-size")
     try:
@@ -94,9 +94,13 @@ def verify_release_document(raw: bytes, key: Ed25519PublicKey, now: int) -> Core
         payload = base64.b64decode(envelope.payload, validate=True)
         signature = base64.b64decode(envelope.signature, validate=True)
         key.verify(signature, RELEASE_CONTEXT + payload)
-        result = CoreReleaseDocument.model_validate_json(payload)
+        return CoreReleaseDocument.model_validate_json(payload)
     except ValidationError, binascii.Error, InvalidSignature:
         raise CoreReleaseError("unverified-release") from None
+
+
+def verify_release_document(raw: bytes, key: Ed25519PublicKey, now: int) -> CoreReleaseDocument:
+    result = authenticate_release_document(raw, key)
     if not result.issued_at <= now < result.expires_at:
         raise CoreReleaseError("release-expired")
     return result
