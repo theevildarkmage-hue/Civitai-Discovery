@@ -1,12 +1,14 @@
-# Civitai Discovery
+# Civitai Discovery 4.0 Foundation Preview
 
-An unofficial, single-user Civitai companion. This is a clean 4.0 development effort and is not affiliated with or endorsed by Civitai.
+**Active development. Not yet approved for public release.** Foundation Preview is a local review milestone, not a stable release or a production deployment. Civitai Discovery is an unofficial, single-user companion and is not affiliated with or endorsed by Civitai.
 
 The development build includes the workspace, settings, diagnostics, Safe Mode, SQLite storage, a package manager, and independent Daily Gallery, Time Machine, My Profile and Community packages. Civitai OAuth has been verified in the actual 4.0 browser. A first-time workspace still requires verified Discovery enrollment. Live Development Supabase testing is paused and Community server-side acceptance remains open. The local migration tools can import saved v3 archive metadata and selected settings, reliable creator visits and eligible owner-scoped caches. They do not import credentials or recreate live provider authority. End-user distribution remains open.
 
 See the [functional audit](docs/roadmap/functional-audit.md), [phase ledger](docs/roadmap/phase-ledger.md), [local development](CONTRIBUTING.md), [identity setup](docs/operations/identity.md), and [local storage](docs/operations/storage.md).
 
 See the [Foundation Preview readiness tracker](docs/roadmap/foundation-preview.md) for current acceptance, the [independent-review handoff](docs/roadmap/foundation-preview-handoff.md) for evidence and reproducible review steps, and the [pre-GitHub audit](docs/audits/PRE_GITHUB_AUDIT.md) for security and publication boundaries.
+
+The v3 MIT notice is retained for inherited material. No outbound license has been selected for new v4 work. See [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and dependency licensing.
 
 See [local core releases and updates](docs/operations/core-updates.md) to build and verify two Windows packages, exercise rollback, and launch a verified local installation without publishing it.
 
