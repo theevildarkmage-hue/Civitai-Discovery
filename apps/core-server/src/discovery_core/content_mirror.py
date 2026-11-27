@@ -258,6 +258,31 @@ class ContentMirror:
         finally:
             self.importing.release()
 
+    def seed_legacy_restrictions(self, rules: Rules, allowed: Callable[[], bool]) -> bool:
+        """Retain proven same-account restrictions without claiming a fresh provider mirror."""
+        if rules.imported_at != 0 or not self.importing.acquire(blocking=False):
+            raise ContentShape("content-import-running")
+        try:
+            if not allowed():
+                raise ContentShape("owner-changed")
+            with self.lock:
+                # An already verified mirror (including another owner's) is never displaced.
+                if (
+                    self.required
+                    or self.rules is not None
+                    or not (
+                        rules.creators or rules.creator_names or rules.tags or rules.unknown_images
+                    )
+                ):
+                    return False
+                self._write(self.rules_path, rules)
+                self.rules, self.tag_cache, self.serial = rules, {}, uuid.uuid4().hex
+                self.rule_counts = rule_counts(rules)
+                self.required = True
+                return True
+        finally:
+            self.importing.release()
+
     def _refresh(
         self, owner: int, kind: BatchKind, allowed: Callable[[], bool], ids: tuple[int, ...]
     ) -> None:

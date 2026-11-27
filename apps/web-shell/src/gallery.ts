@@ -30,6 +30,7 @@ import {
   type CalendarData,
 } from "../../../packages/sdk/src/archive-calendar";
 import {
+  applyViewingDefault,
   viewingPreference,
   watchSeen,
 } from "../../../packages/sdk/src/viewing-observer";
@@ -330,7 +331,11 @@ export function renderGallery(
   const models = modelPicker(() => void load(date.value, segment.value, 0));
   const mediaPreferenceKey = `discovery-display-media:${app}`;
   const displayEndpoint = `/api/gallery-display?${new URLSearchParams({ app_id: app })}`;
-  type DisplayPreference = { media: MediaSelection; saved: boolean };
+  type DisplayPreference = {
+    media: MediaSelection;
+    saved: boolean;
+    viewedDefault?: "show" | "dim";
+  };
   let savedMedia: MediaSelection = "all";
   const mediaChoice = mediaFilter("Media type", savedMedia);
   mediaChoice.select.disabled = true;
@@ -411,10 +416,10 @@ export function renderGallery(
     status,
     results,
   );
-  if (trackSeen)
-    controls.append(
-      viewingPreference(section, { app, initial: "dim", allowHide: false }),
-    );
+  const viewedControl = trackSeen
+    ? viewingPreference(section, { app, initial: "dim", allowHide: false })
+    : undefined;
+  if (viewedControl) controls.append(viewedControl);
   controls.append(artworkAppearanceMenu(), filterPanel);
   let generation = 0;
   let clearCovers: ReturnType<typeof watchArtworkCovers> | undefined;
@@ -1310,6 +1315,8 @@ export function renderGallery(
     try {
       let current = await request<DisplayPreference>(displayEndpoint);
       if (!section.isConnected || generation) return;
+      if (viewedControl && current.viewedDefault)
+        applyViewingDefault(section, viewedControl, current.viewedDefault);
       let prior: MediaSelection = "all";
       try {
         prior = mediaSelection(localStorage.getItem(mediaPreferenceKey));

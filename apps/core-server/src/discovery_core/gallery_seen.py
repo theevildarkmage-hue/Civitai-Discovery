@@ -2,9 +2,10 @@
 
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import date
+from itertools import batched
 from pathlib import Path
 
 MAX_MARK = 24
@@ -108,6 +109,37 @@ class SeenStore:
                 list({name for _, name in valid}),
                 day,
             )
+
+    def merge_legacy_creators(
+        self,
+        owner: int,
+        dated_names: Iterable[tuple[date, str]],
+        authorized: Callable[[], bool],
+    ) -> int:
+        """Merge owner-bound legacy encounters, without inventing artwork-level viewing."""
+        if not 0 < owner <= 2**53 - 1:
+            raise ValueError("Invalid gallery history update.")
+        inserted = 0
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for rows in batched(dated_names, 128, strict=False):
+                if not authorized():
+                    raise ValueError("Reading history import interrupted.")
+                names = [
+                    (owner, day.isoformat(), name.casefold())
+                    for day, name in rows
+                    if name and len(name) <= 200 and name.isprintable()
+                ]
+                db.executemany(
+                    "INSERT OR IGNORE INTO viewed_creator VALUES (?,?)",
+                    ((ident, name) for ident, _, name in names),
+                )
+                inserted += db.executemany(
+                    "INSERT OR IGNORE INTO seen VALUES (?,?,?)", names
+                ).rowcount
+            if not authorized():
+                raise ValueError("Reading history import interrupted.")
+        return inserted
 
     def artwork(self, owner: int, ids: Sequence[int]) -> frozenset[int]:
         if not ids or len(ids) > MAX_MARK:

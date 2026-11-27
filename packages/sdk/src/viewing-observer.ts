@@ -240,10 +240,12 @@ export function viewingPreference(
     }
   }
   select.value = allowed(choice) ? choice : initial;
+  select.dataset.explicitViewing = allowed(choice) ? "true" : "false";
   root.dataset.viewedPreference = select.value;
   label.append(select);
   select.addEventListener("change", () => {
     if (!allowed(select.value)) return;
+    select.dataset.explicitViewing = "true";
     root.dataset.viewedPreference = select.value;
     try {
       localStorage.setItem(key, select.value);
@@ -252,4 +254,15 @@ export function viewingPreference(
     }
   });
   return label;
+}
+
+export function applyViewingDefault(
+  root: HTMLElement,
+  label: HTMLLabelElement,
+  preference: "show" | "dim",
+): void {
+  const select = label.querySelector("select");
+  if (!select || select.dataset.explicitViewing === "true") return;
+  select.value = preference;
+  root.dataset.viewedPreference = preference;
 }

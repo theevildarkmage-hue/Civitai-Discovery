@@ -71,7 +71,9 @@ async function request<T>(
           path.startsWith("/api/app-gallery-decorations?") ||
           (path.startsWith("/api/app-community?") && path.includes("&notice="))
         ? 12_000
-        : 5_000,
+        : path === "/api/legacy-viewing"
+          ? 35_000
+          : 5_000,
   );
   const response = await fetch(path, {
     cache: "no-store",

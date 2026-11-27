@@ -106,6 +106,8 @@ class SettingsDocument(BaseModel):
     gallery_media: dict[
         Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{2,39}$")], Literal["all", "image", "video"]
     ] = Field(default_factory=dict, max_length=128)
+    gallery_viewed_default: Literal["dim", "show"] | None = None
+    legacy_preference_receipt: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None
 
 
 class CoreSettingsUpdate(BaseModel):
@@ -189,6 +191,40 @@ class SettingsStore:
             return self._save(
                 settings.model_copy(update={"core": incoming.model_copy(update=retained)})
             )
+
+    def transfer_v3_preferences(
+        self,
+        revision: int,
+        fingerprint: str,
+        portable: dict[str, object],
+        gallery: dict[str, object],
+    ) -> bool:
+        with self.lock:
+            existing = self._read()
+            if existing.legacy_preference_receipt == fingerprint:
+                return False
+            if existing.revision != revision:
+                raise SettingsConflict("Settings changed. Preview the v3 preferences again.")
+            core = CorePreferences.model_validate({**existing.core.model_dump(), **portable})
+            media = dict(existing.gallery_media)
+            if (choice := gallery.get("media_type")) in ("all", "image", "video") and isinstance(
+                choice, str
+            ):
+                media = {**media, "daily-gallery": choice}
+            self._save(
+                SettingsDocument.model_validate(
+                    {
+                        **dict(existing),
+                        "core": core,
+                        "gallery_media": media,
+                        "gallery_viewed_default": gallery.get(
+                            "viewed_presentation", existing.gallery_viewed_default
+                        ),
+                        "legacy_preference_receipt": fingerprint,
+                    }
+                )
+            )
+            return True
 
     def update_capture(self, update: CaptureUpdate) -> SettingsDocument:
         with self.lock:

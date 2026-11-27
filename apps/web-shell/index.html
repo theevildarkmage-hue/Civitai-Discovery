@@ -295,6 +295,62 @@
         <h2 id="archive-title">Storage</h2>
         <p id="archive-status" aria-live="polite">Reading archive…</p>
         <p id="archive-feedback" class="notice" aria-live="polite"></p>
+        <div id="legacy-preferences" class="storage-section" hidden>
+          <h3>v3 preferences</h3>
+          <p class="hint">
+            Review importable choices. Credentials, trust settings, and network
+            access are not transferred.
+          </p>
+          <p id="legacy-preferences-status" role="status"></p>
+          <label id="legacy-collection-consent" hidden>
+            <input id="legacy-collection-enable" type="checkbox" /> Resume the
+            old automatic collection schedule
+          </label>
+          <div class="actions">
+            <button id="legacy-preferences-preview" type="button">
+              Preview preferences
+            </button>
+            <button id="legacy-preferences-apply" type="button" hidden>
+              Import preferences
+            </button>
+          </div>
+        </div>
+        <div id="legacy-viewing" class="storage-section" hidden>
+          <h3>v3 creator viewing history</h3>
+          <p class="hint">
+            Import reliable creator visits from the selected v3 profile only
+            when it belongs to the current Civitai account.
+          </p>
+          <p id="legacy-viewing-status" role="status"></p>
+          <div class="actions">
+            <button id="legacy-viewing-preview" type="button">
+              Preview viewing history
+            </button>
+            <button id="legacy-viewing-merge" type="button" hidden>
+              Import viewing history
+            </button>
+          </div>
+        </div>
+        <div id="legacy-caches" class="storage-section" hidden>
+          <h3>v3 account caches</h3>
+          <p class="hint">
+            Retain eligible follower counts as cached numbers and verified-owner
+            exclusions as stale restrictions.
+          </p>
+          <p id="legacy-caches-status" role="status"></p>
+          <p id="legacy-caches-rebuild" class="hint"></p>
+          <div class="actions">
+            <button id="legacy-caches-preview" type="button">
+              Preview cached data
+            </button>
+            <button id="legacy-caches-followers" type="button" hidden>
+              Keep cached follower counts
+            </button>
+            <button id="legacy-caches-restrictions" type="button" hidden>
+              Keep cached exclusions
+            </button>
+          </div>
+        </div>
         <div class="storage-section">
           <h3>Collection coverage</h3>
           <p class="hint">
