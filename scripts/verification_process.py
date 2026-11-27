@@ -23,6 +23,7 @@ TEST_START = "[verify:test] START "
 TEST_END = "[verify:test] END "
 TEST_FAILURE = "[verify:test] FAIL "
 RELEASE = b"G"
+LINUX_CLEANUP_SECONDS = 2.0
 
 if sys.platform == "win32":
     PROCESS_GROUP_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -122,11 +123,74 @@ def _kill_group(pid: int) -> None:
             pass
 
 
+def _clean_linux_children() -> bool:
+    """Kill and reap only children of this dedicated release gate."""
+    if sys.platform != "linux":
+        return False
+    children = Path(f"/proc/self/task/{os.getpid()}/children")
+    deadline = time.monotonic() + LINUX_CLEANUP_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0] != 0:
+                if time.monotonic() >= deadline:
+                    return False
+        except ChildProcessError:
+            return True
+        for pid in children.read_text(encoding="ascii").split():
+            # No other thread in this dedicated gate reaps children. An exited
+            # child remains a zombie until the next wait, so its PID stays owned.
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.025)
+    return False
+
+
+def _release_linux(argv: Sequence[str]) -> int:
+    # Chromium can leave the test's process group. A dedicated subreaper
+    # adopts its descendants when the command or their immediate parent exits.
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.argtypes = (ctypes.c_int, *([ctypes.c_ulong] * 4))
+    libc.prctl.restype = ctypes.c_int
+    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        print("[verify] Could not establish Linux descendant containment.", flush=True)
+        return SUPERVISOR_ERROR
+    cancelled = False
+
+    def cancel(_signal: int, _frame: FrameType | None) -> None:
+        nonlocal cancelled
+        cancelled = True
+
+    signal.signal(signal.SIGTERM, cancel)
+    status = INTERRUPTED
+    try:
+        if not cancelled:
+            command = subprocess.Popen(argv, stdin=subprocess.DEVNULL)  # noqa: S603
+            while not cancelled and command.poll() is None:
+                time.sleep(0.025)
+            if command.returncode is not None:
+                status = command.returncode
+    except (OSError, ValueError) as issue:
+        print(f"[verify] Could not launch the owned command ({type(issue).__name__}).", flush=True)
+        status = SUPERVISOR_ERROR
+    finally:
+        try:
+            cleaned = _clean_linux_children()
+        except OSError, ValueError:
+            cleaned = False
+        if not cleaned:
+            print("[verify] Could not clean up the owned Linux descendants.", flush=True)
+    return status if cleaned else SUPERVISOR_ERROR
+
+
 def _release_gate(argv: Sequence[str]) -> int:
     # On Windows this uses the actual Python executable, so a virtualenv
     # launcher cannot spawn a child before the parent attaches the Job Object.
     if sys.stdin.buffer.read(1) != RELEASE or not argv:
         return SUPERVISOR_ERROR
+    if sys.platform == "linux":
+        return _release_linux(argv)
     return subprocess.run(argv, stdin=subprocess.DEVNULL, check=False).returncode  # noqa: S603
 
 
@@ -261,7 +325,20 @@ def run_stage(
         if job is not None:
             job.close()
         if child is not None:
-            if job is None:
+            if sys.platform == "linux" and child.poll() is None:
+                # Let the subreaper close even the descendants of commands that
+                # start a new session before crossing the hard cleanup deadline.
+                child.terminate()
+                try:
+                    if child.wait(timeout=LINUX_CLEANUP_SECONDS + 1) == SUPERVISOR_ERROR:
+                        status, reason = SUPERVISOR_ERROR, "Linux descendant cleanup failed"
+                except subprocess.TimeoutExpired:
+                    _kill_group(child.pid)
+                    status, reason = (
+                        SUPERVISOR_ERROR,
+                        "Linux descendant cleanup exceeded its deadline",
+                    )
+            elif job is None and sys.platform != "linux":
                 _kill_group(child.pid)
             if child.poll() is None:
                 child.kill()  # Also closes an unassigned release gate after a setup error.

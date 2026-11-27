@@ -62,7 +62,10 @@ def test_a_hung_case_fails_with_its_name_and_stack(tmp_path: Path, phase: str) -
 
 
 @pytest.mark.parametrize("exit_mode", ["timeout", "success", "interrupt", "terminate"])
-def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) -> None:
+@pytest.mark.parametrize("detached", [False, True])
+def test_all_exit_modes_close_owned_descendants(
+    tmp_path: Path, exit_mode: str, detached: bool
+) -> None:
     marker = tmp_path / "owned-port"
     listener = textwrap.dedent("""
         import socket, sys, time
@@ -76,7 +79,13 @@ def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) 
     launcher = textwrap.dedent("""
         import subprocess, sys, time
         from pathlib import Path
-        subprocess.Popen((sys.executable, '-c', sys.argv[1], sys.argv[2]))
+        detached = sys.argv[4] == 'detached'
+        options = {}
+        if detached and sys.platform == 'linux':
+            options['start_new_session'] = True
+        if detached and sys.platform == 'win32':
+            options['creationflags'] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen((sys.executable, '-c', sys.argv[1], sys.argv[2]), **options)
         deadline = time.monotonic() + 5
         while not Path(sys.argv[2]).is_file() and time.monotonic() < deadline:
             time.sleep(.02)
@@ -109,6 +118,7 @@ def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) 
             listener,
             str(marker),
             "exit" if exit_mode == "success" else "hang",
+            "detached" if detached else "inherited",
         ),
         ROOT,
         os.environ,
