@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 44 |
-| Partial | 37 |
+| Passed | 45 |
+| Partial | 36 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -127,6 +127,8 @@ Daily Gallery can now start at the selected dated window without paging from the
 
 Daily Gallery now appends to the artwork already on screen and distinguishes the eligible totals, Civitai exclusions, pending tag checks and saved volume preference. The pinned v3 browser replay and built v4 browser agreed on the order of forty named creators and the 50-work exclusion. In v4 a held page failed without losing any cards. The explicit retry preserved order even after a reaction changed. A failed cover variant used the authorized original and a completed tag check did not reorder or widen the reading ticket. Desktop and tablet captures, legacy comparisons, and the prior strict shell images are under `artifacts/foundation/gallery-continuation`. See [ADR-0029](../decisions/ADR-0029-pinned-gallery-reading-order.md).
 
+The built Daily Gallery and Time Machine now restore the current tab's reading position after switching apps or reloading. Desktop and tablet replays reopened three Daily pages, the Time Machine walk, and 26 locally saved works for one creator at their prior position. A changed ranking returned to the top, a different owner could not reopen the prior selection, and no restore wrote viewing history or requested provider data. Captures are in `artifacts/foundation/reading-position`. The pinned v3 replay separately verifies per-tab scrolling with its own fixture corpus. See [ADR-0030](../decisions/ADR-0030-authorized-reading-position.md).
+
 ## Continuation point
 
-Finish D15's cross-tab and reload restoration without falsely recording viewing history. Reconstruct only freshly authorized Daily pages before returning to a previously loaded position. Preserve a Time Machine walk or creator-history location only while the same authorized content is present. A changed view, date, policy or creator must not replay the old offset. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.
+Continue D13 and S09 with v3 encounter timing and unseen-first ordering. Keep an active reading session pinned while a new encounter is saved. Verify the difference between artwork and creator seen state, forward and backward movement, pending exit, stale account, and date scope. Then finish D09, D10 and S01's saved filter preferences without widening package authority. P7 and the broader P8 migration remain open. Hosted Supabase remains deferred.

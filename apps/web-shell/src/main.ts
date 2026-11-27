@@ -3,6 +3,7 @@ import { createDataPanel } from "./data";
 import { createAppPanel } from "./apps";
 import { RequestError } from "./request-error";
 import { clearGallerySelections } from "./gallery-session";
+import { beginReadingSession } from "./reading-session";
 import {
   accountContentSummary,
   type AccountContentStatus,
@@ -359,6 +360,7 @@ const retrySeconds = [36, 66, 126, 306, 906];
 type Bootstrap = {
   authenticated: boolean;
   identityConfigured: boolean;
+  readingScope?: string;
   cloud: string;
   blocked: string;
   account?: { name: string | null; avatar: boolean } | null;
@@ -401,7 +403,8 @@ function retryAvailability(previous: Bootstrap, attempt = 0): void {
       const current = await request<Bootstrap>("/api/bootstrap");
       if (
         current.authenticated !== previous.authenticated ||
-        current.blocked !== previous.blocked
+        current.blocked !== previous.blocked ||
+        current.readingScope !== previous.readingScope
       ) {
         location.reload();
         return;
@@ -462,6 +465,7 @@ async function logout(source: HTMLButtonElement): Promise<void> {
       signal: AbortSignal.timeout(12_000),
     });
     if (!result.ok) throw new Error("Sign-out failed.");
+    beginReadingSession();
     clearGallerySelections();
     sessionStorage.removeItem("discovery-page");
     location.replace("/");
@@ -488,7 +492,12 @@ async function boot(): Promise<void> {
   }
   try {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
+    beginReadingSession(
+      bootstrap.authenticated ? bootstrap.readingScope : undefined,
+      bootstrap.authenticated,
+    );
     if (bootstrap.authenticated === true) {
+      history.scrollRestoration = "manual";
       account.hidden = false;
       element("account-name").textContent =
         bootstrap.account?.name ?? "Local account";

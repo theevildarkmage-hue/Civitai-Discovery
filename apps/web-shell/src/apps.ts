@@ -35,6 +35,11 @@ import {
 } from "./gallery";
 import { renderHistory, type HistoryCard } from "./history";
 import {
+  readGalleryPosition,
+  readHistoryPosition,
+  rememberReading,
+} from "./reading-session";
+import {
   accountActions,
   followArtworkCreator,
   reactToArtwork,
@@ -181,22 +186,25 @@ export function createAppPanel(
   const installNote = document.getElementById("app-install-note")!;
   const feedback = document.getElementById("app-feedback")!;
   let generation = 0;
-  const galleryPositions = new Map<string, GalleryPosition>();
-  const historySelections = new Map<string, number>();
-  const historyDisposers = new Set<() => void>();
-  function retireHistory() {
-    for (const dispose of historyDisposers) dispose();
-    historyDisposers.clear();
+  const histories = new Map<string, ReturnType<typeof renderHistory>>();
+  function saveHistory(retire = true) {
+    for (const [key, view] of histories) {
+      rememberReading(key, view.capture());
+      if (retire) view.dispose();
+    }
+    if (retire) histories.clear();
   }
   let captureGallery:
     { id: string; position: () => GalleryPosition | undefined } | undefined;
-  function saveGallery() {
+  function saveGallery(retire = true) {
     if (!captureGallery) return;
-    const position = captureGallery.position();
-    if (position) galleryPositions.set(captureGallery.id, position);
-    else galleryPositions.delete(captureGallery.id);
-    captureGallery = undefined;
+    rememberReading(`gallery:${captureGallery.id}`, captureGallery.position());
+    if (retire) captureGallery = undefined;
   }
+  window.addEventListener("pagehide", () => {
+    saveGallery(false);
+    saveHistory(false);
+  });
   async function refreshRegistry(): Promise<void> {
     const status = await request<Registry>("/api/apps");
     if (document.getElementById("apps")?.hidden || !surface.hidden) {
@@ -403,7 +411,7 @@ export function createAppPanel(
 
   async function load(): Promise<void> {
     saveGallery();
-    retireHistory();
+    saveHistory();
     const current = ++generation;
     active();
     list.hidden = false;
@@ -489,7 +497,7 @@ export function createAppPanel(
 
   async function open(id: string): Promise<void> {
     saveGallery();
-    retireHistory();
+    saveHistory();
     const current = ++generation;
     try {
       const state = await request<Screen>(
@@ -568,7 +576,9 @@ export function createAppPanel(
                 true,
                 (state, stats) => update(artwork, state, stats),
               ),
-            remembersPosition ? galleryPositions.get(id) : undefined,
+            remembersPosition
+              ? readGalleryPosition(`gallery:${id}`)
+              : undefined,
             block.collection_actions === true,
             block.hide_artist === true ? onContentChanged : undefined,
             block.social_actions
@@ -649,8 +659,9 @@ export function createAppPanel(
               : undefined,
           );
         } else if (block.kind === "history") {
-          const key = `${id}:${index}`;
-          historyDisposers.add(
+          const key = `history:${id}:${index}`;
+          histories.set(
+            key,
             renderHistory(
               section,
               id,
@@ -686,13 +697,7 @@ export function createAppPanel(
                       desired,
                     )
                 : undefined,
-              {
-                creator: historySelections.get(key),
-                update: (creator) => {
-                  if (creator === undefined) historySelections.delete(key);
-                  else historySelections.set(key, creator);
-                },
-              },
+              readHistoryPosition(key),
             ),
           );
         } else if (block.kind === "archive") {
@@ -749,8 +754,6 @@ export function createAppPanel(
     .getElementById("app-detail-close")!
     .addEventListener("click", () => details.close());
   window.addEventListener("discovery-content-change", () => {
-    galleryPositions.clear();
-    captureGallery = undefined;
     if (details.open) details.close();
   });
   details.addEventListener("close", () => {
@@ -770,13 +773,16 @@ export function createAppPanel(
     open,
     leave: () => {
       saveGallery();
-      retireHistory();
+      saveHistory();
       ++generation;
       surface.replaceChildren();
       surface.hidden = true;
       if (details.open) details.close();
     },
     refresh: refreshRegistry,
-    capture: saveGallery,
+    capture: () => {
+      saveGallery();
+      saveHistory();
+    },
   };
 }

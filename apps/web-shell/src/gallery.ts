@@ -40,6 +40,13 @@ import {
 import { cardMenu } from "./card-menu";
 import { readGallerySelection, saveGallerySelection } from "./gallery-session";
 import { RequestError } from "./request-error";
+import {
+  captureViewport,
+  layoutKey,
+  restoreViewport,
+  sameViewport,
+  type ViewportPosition,
+} from "../../../packages/sdk/src/viewport-position";
 
 export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
@@ -119,9 +126,10 @@ export type GalleryPosition = {
   view: View;
   window: GalleryWindow;
   offset: number;
-  snapshot?: string;
+  leading: string;
   representatives: string;
-  scroll: number;
+  pages: number;
+  viewport: ViewportPosition;
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -210,7 +218,7 @@ export function renderGallery(
       ? position
       : undefined;
   if (resume) viewChoice.value = resume.view;
-  let painted: Omit<GalleryPosition, "scroll"> | undefined;
+  let painted: Omit<GalleryPosition, "viewport"> | undefined;
   let markReadingCounts: (() => void) | undefined;
   viewLabel.append(viewChoice);
   if (views.length) controls.append(viewLabel);
@@ -558,7 +566,7 @@ export function renderGallery(
   const refreshForPolicy = () => {
     if (section.isConnected && !section.closest("[hidden]")) {
       calendar.clearCoverage();
-      const last = painted && { ...painted, scroll: window.scrollY };
+      const last = painted && { ...painted, viewport: captureViewport() };
       void load(
         last?.window.day ?? date.value,
         last?.window.segment ?? segment.value,
@@ -710,7 +718,7 @@ export function renderGallery(
     results.setAttribute("aria-busy", "true");
     results.replaceChildren();
     if (restore && results.style.minBlockSize)
-      window.scrollTo({ top: restore.scroll, behavior: "instant" });
+      window.scrollTo({ top: restore.viewport.scroll, behavior: "instant" });
     const params = new URLSearchParams({
       app_id: app,
       segment: period,
@@ -735,11 +743,94 @@ export function renderGallery(
         selectedModels: data.selectedModels,
         mediaFilter: data.mediaFilter,
       };
-      const representatives = data.cards.map((card) => card.id).join(",");
+      const leading = layoutKey(data.cards.map((card) => card.id));
       const activeSnapshot =
         (isRecommendation(view)
           ? data.recommendation?.generation
           : data.personal?.generation) ?? undefined;
+      async function readPage(
+        at: number,
+        signal: AbortSignal,
+      ): Promise<GalleryPage> {
+        const query = new URLSearchParams({ app_id: app, offset: String(at) });
+        appendGalleryWindow(query, selected);
+        if (view !== "popular") query.set("view", view);
+        if (data.pageOrder) query.set("page_order", data.pageOrder);
+        if (activeSnapshot) query.set("generation", activeSnapshot);
+        const page = await request<GalleryPage>(
+          `/api/app-gallery?${query}`,
+          undefined,
+          { signal },
+        );
+        if (
+          signal.aborted ||
+          current !== generation ||
+          !section.isConnected ||
+          section.closest("[hidden]") ||
+          page.offset !== at ||
+          page.day !== data.day ||
+          page.segment !== data.segment ||
+          page.pageSize !== data.pageSize ||
+          page.mediaFilter !== selected.mediaFilter ||
+          page.selectedModels.join("\n") !==
+            selected.selectedModels.join("\n") ||
+          page.pageOrder !== data.pageOrder
+        )
+          throw new RequestError(
+            "The gallery changed. Start again on page one.",
+            "gallery-outdated",
+          );
+        return page;
+      }
+
+      const nearSame = Boolean(
+        restore &&
+        restore.offset === data.offset &&
+        restore.view === view &&
+        restore.leading === leading &&
+        restore.window.day === data.day &&
+        restore.window.segment === data.segment &&
+        restore.window.mediaFilter === data.mediaFilter &&
+        restore.window.selectedModels.join("\n") ===
+          data.selectedModels.join("\n") &&
+        sameViewport(restore.viewport),
+      );
+      const replay: GalleryPage[] = [data];
+      const representativeIds = data.cards.map((card) => card.id);
+      let unchanged = false;
+      if (restore && nearSame && data.cards.length) {
+        const controller = new AbortController();
+        restoringSelection = controller;
+        const budget = window.setTimeout(() => controller.abort(), 4_000);
+        try {
+          while (
+            replay.length < restore.pages &&
+            replay.at(-1)?.hasNext &&
+            (data.pageOrder || activeSnapshot)
+          ) {
+            const page = await readPage(
+              data.offset + replay.length * data.pageSize,
+              controller.signal,
+            );
+            replay.push(page);
+            representativeIds.push(...page.cards.map((card) => card.id));
+          }
+          unchanged =
+            replay.length === restore.pages &&
+            layoutKey(representativeIds) === restore.representatives;
+        } catch {
+          // An expired projection or exhausted time budget returns to the fresh first page.
+        } finally {
+          window.clearTimeout(budget);
+          if (restoringSelection === controller) restoringSelection = undefined;
+        }
+        if (current !== generation || !section.isConnected) return;
+        if (!unchanged) {
+          replay.length = 1;
+          representativeIds.length = data.cards.length;
+        }
+      }
+      const displayedPage = replay.at(-1) ?? data;
       updateModels(data.selectedModels, data.models);
       activeWindow = selected;
       lastCoverage = data.coverage;
@@ -927,16 +1018,20 @@ export function renderGallery(
         return { sources, unseen, lookup };
       }
 
-      const { sources, unseen, lookup } = mount(data.cards);
+      const { sources, unseen, lookup } = mount(
+        replay.flatMap((page) => page.cards),
+      );
       if (data.cards.length) results.append(cards);
       updateCount();
-      painted = {
-        view,
-        window: selected,
-        offset: data.offset,
-        snapshot: activeSnapshot,
-        representatives,
-      };
+      if (data.cards.length)
+        painted = {
+          view,
+          window: selected,
+          offset: data.offset,
+          leading,
+          representatives: layoutKey(representativeIds),
+          pages: replay.length,
+        };
       if (sources.size || decorations)
         clearCovers = watchArtworkCovers(section, sources, originalCover);
       function decorate(recent: typeof lookup) {
@@ -966,7 +1061,7 @@ export function renderGallery(
       }
       const pages = element("div");
       pages.className = "actions";
-      let next = data.offset + data.pageSize;
+      let next = displayedPage.offset + data.pageSize;
       function pageButton(title: string, jump: () => number) {
         const button = element("button", title);
         button.type = "button";
@@ -991,44 +1086,20 @@ export function renderGallery(
         pageButton("Previous page", () =>
           Math.max(0, data.offset - data.pageSize),
         );
-      const jumpAhead = data.hasNext
+      const jumpAhead = displayedPage.hasNext
         ? pageButton("Next page", () => next)
         : undefined;
       if (pages.children.length) results.append(pages);
-      if (data.hasNext && (data.pageOrder || activeSnapshot)) {
+      if (displayedPage.hasNext && (data.pageOrder || activeSnapshot)) {
         stopAppending = appendOnApproach(
           results,
           async (signal) => {
-            const query = new URLSearchParams({
-              app_id: app,
-              offset: String(next),
-            });
-            appendGalleryWindow(query, selected);
-            if (view !== "popular") query.set("view", view);
-            if (data.pageOrder) query.set("page_order", data.pageOrder);
-            if (activeSnapshot) query.set("generation", activeSnapshot);
-            const page = await request<GalleryPage>(
-              `/api/app-gallery?${query}`,
-              undefined,
-              { signal },
-            );
-            if (
-              signal.aborted ||
-              current !== generation ||
-              !section.isConnected ||
-              section.closest("[hidden]") ||
-              page.offset !== next ||
-              page.day !== data.day ||
-              page.segment !== data.segment ||
-              page.mediaFilter !== selected.mediaFilter ||
-              page.selectedModels.join("\n") !==
-                selected.selectedModels.join("\n") ||
-              page.pageOrder !== data.pageOrder
-            )
-              throw new RequestError(
-                "The gallery changed. Start again on page one.",
-                "gallery-outdated",
-              );
+            const page = await readPage(next, signal);
+            representativeIds.push(...page.cards.map((card) => card.id));
+            if (painted) {
+              painted.pages++;
+              painted.representatives = layoutKey(representativeIds);
+            }
             const batch = mount(page.cards);
             next += page.pageSize;
             if (jumpAhead && !page.hasNext) jumpAhead.remove();
@@ -1067,27 +1138,13 @@ export function renderGallery(
               : undefined,
         );
       }
-      if (restore) {
-        // A saved pixel offset is only meaningful against the freshly approved order.
-        const unchanged =
-          representatives === restore.representatives &&
-          data.day === restore.window.day &&
-          data.segment === restore.window.segment &&
-          data.mediaFilter === restore.window.mediaFilter &&
-          data.selectedModels.join("\n") ===
-            restore.window.selectedModels.join("\n") &&
-          activeSnapshot === restore.snapshot;
-        window.scrollTo({
-          top: unchanged ? restore.scroll : 0,
-          behavior: "instant",
-        });
-      } else if (
-        previousWindow &&
-        (selected.day !== previousWindow.day ||
-          selected.segment !== previousWindow.segment)
-      ) {
-        window.scrollTo({ top: 0, behavior: "instant" });
-      }
+      if (restore) restoreViewport(restore.viewport, unchanged);
+      else if (
+        !previousWindow ||
+        selected.day !== previousWindow.day ||
+        selected.segment !== previousWindow.segment
+      )
+        restoreViewport(undefined, false);
     } catch {
       if (current !== generation || !section.isConnected) return;
       status.textContent = "The gallery could not be loaded.";
@@ -1136,7 +1193,7 @@ export function renderGallery(
         resume.window.day,
         resume.window.segment,
         resume.offset,
-        resume.snapshot,
+        undefined,
         resume.window.selectedModels,
         resume,
       );
@@ -1180,6 +1237,6 @@ export function renderGallery(
   });
   return () =>
     section.isConnected && painted
-      ? { ...painted, scroll: window.scrollY }
+      ? { ...painted, viewport: captureViewport() }
       : undefined;
 }

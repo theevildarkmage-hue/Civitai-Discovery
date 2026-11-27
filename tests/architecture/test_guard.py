@@ -144,6 +144,19 @@ def test_archive_integrity_controls_are_brokered_only_by_the_trusted_shell() -> 
     assert "archiveIntegrity(" in shell and shell.count("/api/data/integrity") == 2
 
 
+def test_reading_position_is_shared_without_authorizing_a_read() -> None:
+    path = "packages/sdk/src/viewport-position.ts"
+    shared = (ROOT / path).read_text(encoding="utf-8")
+    assert "/api/" not in shared and "sessionStorage" not in shared
+    assert examine(path, shared, []) == []
+    for name in ("gallery.ts", "history.ts"):
+        host = (ROOT / "apps/web-shell/src" / name).read_text(encoding="utf-8")
+        assert "captureViewport()" in host and "restoreViewport(" in host
+        assert "layoutKey(" in host and "section.isConnected" in host
+    storage = (ROOT / "apps/web-shell/src/reading-session.ts").read_text(encoding="utf-8")
+    assert "sessionStorage" in storage and "localStorage" not in storage
+
+
 def test_every_requirement_has_exactly_one_primary_layer() -> None:
     boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
     approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)

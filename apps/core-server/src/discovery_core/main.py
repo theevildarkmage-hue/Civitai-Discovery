@@ -1,6 +1,7 @@
 """Trusted local server composition and command-line entry point."""
 
 import argparse
+import hashlib
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable
@@ -336,6 +337,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             "blocked": current.blocked,
         }
         if current.authenticated and current.owner_id is not None:
+            # Browser-local preference namespace, not an authentication capability.
+            result["readingScope"] = hashlib.blake2s(
+                str(current.owner_id).encode(), person=b"CAD4read", digest_size=16
+            ).hexdigest()
             result["account"] = {
                 "name": current.owner_name,
                 "avatar": services.account_avatar is not None,

@@ -209,6 +209,8 @@ Create docs/roadmap/phase-ledger.md with each phase status NOT_STARTED / IN_PROG
 
 For gallery paging, preserve a reader's active order through background evidence changes without treating the order as authorization. Replay the same named corpus in v3 and the built v4 browser and confirm that scope changes retire reads, transient failures do not remove loaded artwork, and the three distinct exclusion statuses are not combined into an unverified count. See ADR-0029 and parity row D08.
 
+For scroll restoration, reopen the same local module scope under current authorization and compare the fresh ordered content and viewport before applying a saved position. Verify Daily Gallery, the Time Machine walk and a single creator's history across a tab switch and reload. Confirm that restoring, changing scope or changing accounts cannot write a false viewing event. See ADR-0030 and parity row D15.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

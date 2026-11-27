@@ -10,6 +10,13 @@ import { viewingPreference } from "../../../packages/sdk/src/viewing-observer";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
 import { mountHistoryCards, type HistoryCard } from "./history-cards";
 import { RequestError } from "./request-error";
+import {
+  captureViewport,
+  layoutKey,
+  restoreViewport,
+  sameViewport,
+  type ViewportPosition,
+} from "../../../packages/sdk/src/viewport-position";
 
 export type { HistoryCard } from "./history-cards";
 
@@ -58,6 +65,14 @@ type CreatorSuggestion = {
   complete: boolean;
 };
 
+export type HistoryPosition = {
+  creator?: number;
+  offset: number;
+  after: (number | null)[];
+  representatives: string;
+  viewport: ViewportPosition;
+};
+
 const MAX_CONTINUED_CARDS = 48;
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -88,8 +103,8 @@ export function renderHistory(
   actions: CardMenuCapabilities,
   react?: ArtworkReactionAction,
   follow?: CreatorFollowAction,
-  selection?: { creator?: number; update: (creator?: number) => void },
-): () => void {
+  position?: HistoryPosition,
+) {
   const menu = cardMenu(
     app,
     (query) => query.set("surface", "history"),
@@ -131,12 +146,14 @@ export function renderHistory(
         cards: HistoryCard[];
         after?: number;
         append: boolean;
+        windowOffset: number;
+        chain: (number | null)[];
       }
     | undefined;
   let stopContinuation: (() => void) | undefined;
   let read: AbortController | undefined;
   let live = true;
-  let activeCreator = selection?.creator;
+  let activeCreator = position?.creator;
   const endpoint = `/api/app-history?app_id=${encodeURIComponent(app)}`;
 
   function historyPath(creator?: number, after?: number): string {
@@ -155,9 +172,11 @@ export function renderHistory(
   }
 
   function selectCreator(creator?: number) {
-    if (creator !== activeCreator) release();
+    if (creator !== activeCreator) {
+      release();
+      restoreViewport(undefined, false);
+    }
     activeCreator = creator;
-    selection?.update(creator);
   }
 
   const searchChoices = mountSuggestionList(
@@ -194,6 +213,7 @@ export function renderHistory(
     command?: HistoryCommand,
     after?: number,
     append = false,
+    restore?: HistoryPosition,
   ): Promise<void> {
     if (!live) return;
     const generation = ++current;
@@ -211,12 +231,57 @@ export function renderHistory(
         action.disabled = true;
     }
     try {
-      const page = await request<HistoryPage>(
+      let page = await request<HistoryPage>(
         `${path}&offset=${offset}`,
         command,
         { signal: controller?.signal },
       );
       if (!live || generation !== current || !section.isConnected) return;
+      let chain = creator === undefined ? [] : [after ?? null];
+      let thisPageCards = page.cards;
+      let matched = false;
+      if (restore && controller) {
+        if (
+          sameViewport(restore.viewport) &&
+          page.personal.state !== "missing"
+        ) {
+          for (const cursor of restore.after.slice(1)) {
+            if (cursor === null || page.nextAfter !== cursor) break;
+            const continuation = await request<HistoryPage>(
+              `${historyPath(creator, cursor)}&offset=0`,
+              undefined,
+              { signal: controller.signal },
+            );
+            if (!live || generation !== current || !section.isConnected) return;
+            if (
+              continuation.projection !== page.projection ||
+              continuation.name !== page.name
+            )
+              break;
+            chain.push(cursor);
+            thisPageCards = [...thisPageCards, ...continuation.cards];
+            if (thisPageCards.length > MAX_CONTINUED_CARDS) break;
+            page = continuation;
+          }
+          matched =
+            chain.length === restore.after.length &&
+            thisPageCards.length <= MAX_CONTINUED_CARDS &&
+            layoutKey(thisPageCards.map((work) => work.id)) ===
+              restore.representatives;
+        }
+        if (
+          !matched &&
+          (offset > 0 || after !== undefined || chain.length > 1)
+        ) {
+          restoreViewport(undefined, false);
+          await load();
+          return;
+        }
+        if (matched && creator !== undefined) {
+          after = chain.at(-1) ?? undefined;
+          append = chain.length > 1;
+        }
+      }
       tools.replaceChildren();
       controls.replaceChildren();
       searchArea.hidden = page.personal.state === "missing";
@@ -375,16 +440,27 @@ export function renderHistory(
               },
               decorations ? request : undefined,
             );
-          mounted = { key, renderer, cards: [], append: false };
+          mounted = {
+            key,
+            renderer,
+            cards: [],
+            append: false,
+            windowOffset: offset,
+            chain: [],
+          };
         }
         const previous = append && creator !== undefined ? mounted.cards : [];
         const known = new Set(previous.map((card) => card.id));
         mounted.cards = [
           ...previous,
-          ...page.cards.filter((card) => !known.has(card.id)),
+          ...thisPageCards.filter((card) => !known.has(card.id)),
         ].slice(0, MAX_CONTINUED_CARDS);
         mounted.after = after;
         mounted.append = append;
+        mounted.windowOffset = page.offset;
+        mounted.chain = append
+          ? [...new Set([...mounted.chain, ...chain])]
+          : chain;
         mounted.renderer.paint(mounted.cards, status);
         if (creator !== undefined) {
           if (after !== undefined)
@@ -444,6 +520,7 @@ export function renderHistory(
             );
         }
       }
+      if (restore) restoreViewport(restore.viewport, matched);
       if (page.running || page.personal.refreshing) {
         timer = window.setTimeout(() => {
           if (section.isConnected && !section.closest("[hidden]"))
@@ -495,7 +572,32 @@ export function renderHistory(
   queueMicrotask(() => {
     if (section.parentElement)
       observer.observe(section.parentElement, { childList: true });
-    void load();
+    const resume =
+      position && sameViewport(position.viewport) ? position : undefined;
+    if (!resume) restoreViewport(undefined, false);
+    void load(
+      resume?.offset ?? 0,
+      undefined,
+      resume?.after[0] ?? undefined,
+      false,
+      resume,
+    );
   });
-  return dispose;
+  function capture(): HistoryPosition | undefined {
+    if (!live || !section.isConnected || section.closest("[hidden]")) return;
+    if (!mounted?.cards.length) {
+      // If the user leaves while the authorized re-entry read is held, keep
+      // the previous selection to check again rather than silently opening the walk.
+      if (position && position.creator === activeCreator) return position;
+      if (activeCreator === undefined) return;
+    }
+    return {
+      creator: activeCreator,
+      offset: mounted?.windowOffset ?? 0,
+      after: mounted?.chain ?? [null],
+      representatives: layoutKey(mounted?.cards.map((card) => card.id) ?? []),
+      viewport: captureViewport(),
+    };
+  }
+  return { capture, dispose };
 }
