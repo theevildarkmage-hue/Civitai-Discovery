@@ -109,14 +109,29 @@ def test_failed_partial_refresh_keeps_the_complete_snapshot(tmp_path: Path, fail
     path = tmp_path / "personal-signals.json"
     wire = SocialGateway(credentials, httpx.MockTransport(upstream))
     store = SocialSnapshots(path, wire, clock=lambda: now[0])
+
+    def saved_projection(service: SocialSnapshots) -> tuple[list[tuple[object, ...]], ...]:
+        with service.scan.connect() as db:
+            return (
+                db.execute("SELECT * FROM reaction_publication ORDER BY slot").fetchall(),
+                db.execute("SELECT * FROM reaction_follow ORDER BY generation,creator").fetchall(),
+                db.execute("SELECT * FROM reaction_creator ORDER BY generation,creator").fetchall(),
+                db.execute(
+                    "SELECT * FROM reaction_positive_alias ORDER BY generation,name_key"
+                ).fetchall(),
+            )
+
     with store.running():
         store.begin(OWNER, lambda: True)
         assert store.worker
         store.worker.join(timeout=4)
         first, status = store.read(OWNER)
         assert first is not None and status["state"] == "ready"
-        saved = path.read_bytes()
-        assert b"synthetic-civitai-grant" not in saved
+        saved = saved_projection(store)
+        assert all(saved)
+        assert not path.exists()
+        for file in tmp_path.glob("*.sqlite3*"):
+            assert credentials()[1].encode() not in file.read_bytes()
         attempts[0] += 1
         now[0] += STALE_AFTER + 1
         store.begin(OWNER, lambda: True)
@@ -124,7 +139,9 @@ def test_failed_partial_refresh_keeps_the_complete_snapshot(tmp_path: Path, fail
         store.worker.join(timeout=4)
         assert not store.worker.is_alive()
         persisted, status = store.read(OWNER)
-        assert persisted == first and path.read_bytes() == saved
+        assert persisted == first and saved_projection(store) == saved
+        for file in tmp_path.glob("*.sqlite3*"):
+            assert credentials()[1].encode() not in file.read_bytes()
         assert status["state"] == "stale" and status["failed"] is True
         assert status["retryAfter"] == (90 if failure == "rate-limit" else 15)
         other, other_status = store.read(OWNER + 1)
@@ -135,7 +152,11 @@ def test_failed_partial_refresh_keeps_the_complete_snapshot(tmp_path: Path, fail
             "retryAfter": 0,
             "generation": None,
         }
-    assert SocialSnapshots(path, wire).read(OWNER)[0] == first
+    reopened_store = SocialSnapshots(path, wire)
+    reopened, _ = reopened_store.read(OWNER)
+    assert reopened is not None and reopened.generation == first.generation
+    assert reopened.followed == first.followed and reopened.works == first.works
+    assert saved_projection(reopened_store) == saved
 
 
 def test_revoking_permission_stops_follow_up_provider_calls(tmp_path: Path) -> None:

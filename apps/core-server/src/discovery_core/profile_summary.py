@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from typing import TypedDict
 
-from .social_snapshots import SocialSnapshot
+from .social_snapshots import PublishedSocial, SocialProjection, SocialSnapshot
 
 WORTH_FOLLOWING = 10
 GALLERY_HEART = 5
@@ -25,22 +25,26 @@ class CreatorRow(TypedDict):
 
 
 def gallery_reaction_badges(
-    snapshot: SocialSnapshot, targets: tuple[tuple[int, str, int | None], ...]
+    snapshot: SocialProjection, targets: tuple[tuple[int, str, int | None], ...]
 ) -> dict[int, int]:
     # Legacy archives can lack creator IDs. Resolve only one unambiguous alias
     # from this owner's completed activity, never over a conflicting known ID.
     wanted = {name.casefold() for _, name, ident in targets if ident is None}
     aliases: dict[str, int | None] = {}
-    for ident, name in snapshot.creator_names.items():
-        key = name.casefold()
-        if key in wanted:
-            aliases[key] = None if key in aliases else ident
+    if isinstance(snapshot, PublishedSocial):
+        if wanted:
+            aliases.update(snapshot.scan.display_aliases(snapshot.receipt, tuple(wanted)))
+    else:
+        for ident, name in snapshot.creator_names.items():
+            key = name.casefold()
+            if key in wanted:
+                aliases[key] = None if key in aliases else ident
     result = {}
     for artwork, name, observed_id in targets:
         creator = observed_id if observed_id is not None else aliases.get(name.casefold())
         if creator is None or creator == snapshot.owner or creator in snapshot.followed:
             continue
-        count = snapshot.reaction_counts.get(creator, 0)
+        count = snapshot.creator_reactions(creator)
         if count >= GALLERY_HEART:
             result[artwork] = count
     return result
@@ -92,24 +96,60 @@ def worth_creators(snap: SocialSnapshot, eligible: Callable[[int, str], bool]) -
     )
 
 
+def worth_overview(
+    snap: SocialProjection, eligible: Callable[[int, str], bool]
+) -> tuple[list[CreatorRow], int]:
+    if isinstance(snap, SocialSnapshot):
+        rows = worth_creators(snap, eligible)
+        return rows[:MAX_CREATORS], len(rows)
+    return published_rows(snap, eligible, worth=True)
+
+
+def published_rows(
+    snap: PublishedSocial, eligible: Callable[[int, str], bool], *, worth: bool = False
+) -> tuple[list[CreatorRow], int]:
+    top: list[CreatorRow] = []
+    count = 0
+    stream = snap.scan.ordered_creators(
+        snap.receipt, min_positive=WORTH_FOLLOWING if worth else None
+    )
+    try:
+        for ident, name, works, following in stream:
+            if not eligible(ident, name):
+                continue
+            count += 1
+            if len(top) < MAX_CREATORS:
+                top.append({"id": ident, "name": name, "images": works, "following": following})
+            if not worth and len(top) == MAX_CREATORS:
+                break
+    finally:
+        stream.close()
+    return top, count
+
+
 def profile_summary(
-    snap: SocialSnapshot | None, eligible: Callable[[int, str], bool] = lambda *_: True
+    snap: SocialProjection | None, eligible: Callable[[int, str], bool] = lambda *_: True
 ) -> dict[str, object]:
     if snap is None:
         return {"available": False}
-    daily_counts = snap.activity_creator_counts or snap.reaction_counts
-    rows = creator_rows(snap, daily_counts, eligible)
-    worth = worth_creators(snap, eligible)
+    if isinstance(snap, PublishedSocial):
+        rows, _ = published_rows(snap, eligible)
+        reacted_creators = snap.receipt.creators
+    else:
+        daily_counts = snap.activity_creator_counts or snap.reaction_counts
+        rows = creator_rows(snap, daily_counts, eligible)[:MAX_CREATORS]
+        reacted_creators = len(snap.activity_creator_counts or snap.reacted)
+    worth, worth_count = worth_overview(snap, eligible)
     return {
         "available": True,
         "completed": snap.completed,
         "reactedWorks": snap.works,
         "followedCreators": len(snap.followed),
-        "reactedCreators": len(snap.activity_creator_counts or snap.reacted),
+        "reactedCreators": reacted_creators,
         "reactionMix": reaction_mix(snap.reactions),
-        "topCreators": rows[:MAX_CREATORS],
-        "worthFollowing": worth[:MAX_CREATORS],
-        "worthFollowingCount": len(worth),
+        "topCreators": rows,
+        "worthFollowing": worth,
+        "worthFollowingCount": worth_count,
         "worthFollowingThreshold": WORTH_FOLLOWING,
         "previousImport": snap.works > 0 and not snap.reactions,
     }

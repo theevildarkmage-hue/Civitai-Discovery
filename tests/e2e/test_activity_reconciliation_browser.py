@@ -154,7 +154,9 @@ def test_scheduled_profile_reconciles_complete_activity_but_not_an_outage(
         expect(page.locator(".profile-metrics dd").first).to_have_text("3")
         first, _ = social.read(OWNER)
         assert first is not None and first.reactions == {"Dislike": 1, "Laugh": 1, "Like": 1}
-        assert first.reacted == {602, 603} and first.followed == {501}
+        creators = tuple((ident, "fixture") for ident in range(601, 605))
+        assert first.affinities(creators) == {(602, "fixture"): 1, (603, "fixture"): 1}
+        assert first.followed == {501}
         assert requests == [(0, None), (0, 73)]
         page.screenshot(path=shots / f"first-{width}.png", full_page=True)
 
@@ -185,7 +187,8 @@ def test_scheduled_profile_reconciles_complete_activity_but_not_an_outage(
         latest, _ = social.read(OWNER)
         assert latest is not None and latest.generation != first.generation
         assert latest.reactions == {"Heart": 1, "Dislike": 1}
-        assert latest.reacted == {604} and latest.followed == {502, 503}
+        assert latest.affinities(creators) == {(604, "fixture"): 1}
+        assert latest.followed == {502, 503}
         assert social.read(OWNER + 1)[0] is None and not errors
         page.screenshot(path=shots / f"reconciled-{width}.png", full_page=True)
         browser.close()

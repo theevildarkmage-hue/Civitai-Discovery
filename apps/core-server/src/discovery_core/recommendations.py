@@ -40,7 +40,7 @@ from .social_gateway import (
     SocialError,
     SocialGateway,
 )
-from .social_snapshots import SocialSnapshot
+from .social_snapshots import SocialProjection
 from .upload_history_job import collect_upload_history
 
 if TYPE_CHECKING:
@@ -492,7 +492,7 @@ def prepare_candidates(
     context: Context,
     counts: FollowerCounts,
     scope: Scope,
-    signals: SocialSnapshot,
+    signals: SocialProjection,
     owner_name: str | None,
     seen: frozenset[str],
     *,
@@ -577,6 +577,7 @@ def prepare_candidates(
         or any(item.artwork not in profiles for item in covers)
     )
     candidates = []
+    affinities = signals.affinities((cover.author, cover.key) for cover in covers)
     for cover in covers:
         names = features.get(cover.artwork, frozenset())
         taste_tags = tuple(
@@ -591,11 +592,7 @@ def prepare_candidates(
             if author is not None
             else owner_name is not None and owner_name.casefold() == cover.key
         )
-        affinity = (
-            signals.reaction_counts.get(author, int(author in signals.reacted))
-            if author is not None
-            else int(cover.key in signals.names)
-        )
+        affinity = affinities.get((author, cover.key), 0)
         candidates.append(
             Candidate(
                 cover.key,
@@ -654,7 +651,7 @@ class Recommendations:
     def begin(
         self,
         scope: Scope,
-        signals: SocialSnapshot,
+        signals: SocialProjection,
         owner_name: str | None,
         allowed: Callable[[], bool],
         seen: frozenset[str] = frozenset(),
@@ -694,7 +691,7 @@ class Recommendations:
     def prepare_preview(
         self,
         scope: Scope,
-        snapshot: SocialSnapshot,
+        snapshot: SocialProjection,
         owner_name: str | None,
         seen: frozenset[str],
     ) -> None:
@@ -712,6 +709,7 @@ class Recommendations:
         profiles = self.counts.lookup_many(scope.owner, ids)
         now = self.counts.clock()
         by_id = {row.artwork: row for row in covers}
+        affinities = snapshot.affinities((row.author, row.key) for row in covers)
         ordered = order_for_you(
             [
                 Candidate(
@@ -724,11 +722,7 @@ class Recommendations:
                     and (profile := profiles.get(ident)) is not None
                     and profile.fresh(now)
                     else None,
-                    reacted=snapshot.reaction_counts.get(
-                        row.author, int(row.author in snapshot.reacted)
-                    )
-                    if row.author is not None
-                    else int(row.key in snapshot.names),
+                    reacted=affinities.get((row.author, row.key), 0),
                     followed=row.author in snapshot.followed,
                     own=row.author == scope.owner
                     or (
@@ -792,7 +786,7 @@ class Recommendations:
     def _prepare(
         self,
         scope: Scope,
-        signals: SocialSnapshot,
+        signals: SocialProjection,
         owner_name: str | None,
         allowed: Callable[[], bool],
         seen: frozenset[str],

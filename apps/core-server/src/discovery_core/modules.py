@@ -47,11 +47,11 @@ from .profile_summary import (
     WORTH_FOLLOWING,
     gallery_reaction_badges,
     profile_summary,
-    worth_creators,
+    worth_overview,
 )
 from .recommendations import PlanView, RecommendationOutdated, Recommendations, Scope
 from .social_gateway import SocialError
-from .social_snapshots import SocialSnapshot, SocialSnapshots
+from .social_snapshots import SocialProjection, SocialSnapshots
 from .state import Recovery, SettingsStore, atomic_write
 from .time_machine import HistoryCreatorUnavailable
 from .time_machine_jobs import TimeMachineJobs
@@ -913,11 +913,11 @@ class ModuleRegistry:
                 or (action == "follow" and desired is None)
             ):
                 raise ModuleUnavailable("Follow action is unavailable.")
-            name = snap.creator_names.get(creator)
+            name = snap.creator_name(creator)
             if (
                 not name
                 or creator == owner
-                or snap.reaction_counts.get(creator, 0) < WORTH_FOLLOWING
+                or snap.creator_reactions(creator) < WORTH_FOLLOWING
                 or not is_visible(creator, name)
             ):
                 raise ModuleUnavailable("Follow action is unavailable.")
@@ -937,8 +937,8 @@ class ModuleRegistry:
                     and state["generation"] == personal["generation"]
                     and bool(
                         current
-                        and current.reaction_counts.get(creator, 0) >= WORTH_FOLLOWING
-                        and current.creator_names.get(creator) == name
+                        and current.creator_reactions(creator) >= WORTH_FOLLOWING
+                        and current.creator_name(creator) == name
                         and is_visible(creator, name, checked)
                     )
                 )
@@ -963,14 +963,12 @@ class ModuleRegistry:
             if updated is not None:
                 result["followedCreators"] = len(updated.followed)
                 controls, _ = self._audience(fresh())
-                result["worthFollowingCount"] = len(
-                    worth_creators(
-                        updated,
-                        lambda ident, name: (
-                            controls is None or controls.allows(0, ident, name, skip_tags=True)
-                        ),
-                    )
-                )
+                result["worthFollowingCount"] = worth_overview(
+                    updated,
+                    lambda ident, name: (
+                        controls is None or controls.allows(0, ident, name, skip_tags=True)
+                    ),
+                )[1]
         return result
 
     def gallery_media_preference(
@@ -1114,7 +1112,7 @@ class ModuleRegistry:
         viewer: SessionState,
         *,
         preparing: bool = False,
-    ) -> tuple[Recommendations, SocialSnapshots, SocialSnapshot, Scope]:
+    ) -> tuple[Recommendations, SocialSnapshots, SocialProjection, Scope]:
         gallery, _ = self._gallery_for(app)
         social = self._personal_for(app, view)
         service = self.recommendations
@@ -1251,15 +1249,20 @@ class ModuleRegistry:
             ) != len(ids)
             return frame
 
-        frame = gallery.popular(
-            window,
-            ratings,
-            offset,
-            media,
-            order,
-            retain_order=preserve_order,
-            viewed_creators=lambda day: self._seen_set(app, viewer, day),
-        )
+        try:
+            frame = gallery.popular(
+                window,
+                ratings,
+                offset,
+                media,
+                order,
+                retain_order=preserve_order,
+                viewed_creators=lambda day: self._seen_set(app, viewer, day),
+            )
+        except SocialError as error:
+            if str(error) != "snapshot-expired":
+                raise
+            raise GalleryOutdated("Personal signals changed.") from error
         cards = frame.pop("archiveOrder", None)
         if preserve_order and isinstance(cards, list) and cards:
             # Internal ordering never leaves core. Publish only the current page

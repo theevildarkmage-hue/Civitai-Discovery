@@ -7,9 +7,9 @@ from threading import Event
 import httpx
 import pytest
 from discovery_core import profile_scan
-from discovery_core.profile_import import CHECKPOINT_AGE, ProfileImport
+from discovery_core.profile_import import CHECKPOINT_AGE, ImportProgress, ProfileImport
 from discovery_core.profile_scan import ProfileScan
-from discovery_core.social_gateway import SocialError, SocialGateway
+from discovery_core.social_gateway import ReactionPage, SocialError, SocialGateway
 from social_fixture import envelope
 
 
@@ -74,7 +74,7 @@ def test_profile_scan_reopens_at_cursor_50000_and_reconciles_without_a_page_list
     assert done.generation == original.generation and done.complete
     assert done.works == 50_001 and done.pages == 501
     assert resumed.reaction_totals(done) == {"Dislike": 1, "Heart": 49_999, "Laugh": 1}
-    accepted = resumed.publish(done, 607)
+    accepted = resumed.publish(done, 607, frozenset({601}))
     assert resumed.published(42) == accepted
     assert resumed.published(17) is None
     assert accepted.reactions == {"Dislike": 1, "Heart": 49_999, "Laugh": 1}
@@ -84,7 +84,7 @@ def test_profile_scan_reopens_at_cursor_50000_and_reconciles_without_a_page_list
     assert resumed.published(42) == accepted
     slim = resumed.append(later, ([(1, 601, None, frozenset({"Like"}))], None), 609)
     with pytest.raises(SocialError, match="snapshot-shrank"):
-        resumed.publish(slim, 610)
+        resumed.publish(slim, 610, frozenset({601}))
     assert resumed.published(42) == accepted
     assert path.stat().st_size < 8 * 1024 * 1024
     with resumed.connect() as db:
@@ -153,7 +153,7 @@ def test_publication_replacement_is_atomic_and_cannot_be_read_through_an_old_rec
     scan = ProfileScan(ProfileImport(tmp_path / "profile.sqlite"))
     original = scan.begin(42, "approved", 100)
     original = scan.append(original, ([(1, 9, None, frozenset({"Heart"}))], None), 101)
-    old = scan.publish(original, 102)
+    old = scan.publish(original, 102, frozenset())
     current = scan.begin(42, "approved", 103)
     current = scan.append(current, ([(1, 9, None, frozenset({"Dislike"}))], None), 104)
     with scan.connect() as db:
@@ -162,12 +162,12 @@ def test_publication_replacement_is_atomic_and_cannot_be_read_through_an_old_rec
             "BEGIN SELECT RAISE(ABORT, 'fixture projection denied'); END"
         )
     with pytest.raises(sqlite3.IntegrityError, match="fixture projection denied"):
-        scan.publish(current, 105)
+        scan.publish(current, 105, frozenset())
     assert scan.published(42) == old
     assert scan.creator_counts(old, (9,)) == {9: (1, 1)}
     with scan.connect() as db:
         db.execute("DROP TRIGGER fixture_projection_failure")
-    new = scan.publish(current, 105)
+    new = scan.publish(current, 105, frozenset())
     assert scan.creator_counts(old, (9,)) == {}
     assert scan.creator_counts(new, (9,)) == {9: (1, 0)}
     scan.clear(17, forget=True)
@@ -225,7 +225,7 @@ def test_oversized_checkpoint_or_publication_payload_is_not_parsed(tmp_path: Pat
     newer = scan.begin(42, "approved", 101)
     assert newer.generation != prior.generation and newer.pages == 0
     newer = scan.append(newer, ([(1, 9, None, frozenset({"Heart"}))], None), 102)
-    scan.publish(newer, 103)
+    scan.publish(newer, 103, frozenset())
     with scan.connect() as db:
         db.execute("UPDATE reaction_publication SET reactions=?", ("[" * 2_000,))
     with pytest.raises(SocialError, match="snapshot-shape"):
@@ -250,7 +250,7 @@ def test_publication_picks_first_observed_creator_name_and_only_positive_aliases
         101,
     )
     state = scan.append(state, ([(800, 22, "Updated spelling", frozenset({"Dislike"}))], None), 102)
-    published = scan.publish(state, 103)
+    published = scan.publish(state, 103, frozenset())
     assert scan.creator_names(published, (22, 25, 999)) == {
         22: "Updated spelling",
         25: "No positive evidence",
@@ -265,3 +265,78 @@ def test_publication_picks_first_observed_creator_name_and_only_positive_aliases
             "No positive evidence",
         ),
     ) == {"strassemaker"}
+
+
+def test_follows_are_verified_and_published_with_reactions_in_one_generation(
+    tmp_path: Path,
+) -> None:
+    scan = ProfileScan(ProfileImport(tmp_path / "profile.sqlite"))
+    initial = scan.begin(42, "approved", 100)
+    initial = scan.append(initial, ([(1, 9, None, frozenset({"Like"}))], None), 101)
+    old = scan.publish(initial, 102, frozenset(range(88, 118)))
+    assert old.following_count == 30
+
+    refresh = scan.begin(42, "approved", 103)
+    refresh = scan.append(refresh, ([(1, 9, None, frozenset({"Heart"}))], None), 104)
+    calls: list[str] = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "civitai.red" and request.url.path.endswith(
+            "/user.getFollowingUsers"
+        )
+        assert request.headers["authorization"] == "Bearer fixture-profile-scan"
+        calls.append(request.method)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return envelope({"following": [{"id": item} for item in range(89, 118)] + [500]})
+
+    gateway = SocialGateway(lambda: (42, "fixture-profile-scan"), httpx.MockTransport(transport))
+    with pytest.raises(SocialError, match="provider-busy"):
+        gateway.following_snapshot(42, Event(), time.monotonic() + 2, lambda: True)
+    assert scan.published(42) == old and scan.followed(old) == set(range(88, 118))
+    with pytest.raises(SocialError, match="snapshot-shrank"):
+        scan.publish(refresh, 105, frozenset({100}))
+    assert scan.published(42) == old
+    followed = gateway.following_snapshot(42, Event(), time.monotonic() + 2, lambda: True)
+    published = scan.publish(refresh, 106, followed)
+    assert published.reactions == {"Heart": 1} and scan.followed(published) == followed
+    assert scan.followed(old) == set() and scan.published(17) is None
+    assert not scan.apply_confirmed_follow(42, old.generation, 600, True)
+    assert not scan.apply_confirmed_follow(17, published.generation, 600, True)
+    assert scan.apply_confirmed_follow(42, published.generation, 600, True)
+    assert scan.apply_confirmed_follow(42, published.generation, 600, True)
+    assert scan.apply_confirmed_follow(42, published.generation, 89, False)
+    assert scan.followed(published) == (followed - {89}) | {600}
+    renewed = scan.published(42)
+    assert renewed is not None and renewed.following_count == 30 and calls == ["GET", "GET"]
+
+
+def test_adopting_an_existing_page_journal_is_owner_bound_and_atomic(tmp_path: Path) -> None:
+    legacy = ProfileImport(tmp_path / "profile.sqlite")
+    original: ReactionPage = ([(1, 9, "Fixture", frozenset({"Heart"}))], 10)
+    updated: ReactionPage = ([(1, 9, "Fixture", frozenset({"Dislike"}))], 20)
+    legacy.append(42, ImportProgress(1, 1, 0), 101, original)
+    legacy.append(42, ImportProgress(2, 1, 0), 102, updated)
+    scan = ProfileScan(legacy)
+    absent = scan.begin(17, "their-scope", 103)
+    assert scan.adopt_legacy(absent, 103) == absent
+    current = scan.begin(42, "approved", 104)
+    with scan.connect() as db:
+        db.execute(
+            "CREATE TRIGGER fixture_conversion_failure BEFORE UPDATE ON reaction_scan_work "
+            "BEGIN SELECT RAISE(ABORT, 'conversion denied'); END"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="conversion denied"):
+        scan.adopt_legacy(current, 104)
+    assert scan.begin(42, "approved", 104) == current
+    with scan.connect() as db:
+        assert db.execute("SELECT count(*) FROM reaction_pages WHERE owner=42").fetchone() == (2,)
+        assert db.execute("SELECT count(*) FROM reaction_scan_work").fetchone() == (0,)
+        db.execute("DROP TRIGGER fixture_conversion_failure")
+    migrated = scan.adopt_legacy(current, 104)
+    assert migrated.cursor == 20 and migrated.pages == 2 and migrated.works == 1
+    assert migrated.saved == 102 and migrated.generation == current.generation
+    assert legacy.progress(42, 104) is None
+    assert scan.adopt_legacy(migrated, 105) == migrated
+    completed = scan.append(migrated, ([], None), 105)
+    assert scan.reaction_totals(completed) == {"Dislike": 1}

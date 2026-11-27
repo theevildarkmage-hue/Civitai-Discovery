@@ -3,16 +3,17 @@
 import sqlite3
 import threading
 import time
-import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .profile_import import ImportProgress, ProfileImport
-from .social_gateway import ReactionPage, SocialError, SocialGateway
+from .profile_import import ProfileImport
+from .profile_scan import ProfileScan, PublishedReactions
+from .social_gateway import SocialError, SocialGateway
 from .state import atomic_write
 
 MAX_SNAPSHOT = 4 * 1024 * 1024
@@ -50,11 +51,72 @@ class SocialSnapshot(BaseModel):
         max_length=50_000,
     )
 
+    def affinities(
+        self, targets: Iterable[tuple[int | None, str]]
+    ) -> dict[tuple[int | None, str], int]:
+        return {
+            (ident, key): value
+            for ident, key in targets
+            if (
+                value := self.reaction_counts.get(ident, int(ident in self.reacted))
+                if ident is not None
+                else int(key in self.names)
+            )
+        }
+
+    def creator_name(self, creator: int) -> str | None:
+        return self.creator_names.get(creator)
+
+    def creator_reactions(self, creator: int) -> int:
+        return self.reaction_counts.get(creator, 0)
+
+
+@dataclass(frozen=True)
+class PublishedSocial:
+    scan: ProfileScan
+    receipt: PublishedReactions
+    followed: frozenset[int]
+
+    @property
+    def owner(self) -> int:
+        return self.receipt.owner
+
+    @property
+    def generation(self) -> str:
+        return self.receipt.generation
+
+    @property
+    def completed(self) -> int:
+        return self.receipt.completed
+
+    @property
+    def works(self) -> int:
+        return self.receipt.works
+
+    @property
+    def reactions(self) -> dict[str, int]:
+        return self.receipt.reactions
+
+    def affinities(
+        self, targets: Iterable[tuple[int | None, str]]
+    ) -> dict[tuple[int | None, str], int]:
+        return self.scan.affinities(self.receipt, targets)
+
+    def creator_name(self, creator: int) -> str | None:
+        return self.scan.creator_names(self.receipt, (creator,)).get(creator)
+
+    def creator_reactions(self, creator: int) -> int:
+        return self.scan.creator_counts(self.receipt, (creator,)).get(creator, (0, 0))[1]
+
+
+SocialProjection = SocialSnapshot | PublishedSocial
+
 
 class SocialSnapshots:
     def __init__(self, path: Path, gateway: SocialGateway, clock: Callable[[], float] = time.time):
         self.path = path
         self.journal = ProfileImport(path.with_suffix(".profile-import.sqlite3"))
+        self.scan = ProfileScan(self.journal)
         self.gateway = gateway
         self.clock = clock
         self.lock = threading.Lock()
@@ -68,7 +130,7 @@ class SocialSnapshots:
         self.failed: int | None = None
         self.retry_at = 0.0
         self.retry_owner: int | None = None
-        self.current = self._read()
+        self.current: SocialProjection | None = self._read()
 
     def _read(self) -> SocialSnapshot | None:
         try:
@@ -82,11 +144,22 @@ class SocialSnapshots:
             pass
         return None
 
-    def read(self, owner: int) -> tuple[SocialSnapshot | None, dict[str, object]]:
+    def _selection(self, owner: int) -> SocialProjection | None:
+        current = self.current
+        if isinstance(current, PublishedSocial) and current.owner == owner:
+            return current
+        try:
+            if receipt := self.scan.published(owner):
+                restored = PublishedSocial(self.scan, receipt, self.scan.followed(receipt))
+                self.current = restored
+                return restored
+        except OSError, sqlite3.Error, SocialError:
+            pass
+        return current if current is not None and current.owner == owner else None
+
+    def read(self, owner: int) -> tuple[SocialProjection | None, dict[str, object]]:
         with self.lock:
-            snap = self.current
-            if snap is not None and snap.owner != owner:
-                snap = None
+            snap = self._selection(owner)
             now = int(self.clock())
             return snap, {
                 "state": "ready"
@@ -110,7 +183,8 @@ class SocialSnapshots:
                 and not self.job_cancel.is_set()
             )
             try:
-                progress = self.journal.progress(owner, int(self.clock()))
+                now = int(self.clock())
+                progress = self.scan.progress(owner, now) or self.journal.progress(owner, now)
             except OSError, sqlite3.Error, SocialError:
                 progress = None
             return {
@@ -158,7 +232,7 @@ class SocialSnapshots:
         self.job_cancel = cancel
         self.worker = threading.Thread(
             target=self._refresh,
-            args=(owner, allowed, cancel, profile is not None),
+            args=(owner, allowed, cancel, approval or "owned-local-social"),
             daemon=True,
             name="social-refresh",
         )
@@ -171,14 +245,19 @@ class SocialSnapshots:
             if self.stop.is_set() or self.in_progress is not None or now < self.retry_at:
                 return
             consent = self.journal.consent(owner, approval)
+            prior = self._selection(owner)
+            try:
+                pending = self.scan.progress(owner, now)
+            except OSError, sqlite3.Error, SocialError:
+                pending = None
             if (
                 consent is None
                 or now < consent.opted_at + OPT_IN_DELAY
                 or (consent.last_attempt and now < consent.last_attempt + ATTEMPT_COOLDOWN)
                 or (
-                    self.current is not None
-                    and self.current.owner == owner
-                    and now < self.current.completed + REFRESH_AGE
+                    prior is not None
+                    and not (pending and pending.pages)
+                    and now < prior.completed + REFRESH_AGE
                 )
             ):
                 return
@@ -229,14 +308,15 @@ class SocialSnapshots:
                 self.path.unlink(missing_ok=True)
                 self.current = None
             self.journal.clear(owner, forget=True)
+            self.scan.clear(owner, forget=True)
             if self.failed == owner:
                 self.failed = None
 
     def apply_confirmed_follow(
         self, owner: int, generation: str, creator: int, following: bool
-    ) -> SocialSnapshot | None:
+    ) -> SocialProjection | None:
         with self.lock:
-            current = self.current
+            current = self._selection(owner)
             if current is None or current.owner != owner or current.generation != generation:
                 return None
             if (creator in current.followed) == following:
@@ -246,8 +326,16 @@ class SocialSnapshots:
             members = current.followed | {creator} if following else current.followed - {creator}
             if len(members) > 50_000:
                 return None
-            updated = current.model_copy(update={"followed": members})
-            self._write(updated)
+            if isinstance(current, PublishedSocial):
+                if not self.scan.apply_confirmed_follow(owner, generation, creator, following):
+                    return None
+                accepted = self.scan.published(owner)
+                if accepted is None or accepted.generation != generation:
+                    return None
+                updated: SocialProjection = PublishedSocial(self.scan, accepted, frozenset(members))
+            else:
+                updated = current.model_copy(update={"followed": members})
+                self._write(updated)
             if self.in_progress == owner and len(self.follow_changes) < 2048:
                 self.follow_changes[creator] = following
             self.current = updated
@@ -266,64 +354,36 @@ class SocialSnapshots:
         owner: int,
         allowed: Callable[[], bool],
         cancel: threading.Event,
-        profile: bool,
+        approval: str,
     ) -> None:
         delay: float = MANUAL_COOLDOWN
+        deadline = time.monotonic() + 180
         try:
-            if not allowed():
+            if cancel.is_set() or not allowed():
                 raise SocialError("account-unavailable")
-            reaction_counts: dict[int, int] = {}
-            creator_names: dict[int, str] = {}
-            reactions: dict[str, int] = {}
-            activity_counts: dict[int, int] = {}
-
-            def capture(
-                names: dict[int, str], totals: dict[str, int], counts: dict[int, int]
-            ) -> None:
-                creator_names.update(names)
-                reactions.update(totals)
-                activity_counts.update(counts)
-
-            def checkpoint(ordinal: int, page: ReactionPage, works: int, follows: int) -> None:
-                with self.lock:
-                    if cancel.is_set():
-                        raise SocialError("account-unavailable")
-                    self.journal.append(
-                        owner, ImportProgress(ordinal, works, follows), int(self.clock()), page
-                    )
-
-            saved = []
-            if profile:
-                with self.lock:
-                    if cancel.is_set():
-                        return
-                    saved = self.journal.load(owner, int(self.clock()))
-            followed, reacted, names, works = self.gateway.collect(
-                owner,
-                cancel,
-                allowed,
-                reaction_counts.update,
-                capture,
-                saved=saved,
-                record_page=checkpoint if profile else None,
-            )
-            snap = SocialSnapshot(
-                owner=owner,
-                generation=uuid.uuid4().hex,
-                completed=int(self.clock()),
-                followed=followed,
-                reacted=reacted,
-                names=names,
-                works=works,
-                reaction_counts=reaction_counts,
-                creator_names=creator_names,
-                reactions=reactions,
-                activity_creator_counts=activity_counts,
-            )
-            if not allowed() or cancel.is_set():
+            followed = self.gateway.following_snapshot(owner, cancel, deadline, allowed)
+            credential = self.gateway.credential()
+            if cancel.is_set() or not allowed() or credential is None or credential[0] != owner:
                 raise SocialError("account-unavailable")
-            credentials = self.gateway.credential()
-            if credentials is None or credentials[0] != owner:
+            with self.lock:
+                if cancel.is_set():
+                    return
+                now = int(self.clock())
+                state = self.scan.adopt_legacy(self.scan.begin(owner, approval, now), now)
+                self.scan.note_follows(state, len(followed))
+            while not state.complete and time.monotonic() < deadline:
+                advanced = self.scan.fetch_window(
+                    self.gateway, state, cancel, allowed, lambda: int(self.clock()), deadline
+                )
+                if advanced == state:
+                    break
+                state = advanced
+            if not state.complete:
+                return
+            if cancel.is_set() or not allowed():
+                raise SocialError("account-unavailable")
+            credential = self.gateway.credential()
+            if credential is None or credential[0] != owner:
                 raise SocialError("account-unavailable")
             with self.lock:
                 if cancel.is_set():
@@ -335,26 +395,15 @@ class SocialSnapshots:
                             latest.add(creator)
                         else:
                             latest.discard(creator)
-                    if len(latest) > 50_000:
-                        raise SocialError("request-budget")
                     followed = frozenset(latest)
-                    snap = snap.model_copy(update={"followed": followed})
-                old = self.current
-                if (
-                    old is not None
-                    and old.owner == owner
-                    and any(
-                        original >= 25 and new * 5 < original * 3
-                        for original, new in (
-                            (old.works, works),
-                            (len(old.followed), len(followed)),
-                        )
-                    )
-                ):
-                    raise SocialError("snapshot-shrank")
-                self._write(snap)
-                self.current = snap
-                self.journal.clear(owner)
+                old = self._selection(owner)
+                accepted = self.scan.publish(
+                    state,
+                    int(self.clock()),
+                    followed,
+                    prior_counts=(old.works, len(old.followed)) if old is not None else (0, 0),
+                )
+                self.current = PublishedSocial(self.scan, accepted, followed)
         except (SocialError, OSError, ValidationError, sqlite3.Error) as error:
             if isinstance(error, SocialError):
                 delay = max(delay, error.retry)
@@ -365,8 +414,10 @@ class SocialSnapshots:
                         "profile-page-cap",
                         "provider-cursor",
                         "snapshot-shrank",
+                        "snapshot-expired",
                     }:
                         try:
+                            self.scan.clear(owner)
                             self.journal.clear(owner)
                         except OSError, sqlite3.Error, SocialError:
                             pass

@@ -402,9 +402,7 @@ class SocialGateway:
         record_page: Callable[[int, ReactionPage, int, int], None] | None = None,
     ) -> tuple[frozenset[int], frozenset[int], frozenset[str], int]:
         deadline = time.monotonic() + 180
-        followed = following(
-            self._read("user.getFollowingUsers", None, owner, stop, deadline, allowed)
-        )
+        followed = self.following_snapshot(owner, stop, deadline, allowed)
         observed: dict[int, ReactionRow] = {}
         cursors: set[str] = set()
         cursor: Cursor | None = None
@@ -476,3 +474,8 @@ class SocialGateway:
                     record_profile(display_names, dict(totals), dict(activity))
                 return followed, frozenset(positive), frozenset(names), len(observed)
         raise SocialError("request-budget")
+
+    def following_snapshot(
+        self, owner: int, stop: Event, deadline: float, allowed: Callable[[], bool]
+    ) -> frozenset[int]:
+        return following(self._read("user.getFollowingUsers", None, owner, stop, deadline, allowed))

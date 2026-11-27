@@ -15,7 +15,7 @@ from .gallery_counts import GalleryCounts, gallery_counts
 from .gallery_models import matches_model, model_labels
 from .media_availability import MissingArtwork
 from .module_contracts import PersonalView
-from .social_snapshots import SocialSnapshot
+from .social_snapshots import PublishedSocial, SocialProjection, SocialSnapshot
 
 Segment = Literal["all", "morning", "evening"]
 GalleryNavigation = Literal["newer", "older"] | int
@@ -96,12 +96,25 @@ def visible_window(day: date, segment: Segment) -> tuple[int, int]:
 @dataclass(frozen=True)
 class GalleryOrder:
     view: PersonalView
-    signals: SocialSnapshot | None
+    signals: SocialProjection | None
     owner_name: str | None
 
-    def tier(self, creator_id: int | None, key: str) -> int:
+    def tier(
+        self,
+        creator_id: int | None,
+        key: str,
+        prepared: Mapping[tuple[int | None, str], int] | None = None,
+    ) -> int:
         signals = self.signals
-        if signals is None or not (signals.followed or signals.reacted or signals.names):
+        if signals is None:
+            return 3
+        if isinstance(signals, SocialSnapshot) and not (
+            signals.followed or signals.reacted or signals.names
+        ):
+            return 3
+        if isinstance(signals, PublishedSocial) and not (
+            signals.followed or signals.receipt.reactions
+        ):
             return 3
         if creator_id == signals.owner or (
             creator_id is None and self.owner_name is not None and key == self.owner_name.casefold()
@@ -109,6 +122,9 @@ class GalleryOrder:
             return 0
         if creator_id in signals.followed:
             return 1
+        if isinstance(signals, PublishedSocial):
+            values = prepared if prepared is not None else {}
+            return 2 if (creator_id, key) in values else 3
         if creator_id in signals.reacted or (creator_id is None and key in signals.names):
             return 2
         return 3
@@ -270,10 +286,23 @@ class ArchiveGallery:
             db.create_function(
                 "encountered_creator", 1, encountered.__contains__, deterministic=True
             )
+            affinity = None
+            if order is not None and isinstance(order.signals, PublishedSocial):
+                targets = db.execute(
+                    f"""SELECT DISTINCT creator_id,creator_key(creator) FROM metadata
+                    WHERE rating IN ({placeholders}) AND created_ms>=? AND created_ms<?
+                    AND availability='available' AND creator IS NOT NULL AND creator<>''
+                    AND gallery_media(media_type) AND gallery_model(base_model)
+                    AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608 - placeholders only
+                    (*levels, start, end),
+                )
+                affinity = order.signals.affinities(targets)
             db.create_function(
                 "signal_tier",
                 2,
-                order.tier if order else lambda _ident, _name: 3,
+                (lambda ident, name: order.tier(ident, name, affinity))
+                if order
+                else lambda _ident, _name: 3,
                 deterministic=True,
             )
             rows = db.execute(
