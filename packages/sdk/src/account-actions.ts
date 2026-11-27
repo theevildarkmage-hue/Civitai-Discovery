@@ -1,3 +1,5 @@
+import { retryAccountRead } from "./action-recovery";
+
 const reactions = ["Like", "Dislike", "Laugh", "Cry", "Heart"] as const;
 type Reaction = (typeof reactions)[number];
 export type AccountActionState = {
@@ -94,6 +96,25 @@ export function accountActions(
       draw(state, ownsFocus() ? (focus ?? "follow") : undefined);
     } catch (error) {
       if (!area.isConnected) return;
+      try {
+        const state = await retryAccountRead(
+          error,
+          () => area.isConnected,
+          () => invoke(),
+          (message) => {
+            observed?.(null);
+            status.textContent = message;
+          },
+        );
+        if (!state) return;
+        observed?.(state.reactions, state.stats);
+        status.textContent = "Account access restored. No change was retried.";
+        draw(state, ownsFocus() ? (focus ?? "follow") : undefined);
+        return;
+      } catch (retryError) {
+        if (!area.isConnected) return;
+        error = retryError;
+      }
       status.textContent =
         error instanceof Error
           ? error.message

@@ -1,5 +1,7 @@
 import { confirmAction } from "../../../packages/sdk/src/action-confirmation";
 import { creatorFollowControl } from "../../../packages/sdk/src/creator-follow";
+import { scopedAccountAction } from "./account-recovery";
+import { readingScope } from "./reading-session";
 import {
   reactionMix,
   type ReactionMixEntry,
@@ -146,6 +148,7 @@ export function renderProfile(
   let worthMetric: HTMLElement | undefined;
   const endpoint = `/api/app-profile?app_id=${encodeURIComponent(app)}`;
   let followScope = {};
+  const accountScope = readingScope();
 
   function list(
     heading: string,
@@ -191,14 +194,19 @@ export function renderProfile(
           async (desired) => {
             const result =
               desired === undefined
-                ? await request<FollowResult>(
-                    `${endpoint}&follow_creator=${creator.id}`,
+                ? await scopedAccountAction<FollowResult>(
+                    endpoint,
+                    request,
+                    undefined,
+                    accountScope,
+                    new URLSearchParams({ follow_creator: String(creator.id) }),
                   )
-                : await request<FollowResult>(endpoint, {
-                    action: "follow",
-                    creator: creator.id,
-                    desired,
-                  });
+                : await scopedAccountAction<FollowResult>(
+                    endpoint,
+                    request,
+                    { action: "follow", creator: creator.id, desired },
+                    accountScope,
+                  );
             if (row.isConnected && typeof result.following === "boolean") {
               if (followedMetric && typeof result.followedCreators === "number")
                 followedMetric.textContent =

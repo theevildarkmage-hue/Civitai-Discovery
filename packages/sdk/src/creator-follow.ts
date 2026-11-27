@@ -1,3 +1,5 @@
+import { retryAccountRead } from "./action-recovery";
+
 export type FollowProjection = { creator: number; following: boolean };
 export type CreatorFollowAction = (
   artwork: number,
@@ -17,6 +19,7 @@ export function creatorFollowControl(
   invoke: (desired?: boolean) => Promise<{ following: boolean | null }>,
   announce: (message: string) => void,
   onState?: (following: boolean | null | undefined) => void,
+  selectionVersion?: () => number,
 ) {
   let group = groups.get(scope);
   if (!group) {
@@ -82,6 +85,11 @@ export function creatorFollowControl(
     )
       return;
     const ownedFocus = document.activeElement === button;
+    const selection = selectionVersion?.();
+    const active = () =>
+      button.isConnected &&
+      initial?.creator === target &&
+      selectionVersion?.() === selection;
     pending = true;
     session.pending.add(target);
     redraw();
@@ -91,7 +99,22 @@ export function creatorFollowControl(
         : "Saving follow status to Civitai.",
     );
     try {
-      const result = await invoke(current === null ? undefined : !current);
+      let result: { following: boolean | null } | undefined;
+      try {
+        result = await invoke(current === null ? undefined : !current);
+      } catch (error) {
+        if (!active()) return;
+        result = await retryAccountRead(
+          error,
+          active,
+          () => invoke(),
+          (message) => {
+            publish(target, null);
+            announce(message);
+          },
+        );
+      }
+      if (!result) return;
       if (!button.isConnected || initial?.creator !== target) return;
       if (typeof result.following !== "boolean")
         throw new Error("Follow state is unavailable.");

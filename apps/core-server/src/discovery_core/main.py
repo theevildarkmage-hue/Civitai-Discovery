@@ -173,8 +173,18 @@ class HistoryUpdate(BaseModel):
     reading_scope: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
 
 
-def reading_scope(owner: int) -> str:
+def session_reading_scope(owner: int) -> str:
     return hashlib.blake2s(str(owner).encode(), person=b"CAD4read", digest_size=16).hexdigest()
+
+
+def ensure_reading_scope(viewer: SessionState, scope: str | None) -> None:
+    if scope is not None and (
+        viewer.owner_id is None or session_reading_scope(viewer.owner_id) != scope
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "account-changed", "message": "The active account changed."},
+        )
 
 
 class ProfileUpdate(BaseModel):
@@ -323,7 +333,23 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             viewer = await session(request)
             request.state.discovery_viewer = viewer
             if not viewer.authenticated:
-                response = JSONResponse({"error": "Sign-in required."}, status_code=401)
+                issue: dict[str, object] = {"error": "Sign-in required."}
+                recovery = viewer.recovery_session and (
+                    request.url.path == "/api/app-gallery-actions"
+                    or request.url.path == "/api/app-profile"
+                    and "reading_scope" in request.query_params
+                )
+                if recovery and viewer.blocked == "civitai-unavailable":
+                    issue["detail"] = {
+                        "code": "civitai-unavailable",
+                        "message": "Civitai could not verify this session just now. Account changes are unavailable.",
+                    }
+                elif recovery and viewer.blocked == "verification-required":
+                    issue["detail"] = {
+                        "code": "verification-required",
+                        "message": "Your verification expired or was revoked. Sign in again.",
+                    }
+                response = JSONResponse(issue, status_code=401)
             else:
                 response = await call_next(request)
         else:
@@ -364,7 +390,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             result["settingsRecovery"] = True
         if current.authenticated and current.owner_id is not None:
             # Browser-local preference namespace, not an authentication capability.
-            result["readingScope"] = reading_scope(current.owner_id)
+            result["readingScope"] = session_reading_scope(current.owner_id)
             result["account"] = {
                 "name": current.owner_name,
                 "avatar": services.account_avatar is not None,
@@ -1006,10 +1032,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         media_filter: GalleryMediaType = "all",
         confirm_totals: bool = False,
         follow_control: bool = False,
+        reading_scope: Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")] = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork <= 2**53 - 1:
             raise HTTPException(status_code=404, detail="Account actions are unavailable.")
+        viewer: SessionState = request.state.discovery_viewer
+        ensure_reading_scope(viewer, reading_scope)
         command = None
         if request.method == "PUT":
             try:
@@ -1022,7 +1051,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 app_id,
                 card_decoration_view(day, segment, model, media_filter, history, community),
                 artwork,
-                request.state.discovery_viewer,
+                viewer,
                 command,
                 fresh=lambda: validated_session(request),
                 confirm_totals=confirm_totals,
@@ -1263,7 +1292,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                     or owner is None
                     or owner != request.state.discovery_viewer.owner_id
                     or update.reading_scope is not None
-                    and update.reading_scope != reading_scope(owner)
+                    and update.reading_scope != session_reading_scope(owner)
                 ):
                     raise ModuleUnavailable("Gallery history is unavailable.")
                 return registry.mark_gallery_seen(
@@ -1310,7 +1339,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 and command.reading_scope is not None
                 and (
                     viewer.owner_id is None
-                    or command.reading_scope != reading_scope(viewer.owner_id)
+                    or command.reading_scope != session_reading_scope(viewer.owner_id)
                 )
             ):
                 raise ModuleUnavailable("Time Machine is unavailable.")
@@ -1374,10 +1403,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         request: Request,
         app_id: str,
         follow_creator: int | None = Query(default=None, gt=0, le=2**53 - 1),
+        reading_scope: Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")] = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="My Profile is unavailable.")
+        viewer: SessionState = request.state.discovery_viewer
+        ensure_reading_scope(viewer, reading_scope)
         command = None
         if request.method == "PUT":
             if follow_creator is not None:
@@ -1394,7 +1426,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             return await run_in_threadpool(
                 registry.profile,
                 app_id,
-                request.state.discovery_viewer,
+                viewer,
                 command.action if command else "follow-status" if follow_creator else "",
                 command.creator if command else follow_creator,
                 command.desired if command else None,

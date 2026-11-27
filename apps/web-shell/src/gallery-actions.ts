@@ -1,4 +1,6 @@
 import { appendGalleryWindow, type GalleryWindow } from "./gallery";
+import { readingScope } from "./reading-session";
+import { scopedAccountAction } from "./account-recovery";
 import type { ArtworkReactionCommand } from "../../../packages/sdk/src/artwork-reactions";
 import {
   accountActions as renderAccountActions,
@@ -31,8 +33,9 @@ export function reactToArtwork(
   const payload = command.length
     ? { kind: "reaction", reaction: command[0], desired: command[1] }
     : undefined;
-  return request<AccountActionState>(
+  return scopedAccountAction(
     `/api/app-gallery-actions?${params}`,
+    request,
     payload,
   );
 }
@@ -46,8 +49,9 @@ export function followArtworkCreator(
 ): Promise<AccountActionState> {
   const params = target(app, artwork, window);
   params.set("follow_control", "true");
-  return request<AccountActionState>(
+  return scopedAccountAction(
     `/api/app-gallery-actions?${params}`,
+    request,
     desired === undefined ? undefined : { kind: "follow", desired },
   );
 }
@@ -65,14 +69,17 @@ export function accountActions(
   ) => void,
 ): void {
   const params = target(app, artwork, window);
+  const scope = readingScope();
   renderAccountActions(
     parent,
     (command) => {
       const scoped = new URLSearchParams(params);
       if (command?.kind === "reaction") scoped.set("confirm_totals", "true");
-      return request<AccountActionState>(
+      return scopedAccountAction<AccountActionState>(
         `/api/app-gallery-actions?${scoped}`,
+        request,
         command,
+        scope,
       );
     },
     loadImmediately,

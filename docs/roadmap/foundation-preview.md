@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 65 |
-| Partial | 16 |
+| Passed | 66 |
+| Partial | 15 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -163,4 +163,6 @@ R03 reconciliation is implemented and verified in the targeted gate `artifacts/v
 
 M02 passed the local gate. The nine-stage production-bundle run `artifacts/verification/run-ym8u7gmy` passed all 372 tests, including the current R03 checkpoint and both responsive Community notice cases. The isolated and tracked browsers exercised denied and stale probes, an interrupted request, the capped count and older reappearance. Both responsive notice captures were inspected. The original strict check found 141 pixels within two RGB levels around dark desktop carousel controls. Independently rebuilding the previous committed tree in `run-2qj25ql0` reproduced the exact same pair. Forcing Chromium software drawing as well as software compositing stabilized the captures. All six original Gallery browser cases passed under `run-vmbz62nb`, and strict `run-sowe0llt` passed all eight comparisons. Neither the approved references nor the comparator changed. See `artifacts/foundation/raster-control`, `artifacts/foundation/community-notices` and ADR-0041.
 
-For A08, continue the isolated candidate under `artifacts/foundation/session-write-recovery/NEXT.md`; it is not part of the M02 gate. Six new focused browser checks in `artifacts/verification/run-gu_j33t6` cover shared detail, inline follow and inline reaction recovery on desktop and tablet without a replayed PUT. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+A08 passed the local gate. The production bundle passed all nine stages and 380 tests in `artifacts/verification/run-f04577o3`. Eight browser checks cover shared details, inline follow, inline reaction and Profile follow on desktop and tablet. The synthetic OAuth access grant expires before the click, a status read fails, a refresh confirms the same account, and only a fresh action GET re-enables the controls. There is no replayed PUT or navigation. The detail browser additionally checks terminal identity mismatch and departure during recovery. The two pinned v3 auth recovery regressions and existing manual uncertain-write regressions passed, and the responsive captures were inspected. The known 141-pixel desktop raster variant recurred even with software drawing. After waiting for decoded covers and isolating the remaining light desktop capture, the strict check `run-wj1h3mre` matched all eight unchanged references. See ADR-0042 and `artifacts/foundation/session-write-recovery/NEXT.md`.
+
+Next stage M01 from the isolated built candidate documented in `artifacts/foundation/community-reentry/NEXT.md`. A03 has separate built browser proof of permitted local Gallery use through a simulated enrollment service outage, not a hosted gate result. P7, broader P8 migration, physical LAN and distribution remain open.

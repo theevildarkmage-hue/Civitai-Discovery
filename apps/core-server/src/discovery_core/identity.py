@@ -67,6 +67,7 @@ class SessionState:
     user_write: bool = False
     collections_read: bool = False
     collections_write: bool = False
+    recovery_session: bool = False
 
 
 class Identity:
@@ -273,6 +274,7 @@ class Identity:
         if raw_session is None or RANDOM_ID.fullmatch(raw_session) is None:
             return SessionState()
         with self.lock:
+            bound = False
             try:
                 record = self._load()
                 now = int(self.clock())
@@ -286,22 +288,23 @@ class Identity:
                     or record.cloud is None
                 ):
                     return SessionState()
+                bound = True
                 if self.civitai_retry > now:
-                    return SessionState(blocked="civitai-unavailable")
+                    return SessionState(blocked="civitai-unavailable", recovery_session=True)
                 record = self._civitai(record, now)
             except IdentityUnavailable:
                 self.civitai_retry = int(self.clock()) + 15
-                return SessionState(blocked="civitai-unavailable")
+                return SessionState(blocked="civitai-unavailable", recovery_session=bound)
             except VaultError:
-                return SessionState(blocked="civitai-unavailable")
+                return SessionState(blocked="civitai-unavailable", recovery_session=bound)
             except IdentityDenied:
                 self._clear_provider()
-                return SessionState(blocked="verification-required")
+                return SessionState(blocked="verification-required", recovery_session=bound)
             try:
                 cloud_ok = self._cloud(record, now)
             except IdentityDenied:
                 self._clear_browser()
-                return SessionState(blocked="verification-required")
+                return SessionState(blocked="verification-required", recovery_session=bound)
             except VaultError:
                 return SessionState(blocked="verification-required")
             return SessionState(

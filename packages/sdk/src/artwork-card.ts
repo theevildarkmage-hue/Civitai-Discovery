@@ -9,6 +9,7 @@ import {
   type CreatorFollowAction,
   type FollowProjection,
 } from "./creator-follow";
+import { retryAccountRead } from "./action-recovery";
 export { ArtworkDeck };
 import {
   generatedCoverWasServed,
@@ -377,6 +378,7 @@ export function renderArtworkCard(
   external.rel = "noopener noreferrer";
   footer.append(position, external);
   let displayed = card;
+  let selectionEpoch = 0;
   let following: boolean | null | undefined;
   const askFollow = options.follow;
   const primaryFollow = askFollow
@@ -392,6 +394,7 @@ export function renderArtworkCard(
           following = confirmed;
           paintEvidence();
         },
+        () => selectionEpoch,
       )
     : undefined;
   let whenMissing: (() => void) | undefined;
@@ -837,7 +840,15 @@ export function renderArtworkCard(
 
   async function react(...command: ArtworkReactionCommand): Promise<void> {
     const artwork = displayed.id;
-    if (!options.react || pendingReactions.has(artwork) || moving) return;
+    const action = options.react;
+    if (!action || pendingReactions.has(artwork) || moving) return;
+    const revision = scopeRevision;
+    const selection = selectionEpoch;
+    const active = () =>
+      cell.isConnected &&
+      selectionEpoch === selection &&
+      scopeRevision === revision &&
+      !moving;
     const trigger = document.activeElement;
     let reload: HTMLButtonElement | undefined;
     pendingReactions.add(artwork);
@@ -848,15 +859,34 @@ export function renderArtworkCard(
       : "Reading Civitai reaction state.";
     paintReactions();
     try {
-      const confirmed = await options.react(artwork, ...command);
+      let confirmed: Awaited<ReturnType<ArtworkReactionAction>> | undefined;
+      let recovered = false;
+      try {
+        confirmed = await action(artwork, ...command);
+      } catch (error) {
+        if (!active()) return;
+        confirmed = await retryAccountRead(
+          error,
+          active,
+          () => action(artwork),
+          (message) => {
+            updateReactions(artwork, null);
+            reactionStatus.textContent = message;
+          },
+        );
+        recovered = true;
+      }
+      if (!confirmed) return;
       if (!cell.isConnected) return;
       confirmedCounts.delete(artwork);
       updateReactions(artwork, confirmed.reactions, confirmed.stats);
       if (displayed.id === artwork)
         reactionStatus.textContent =
-          (command.length
-            ? "Reaction confirmed."
-            : "Reaction state refreshed.") +
+          (recovered
+            ? "Reaction state refreshed. No change was retried."
+            : command.length
+              ? "Reaction confirmed."
+              : "Reaction state refreshed.") +
           (confirmed.stats ? "" : " Totals could not be refreshed.");
     } catch {
       if (!cell.isConnected) return;
@@ -940,6 +970,7 @@ export function renderArtworkCard(
     deck.stop(stage);
     sources.delete(preview);
     preview.replaceChildren();
+    ++selectionEpoch;
     displayed = { ...card, seenArtwork: undefined, ...updated };
     if (missingArtwork !== displayed.id) missingArtwork = undefined;
     clearSeen(action);

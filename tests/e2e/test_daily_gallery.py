@@ -163,6 +163,10 @@ def test_daily_gallery_popular_on_owned_browser(
             page.evaluate(
                 """async () => {
                     await document.fonts.ready;
+                    await Promise.all(
+                        [...document.querySelectorAll('.artist-preview img[data-loaded="true"]')]
+                            .map(image => image.decode())
+                    );
                     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
                 }"""
             )
