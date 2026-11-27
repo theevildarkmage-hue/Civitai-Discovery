@@ -291,9 +291,13 @@ async function loadSettings(): Promise<void> {
     applyPreferences(settings);
     settingsMessage.textContent = "";
     save.disabled = false;
-  } catch {
+  } catch (error) {
     settings = undefined;
-    settingsMessage.textContent = "Settings could not be loaded.";
+    settingsMessage.textContent =
+      error instanceof RequestError &&
+      error.code === "settings-read-unavailable"
+        ? error.message
+        : "Settings could not be loaded.";
   } finally {
     reload.disabled = false;
   }

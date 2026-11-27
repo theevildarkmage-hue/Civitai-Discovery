@@ -380,7 +380,16 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, object]:
-        snapshot = services.settings.read()
+        try:
+            snapshot = services.settings.read()
+        except OSError, ValidationError:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "settings-read-unavailable",
+                    "message": "Local settings could not be read. No changes were made.",
+                },
+            ) from None
         return {
             "revision": snapshot.revision,
             "values": snapshot.core.model_dump(mode="json"),
@@ -405,6 +414,11 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             snapshot = await run_in_threadpool(services.settings.update_core, update)
         except SettingsConflict as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+        except OSError, ValidationError:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not save local settings. Check the drive and try again.",
+            ) from None
         await run_in_threadpool(services.diagnostics.append, "settings_saved")
         if services.data is not None:
             services.data.wake.set()
