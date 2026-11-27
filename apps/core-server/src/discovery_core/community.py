@@ -19,6 +19,7 @@ from .gallery_models import model_labels
 from .media_availability import MissingArtwork
 
 PAGE = 8
+FIRST_PAINT_ROWS = 4
 PRESENTATION_PAGES = 6
 PRESENTATION_CAP = PAGE * PRESENTATION_PAGES
 PRESENTATION_TTL = 180
@@ -93,6 +94,7 @@ class Presentation:
     dates: dict[int, datetime]
     credits: dict[int, str]
     resume_key: str
+    unprepared: "tuple[FeedRow, ...]" = ()
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,7 @@ class Community:
         self.backend = backend
         self.artwork = artwork
         self.operations = threading.Lock()
+        self.preparation = threading.Lock()
         self.notices = threading.Lock()
         self.lock = threading.Lock()
         self.pages: dict[str, Presentation] = {}
@@ -279,6 +282,7 @@ class Community:
         allowed: Callable[[], bool],
         *,
         append: bool = False,
+        progressive: bool = False,
     ) -> dict[str, object]:
         if not self.operations.acquire(blocking=False):
             raise CommunityError("busy")
@@ -291,6 +295,7 @@ class Community:
                     previous is None
                     or previous.scope != scope
                     or previous.next_cursor != cursor
+                    or previous.unprepared
                     or previous.expires < time.monotonic()
                 ):
                     raise CommunityError("expired")
@@ -322,24 +327,11 @@ class Community:
                 if ident in cards
             }
             requested = 1 if retained is None else retained.requested_pages + 1
-            visible = []
-            for row in items:
-                ident = row.ident
-                if ident in cards:
-                    # A repeated recommendations row cannot replace prior attribution or scope.
-                    continue
-                art = self._eligible(scope, row, allowed, deadline)
-                if art is not None:
-                    cards[ident] = art
-                    dates[ident] = row.stamp
-                    credits[ident] = row.recommender
-                    visible.append(
-                        {
-                            **self._card(art),
-                            "recommender": row.recommender,
-                            "submittedAt": row.stamp.isoformat(),
-                        }
-                    )
+            cut = FIRST_PAINT_ROWS if progressive and cursor is None and not append else len(items)
+            pending = tuple(items[cut:])
+            visible = self._prepare_rows(
+                scope, items[:cut], allowed, deadline, cards, dates, credits
+            )
             if not allowed():
                 raise CommunityError("expired")
             key = secrets.token_urlsafe(24)
@@ -353,20 +345,103 @@ class Community:
                     dates,
                     credits,
                     key,
+                    pending,
                 )
             return {
                 "state": "ready",
                 "items": visible,
                 "more": next_cursor,
-                "canAppend": bool(next_cursor and requested < PRESENTATION_PAGES),
+                "canAppend": bool(not pending and next_cursor and requested < PRESENTATION_PAGES),
                 "quota": quota,
                 "submissions": scope.writes and submit,
                 "reporting": scope.writes and report,
                 "resumeKey": key,
                 "requestedPages": requested,
+                "canPrepare": bool(pending),
             }
         finally:
             self.operations.release()
+
+    def _prepare_rows(
+        self,
+        scope: CommunityScope,
+        rows: list[FeedRow] | tuple[FeedRow, ...],
+        allowed: Callable[[], bool],
+        deadline: float,
+        cards: dict[int, CommunityArt],
+        dates: dict[int, datetime],
+        credits: dict[int, str],
+    ) -> list[dict[str, object]]:
+        visible = []
+        for row in rows:
+            if row.ident in cards:
+                # A repeated record cannot replace prior attribution or scope.
+                continue
+            if not allowed() or time.monotonic() >= deadline:
+                raise CommunityError("expired")
+            art = self._eligible(scope, row, allowed, deadline)
+            if art is not None:
+                cards[row.ident] = art
+                dates[row.ident] = row.stamp
+                credits[row.ident] = row.recommender
+                visible.append(
+                    {
+                        **self._card(art),
+                        "recommender": row.recommender,
+                        "submittedAt": row.stamp.isoformat(),
+                    }
+                )
+        return visible
+
+    def prepare(
+        self, scope: CommunityScope, key: str, allowed: Callable[[], bool]
+    ) -> dict[str, object]:
+        if not self.preparation.acquire(blocking=False):
+            raise CommunityError("busy")
+        try:
+            with self.lock:
+                page = self.pages.get(scope.app)
+            if page is None or page.scope != scope or page.resume_key != key or not page.unprepared:
+                raise CommunityError("expired")
+
+            def current() -> bool:
+                if time.monotonic() >= page.expires or not allowed():
+                    return False
+                with self.lock:
+                    return self.pages.get(scope.app) is page
+
+            if not current():
+                raise CommunityError("expired")
+            _, submit, report = self._status(scope.owner)
+            if not current():
+                raise CommunityError("expired")
+            cards, dates, credits = dict(page.cards), dict(page.dates), dict(page.credits)
+            items = self._prepare_rows(
+                scope,
+                page.unprepared,
+                current,
+                min(page.expires, time.monotonic() + 15),
+                cards,
+                dates,
+                credits,
+            )
+            if not current():
+                raise CommunityError("expired")
+            with self.lock:
+                if self.pages.get(scope.app) is not page or time.monotonic() >= page.expires:
+                    raise CommunityError("expired")
+                self.pages[scope.app] = replace(
+                    page, cards=cards, dates=dates, credits=credits, unprepared=()
+                )
+            return {
+                "state": "ready",
+                "items": items,
+                "submissions": scope.writes and submit,
+                "reporting": scope.writes and report,
+                "canAppend": bool(page.next_cursor and page.requested_pages < PRESENTATION_PAGES),
+            }
+        finally:
+            self.preparation.release()
 
     def resume(
         self, scope: CommunityScope, key: str, allowed: Callable[[], bool]
@@ -401,13 +476,16 @@ class Community:
             "items": items,
             "more": existing.next_cursor,
             "canAppend": bool(
-                existing.next_cursor and existing.requested_pages < PRESENTATION_PAGES
+                not existing.unprepared
+                and existing.next_cursor
+                and existing.requested_pages < PRESENTATION_PAGES
             ),
             "quota": quota,
             "submissions": scope.writes and submit,
             "reporting": scope.writes and report,
             "resumeKey": existing.resume_key,
             "requestedPages": existing.requested_pages,
+            "canPrepare": bool(existing.unprepared),
         }
 
     def notice(

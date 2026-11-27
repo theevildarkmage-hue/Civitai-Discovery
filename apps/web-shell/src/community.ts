@@ -50,6 +50,7 @@ type State = {
   items?: Card[];
   more?: string | null;
   canAppend?: boolean;
+  canPrepare?: boolean;
   submissions?: boolean;
   reporting?: boolean;
   alreadyRecorded?: boolean;
@@ -168,6 +169,7 @@ export function renderCommunity(
   let localFilter: MediaSelection = reading?.media ?? "all";
   let localModels = [...(reading?.models ?? [])];
   let capture: (() => CommunityPosition | undefined) | undefined;
+  const activeSurfaces = new Set<HTMLDialogElement>();
   let pageRead: AbortController | undefined;
   let disposeCards: (() => void) | undefined;
   let noticeTimer = 0;
@@ -206,6 +208,7 @@ export function renderCommunity(
 
   function closeUnverifiedFeed(state: Notice) {
     readyToProbe = false;
+    activeSurfaces.forEach((dialog) => dialog.close());
     disposeCards?.();
     browse.replaceChildren();
     capture = undefined;
@@ -344,6 +347,8 @@ export function renderCommunity(
       trigger,
       () => exclusion(artwork.id)?.focus(),
     );
+    activeSurfaces.add(dialog);
+    onDispose(() => activeSurfaces.delete(dialog));
     const navigation = node("div");
     navigation.className = "actions";
     const panel = node("div");
@@ -514,6 +519,9 @@ export function renderCommunity(
       }
       if (!surface) {
         surface = openArtworkDialog(section, "Review recommendation", verify);
+        const review = surface.dialog;
+        activeSurfaces.add(review);
+        surface.onDispose(() => activeSurfaces.delete(review));
         surface.frame.append(fields, painting);
         surface.onDispose(() => {
           clearPreview();
@@ -694,7 +702,7 @@ export function renderCommunity(
         ? `${endpoint}&resume=${encodeURIComponent(saved.key)}`
         : cursor
           ? `${endpoint}&cursor=${encodeURIComponent(cursor)}`
-          : endpoint,
+          : `${endpoint}&progressive=true`,
     );
     if (!active()) return;
     if (saved && state.state === "expired") {
@@ -998,8 +1006,9 @@ export function renderCommunity(
           .catch(() => undefined);
       }
       empty.hidden = Boolean(cards.childElementCount);
-      empty.textContent =
-        "No recommendations match your current filters on this page.";
+      empty.textContent = current.canPrepare
+        ? "Checking remaining recommendations…"
+        : "No recommendations match your current filters on this page.";
     }
     filter.select.addEventListener("change", () => {
       localFilter = filter.value();
@@ -1026,6 +1035,7 @@ export function renderCommunity(
     };
     function pagination() {
       paging.replaceChildren();
+      if (current.canPrepare) return;
       const next = current.more;
       if (!next) return;
       const replacePage = button("Next recommendations", () => void load(next));
@@ -1061,13 +1071,57 @@ export function renderCommunity(
       }
       paging.append(replacePage);
     }
+    async function prepareRemaining() {
+      const key = current.resumeKey;
+      if (!active() || !current.canPrepare || !key) return;
+      paging.replaceChildren(
+        node("span", "Checking remaining recommendations…"),
+      );
+      const result = await read(
+        `${endpoint}&prepare=${encodeURIComponent(key)}`,
+      );
+      if (!active()) return;
+      if (["denied", "reconnect", "expired"].includes(result.state)) {
+        closeUnverifiedFeed(result);
+        return;
+      }
+      if (result.state !== "ready" || !result.items) {
+        paging.replaceChildren(
+          button("Retry remaining recommendations", prepareRemaining),
+        );
+        return;
+      }
+      for (const item of result.items)
+        if (!items.has(item.artwork)) items.set(item.artwork, item);
+      if (
+        (current.reporting && !result.reporting) ||
+        (current.submissions && !result.submissions)
+      )
+        activeSurfaces.forEach((dialog) => dialog.close());
+      if (!result.submissions) contribution.replaceChildren();
+      current = {
+        ...current,
+        canPrepare: false,
+        canAppend: result.canAppend,
+        submissions: result.submissions,
+        reporting: result.reporting,
+      };
+      currentModelOptions();
+      paint(true);
+      pagination();
+      readyToProbe = true;
+      scheduleNotice();
+    }
     pagination();
     if (state.submissions) contribution.append(form());
     // Restore only after controls and contribution content contribute to the
     // document height. A pre-form scroll silently clamps short desktop decks.
     if (saved) restoreViewport(saved.viewport, match);
-    readyToProbe = true;
-    scheduleNotice();
+    if (current.canPrepare) void prepareRemaining();
+    else {
+      readyToProbe = true;
+      scheduleNotice();
+    }
   }
 
   const lifetime = new AbortController();

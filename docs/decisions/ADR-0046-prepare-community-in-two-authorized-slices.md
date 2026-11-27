@@ -1,0 +1,11 @@
+# ADR-0046 — Prepare Community in two authorized slices
+
+Status: implemented as a candidate. M11 still owns the complete loading and request-budget gate.
+
+Pinned v3 `static/ui/community.js:fetchPage` separates accepted recommendation rows from progressive metadata preparation and gates media through the shared viewport loader. V4 already checks membership before contacting the feed and revalidates retained presentations. Speculatively fetching the list before the status admission breaks the first-open outage case, so the initial authorization sequence remains unchanged.
+
+The trusted shell opts in to progressive preparation for a new first page. Core processes at most four records before returning the first eligible cards. It holds the remaining records in the same short-lived, account-, policy- and module-bound presentation. The separate one-at-a-time continuation accepts only the existing opaque receipt, checks the current membership again and appends eligible rows atomically. It cannot change the receipt expiry or requested-page count, make pending records available to SDK or media consumers, or fetch the same source cursor again. A replaced presentation cannot publish a late result. A later page cannot advance while the current slice is unfinished.
+
+The shell appends through the existing shared artwork SDK and viewport cover loader. Actions on prepared artwork do not use the continuation slot. A temporary continuation error keeps the visible cards and offers a retry. A verified denial or expired receipt removes the feed and closes its open artwork or review dialogs. The continuation refreshes write-capability flags independently of the existing display quota.
+
+Desktop and tablet tests held a late metadata result, decoded the first artwork and opened its details before the held response was released. A separate held-membership test revoked the current presentation and closed the open dialog without touching later metadata. Core tests cover wrong owner or module approval, replay, late publication, unchanged receipt and feed cursor, and forbidden media for unprepared artwork. Keep the decoration budget and composed full verification open until separately demonstrated.

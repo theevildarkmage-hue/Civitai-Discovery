@@ -341,6 +341,8 @@ class ModuleRegistry:
         append: bool,
         notice: NoticeMedia | None = None,
         resume: str | None = None,
+        prepare: str | None = None,
+        progressive: bool = False,
         models: tuple[str, ...] = (),
         fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
@@ -357,8 +359,12 @@ class ModuleRegistry:
             return self.community.notice(scope, notice, allowed, models=models)
         if resume is not None:
             return self.community.resume(scope, resume, allowed)
+        if prepare is not None:
+            return self.community.prepare(scope, prepare, allowed)
         if command is None:
-            return self.community.page(scope, cursor, allowed, append=append)
+            return self.community.page(
+                scope, cursor, allowed, append=append, progressive=progressive
+            )
         return self.community.command(scope, command, allowed)
 
     def community_media(

@@ -1453,6 +1453,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         append: bool = False,
         notice: NoticeMedia | None = None,
         resume: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{32}$")] = None,
+        prepare: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{32}$")] = None,
+        progressive: bool = False,
         model: ModelQuery = None,
     ) -> dict[str, object]:
         registry = services.modules
@@ -1463,6 +1465,17 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             (append and cursor is None)
             or (model is not None and notice is None)
             or (notice is not None and (request.method != "GET" or cursor is not None or append))
+            or (
+                (prepare is not None or progressive)
+                and (
+                    request.method != "GET"
+                    or cursor is not None
+                    or notice is not None
+                    or resume is not None
+                    or append
+                    or (prepare is not None and progressive)
+                )
+            )
             or (
                 resume is not None
                 and (request.method != "GET" or cursor is not None or notice is not None or append)
@@ -1488,6 +1501,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 append=append,
                 notice=notice,
                 resume=resume,
+                prepare=prepare,
+                progressive=progressive,
                 models=tuple(model or ()),
                 fresh=lambda: validated_session(request),
             )
