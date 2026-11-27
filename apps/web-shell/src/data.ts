@@ -10,6 +10,7 @@ import {
   legacyArchivePanel,
   type ImportState,
 } from "../../../packages/sdk/src/legacy-archive";
+import { confirmAction } from "../../../packages/sdk/src/action-confirmation";
 
 type DataDay = {
   day: string;
@@ -25,6 +26,13 @@ type ArchiveState = {
   backups: string[];
   notices: string[];
   collectionActive: boolean;
+};
+type SeenTransfer = {
+  available: boolean;
+  phase?: "idle" | "preview" | "complete";
+  ticket?: string;
+  counts?: { creatorDays: number; unreliableRows: number };
+  imported?: number;
 };
 
 type RequestJson = <T>(
@@ -77,6 +85,68 @@ export function createDataPanel(request: RequestJson): () => void {
     },
   });
   panel.append(migration.root);
+  const viewing = control("legacy-viewing");
+  const viewingStatus = control("legacy-viewing-status");
+  const viewingPreview = control<HTMLButtonElement>("legacy-viewing-preview");
+  const viewingMerge = control<HTMLButtonElement>("legacy-viewing-merge");
+  let viewingProof: string | undefined;
+  const visits = (count: number): string =>
+    `${count} creator ${count === 1 ? "visit" : "visits"}`;
+  function showViewing(state: SeenTransfer): void {
+    viewing.hidden = !state.available;
+    viewingProof = state.phase === "preview" ? state.ticket : undefined;
+    viewingMerge.hidden = !viewingProof || !state.counts?.creatorDays;
+    viewingStatus.textContent =
+      state.phase === "complete"
+        ? `Imported ${visits(state.imported ?? 0)}. Existing viewing history was kept.`
+        : state.counts
+          ? `Eligible: ${visits(state.counts.creatorDays)}. ${state.counts.unreliableRows} unreliable ${state.counts.unreliableRows === 1 ? "row" : "rows"} will not be imported.`
+          : "Preview before importing. Artwork-level viewing history and credentials are not transferred.";
+  }
+  viewingPreview.addEventListener("click", async () => {
+    viewingPreview.disabled = true;
+    viewingProof = undefined;
+    viewingMerge.hidden = true;
+    viewingStatus.textContent =
+      "Preparing the read-only viewing history preview…";
+    try {
+      showViewing(
+        await request<SeenTransfer>("/api/legacy-viewing", {
+          action: "preview",
+        }),
+      );
+    } catch (error) {
+      viewingStatus.textContent =
+        error instanceof Error
+          ? error.message
+          : "Viewing history preview unavailable.";
+    } finally {
+      viewingPreview.disabled = false;
+    }
+  });
+  viewingMerge.addEventListener("click", () => {
+    const ticket = viewingProof;
+    if (!ticket) return;
+    confirmAction(viewing, viewingMerge, {
+      title: "Import the v3 viewing history?",
+      description:
+        "Add the verified creator visits to the current account. The original v3 profile will not be changed.",
+      confirm: "Import visits",
+      pending: "Importing creator visits…",
+      failure:
+        "No viewing history change was confirmed. Prepare a new preview and try again.",
+      apply: async () => {
+        const state = await request<SeenTransfer>("/api/legacy-viewing", {
+          action: "merge",
+          ticket,
+        });
+        if (state.phase !== "complete") throw new Error("Import not confirmed");
+        showViewing(state);
+        window.dispatchEvent(new Event("discovery-content-change"));
+      },
+      fallback: () => viewingPreview,
+    });
+  });
   const integrity = archiveIntegrity({
     review: (scope, signal) =>
       request<IntegrityReport>(
@@ -224,5 +294,10 @@ export function createDataPanel(request: RequestJson): () => void {
   return () => {
     void load();
     void migration.refresh();
+    void request<SeenTransfer>("/api/legacy-viewing")
+      .then(showViewing)
+      .catch(() => {
+        viewing.hidden = true;
+      });
   };
 }

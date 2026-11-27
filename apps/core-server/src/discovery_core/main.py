@@ -62,6 +62,7 @@ from .identity_http import (
 )
 from .legacy_archive_source import LegacySourceError
 from .legacy_migration import LegacyCommand, LegacyConflict
+from .legacy_seen import LegacySeenTransfer, SeenCommand
 from .media_availability import MediaScope
 from .module_contracts import ModuleCommand, PersonalView
 from .module_media import (
@@ -100,6 +101,7 @@ from .vault import VaultError
 WEB = Path(__file__).with_name("web")
 PRIVATE_ROUTES = (
     "/api/local-shutdown",
+    "/api/legacy-viewing",
     "/api/network-sharing",
     "/api/account/avatar",
     "/api/settings",
@@ -222,6 +224,7 @@ class LocalServices:
     account_avatar: AccountAvatar | None = None
     settings_recovery: bool = False
     close_server: Callable[[], None] | None = None
+    legacy_viewing: LegacySeenTransfer | None = None
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -876,6 +879,49 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         ):
             raise HTTPException(status_code=401, detail="Sign-in required.")
         return data.legacy_migration.status(viewer.owner_id)
+
+    @app.get("/api/legacy-viewing")
+    def legacy_viewing_status(request: Request) -> dict[str, object]:
+        migration = services.legacy_viewing
+        if migration is None or services.network.mode != "loopback" or services.settings_recovery:
+            return {"available": False}
+        viewer = request.state.discovery_viewer
+        if viewer.owner_id is None:
+            raise HTTPException(status_code=401, detail="Sign-in required.")
+        return migration.status(viewer.owner_id)
+
+    @app.put("/api/legacy-viewing")
+    async def legacy_viewing_merge(request: Request) -> dict[str, object]:
+        migration = services.legacy_viewing
+        if migration is None or services.network.mode != "loopback" or services.settings_recovery:
+            raise HTTPException(status_code=404, detail="No local v3 profile is configured.")
+        owner = request.state.discovery_viewer.owner_id
+        if owner is None:
+            raise HTTPException(status_code=401, detail="Sign-in required.")
+        try:
+            change = SeenCommand.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(
+                status_code=422, detail="Choose a valid viewing history action."
+            ) from None
+
+        def allowed() -> bool:
+            current = validated_session(request)
+            return (
+                current.authenticated
+                and current.owner_id == owner
+                and not services.recovery.load().safe_mode
+            )
+
+        try:
+            return await run_in_threadpool(migration.execute, owner, change, allowed)
+        except LegacySourceError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except sqlite3.Error, OSError, ValueError:
+            raise HTTPException(
+                status_code=503,
+                detail="The reading history was not imported. Prepare another preview.",
+            ) from None
 
     @app.put("/api/legacy-archive")
     async def legacy_archive_action(request: Request) -> dict[str, object]:
@@ -1931,6 +1977,11 @@ def main() -> None:
         type=Path,
         help="Select a read-only v3 SQLite source for the local Storage importer.",
     )
+    parser.add_argument(
+        "--legacy-profile",
+        type=Path,
+        help="Select a separate, read-only v3 profile for verified viewing history import.",
+    )
     parser.add_argument("--port", type=int, help="Override the saved listener port.")
     parser.add_argument("--public-origin", help="Fixed HTTPS origin for LAN or reverse proxy.")
     parser.add_argument("--tls-cert", type=Path)
@@ -1960,8 +2011,12 @@ def main() -> None:
         parser.error("The Windows tray is available only for the Windows loopback listener.")
     if args.windows_tray and args.port is not None and not 1 <= args.port <= 65535:
         parser.error("The Windows tray requires a fixed local port.")
-    if args.legacy_archive is not None and args.public_origin:
-        parser.error("A legacy archive can only be selected on the local loopback listener.")
+    if (args.legacy_archive is not None or args.legacy_profile is not None) and args.public_origin:
+        parser.error("A legacy source can only be selected on the local loopback listener.")
+    if args.legacy_profile is not None:
+        old, new = args.legacy_profile.resolve(), args.data_dir.resolve()
+        if old.is_relative_to(new) or new.is_relative_to(old):
+            parser.error("The v3 profile must remain separate from Discovery 4 data.")
     if (args.app_catalog and args.app_catalog_url) or (
         bool(args.app_catalog or args.app_catalog_url) != bool(args.app_catalog_key)
     ):
@@ -2089,6 +2144,7 @@ def main() -> None:
                 )
             )
         )
+        seen = SeenStore(args.data_dir / "gallery-seen.sqlite")
         modules = ModuleRegistry(
             args.data_dir,
             services.settings,
@@ -2116,7 +2172,7 @@ def main() -> None:
             else None,
             card_metadata=CardMetadata(social_wire, followers) if browser else None,
             artwork_details=ArtworkDetailService(social_wire) if browser else None,
-            seen=SeenStore(args.data_dir / "gallery-seen.sqlite"),
+            seen=seen,
             time_machine=history,
             profile_features=profile,
             community=Community(
@@ -2175,6 +2231,9 @@ def main() -> None:
             account_avatar=AccountAvatar(social_wire, media) if browser else None,
             packages=packages,
             content=content,
+            legacy_viewing=LegacySeenTransfer(args.legacy_profile / "taste.sqlite3", seen)
+            if args.legacy_profile is not None
+            else None,
         )
         with (
             legacy_callback_listener(browser),

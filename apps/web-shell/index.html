@@ -271,6 +271,22 @@
         <h2 id="archive-title">Storage</h2>
         <p id="archive-status" aria-live="polite">Reading archive…</p>
         <p id="archive-feedback" class="notice" aria-live="polite"></p>
+        <div id="legacy-viewing" class="storage-section" hidden>
+          <h3>v3 creator viewing history</h3>
+          <p class="hint">
+            Import reliable creator visits from the selected v3 profile only
+            when it belongs to the current Civitai account.
+          </p>
+          <p id="legacy-viewing-status" role="status"></p>
+          <div class="actions">
+            <button id="legacy-viewing-preview" type="button">
+              Preview viewing history
+            </button>
+            <button id="legacy-viewing-merge" type="button" hidden>
+              Import viewing history
+            </button>
+          </div>
+        </div>
         <div class="storage-section">
           <h3>Collection coverage</h3>
           <p class="hint">

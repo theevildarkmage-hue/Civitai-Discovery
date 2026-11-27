@@ -1,11 +1,16 @@
 """Read the v3 profile's proven owner-bound viewing encounters without writing its files."""
 
+import secrets
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from .gallery_seen import SeenStore
 from .legacy_archive_source import LegacySourceError, _table_columns, open_legacy
@@ -98,3 +103,74 @@ def import_seen(
             (row for row in _rows(db, time.monotonic() + MAX_SCAN_SECONDS) if row is not None),
             authorized,
         )
+
+
+class SeenCommand(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    action: Literal["preview", "merge"]
+    ticket: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
+
+
+@dataclass(frozen=True)
+class PreparedSeen:
+    plan: SeenImportPlan
+    ticket: str
+    expires: float
+    imported: int | None = None
+
+
+class LegacySeenTransfer:
+    def __init__(self, source: Path, target: SeenStore) -> None:
+        self.source = source
+        self.target = target
+        self.lock = threading.RLock()
+        self.pending: PreparedSeen | None = None
+
+    def status(self, owner: int) -> dict[str, object]:
+        with self.lock:
+            pending = self.pending
+            if (
+                pending is None
+                or pending.plan.owner != owner
+                or pending.expires <= time.monotonic()
+            ):
+                return {"available": True, "phase": "idle"}
+            return {
+                "available": True,
+                "phase": "complete" if pending.imported is not None else "preview",
+                "counts": pending.plan.projection(),
+                "ticket": pending.ticket,
+                "imported": pending.imported,
+            }
+
+    def execute(
+        self, owner: int, command: SeenCommand, allowed: Callable[[], bool]
+    ) -> dict[str, object]:
+        with self.lock:
+            if not allowed():
+                raise LegacySourceError("Import is not authorized for this session.")
+            if command.action == "preview" and command.ticket is None:
+                self.pending = None
+                plan = preview_seen(self.source, owner)
+                if not allowed():
+                    raise LegacySourceError("Import is not authorized for this session.")
+                self.pending = PreparedSeen(plan, secrets.token_hex(16), time.monotonic() + 600)
+            else:
+                pending = self.pending
+                if (
+                    command.action != "merge"
+                    or pending is None
+                    or pending.plan.owner != owner
+                    or pending.expires <= time.monotonic()
+                    or command.ticket is None
+                    or not secrets.compare_digest(pending.ticket, command.ticket)
+                ):
+                    raise LegacySourceError(
+                        "Prepare the viewing history preview again before importing."
+                    )
+                if pending.imported is None:
+                    imported = import_seen(self.source, self.target, owner, pending.plan, allowed)
+                    self.pending = PreparedSeen(
+                        pending.plan, pending.ticket, pending.expires, imported
+                    )
+            return self.status(owner)
