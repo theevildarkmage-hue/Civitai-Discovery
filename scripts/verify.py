@@ -24,7 +24,9 @@ from scripts.verify_pytest import LIMIT_ENV, TEST_SECONDS, TRACE_ENV  # noqa: E4
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pytest", nargs=argparse.REMAINDER, help="Bound a targeted pytest run.")
+    focused = parser.add_mutually_exclusive_group()
+    focused.add_argument("--pytest", nargs=argparse.REMAINDER, help="Bound a targeted pytest run.")
+    focused.add_argument("--visual", action="store_true", help="Bound the strict image comparison.")
     options = parser.parse_args()
     if options.pytest == []:
         parser.error("Supply at least one pytest argument, or omit --pytest for the full gate.")
@@ -46,6 +48,10 @@ def main() -> int:
     targeted = options.pytest is not None
     if targeted:
         steps = [("focused pytest", 1500, (python, "-m", "pytest", "-q", *options.pytest))]
+    elif options.visual:
+        steps = [
+            ("strict local visual comparison", 30, (python, "scripts/preview_visuals.py", "check"))
+        ]
     location = ROOT / "artifacts" / "verification"
     location.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="run-", dir=location))
@@ -70,6 +76,10 @@ def main() -> int:
         emit(f"[verify] Local evidence: {run.relative_to(ROOT).as_posix()}")
         if targeted:
             emit("[verify] Targeted tests only. This run cannot close an acceptance gate.")
+        elif options.visual:
+            emit(
+                "[verify] Visual comparison only. Browser capture and full acceptance stay separate."
+            )
         for name, budget, step in steps:
             result = run_stage(
                 name,
@@ -90,6 +100,8 @@ def main() -> int:
                 return result.status if result.status > 0 else 128 - result.status
         if targeted:
             emit("[verify] Targeted tests passed.")
+        elif options.visual:
+            emit("[verify] Strict visual comparison passed.")
         else:
             emit(f"[verify] All {len(statuses)} stages passed.")
         return 0
