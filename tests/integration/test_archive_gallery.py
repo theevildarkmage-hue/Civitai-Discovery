@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from discovery_core.archive_gallery import (
     reaction_counts,
 )
 from discovery_core.module_contracts import ModulePackage
+from discovery_core.modules import ModuleRegistry
+from discovery_core.state import Recovery, SettingsStore
 from gallery_fixture import CDN, DAY, gallery_fixture
 from pydantic import ValidationError
 
@@ -147,6 +150,7 @@ def test_gallery_package_requires_separate_capability_and_media_consent() -> Non
     assert spec.screen[0].kind == "gallery"
     for permission, message in (
         ("archive.gallery", "Gallery blocks require"),
+        ("archive.build", "Building archive periods requires"),
         ("archive.media", "Media-enabled blocks require"),
         ("gallery.personal", "Personal views require"),
         ("gallery.recommend", "Recommendation views require"),
@@ -159,3 +163,23 @@ def test_gallery_package_requires_separate_capability_and_media_consent() -> Non
         document["permissions"].remove(permission)
         with pytest.raises(ValidationError, match=message):
             ModulePackage.model_validate_json(json.dumps(document))
+
+
+def test_archive_build_optional_field_does_not_revoke_v1_gallery_consent(tmp_path: Path) -> None:
+    raw = json.loads(Path("modules/daily-gallery/app.json").read_bytes())
+    raw["screen"][0].pop("build")
+    raw["permissions"].remove("archive.build")
+    raw["version"] = "0.7.0"
+    old = ModulePackage.model_validate_json(json.dumps(raw))
+    canonical = old.model_dump(mode="json")
+    canonical["screen"][0].pop("build")
+    prior_signature = hashlib.sha256(
+        json.dumps(canonical, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    registry = ModuleRegistry(
+        tmp_path,
+        SettingsStore(tmp_path / "settings.json"),
+        Recovery(tmp_path / "boot.json"),
+        lambda _: [],
+    )
+    assert registry._approval(old) == prior_signature

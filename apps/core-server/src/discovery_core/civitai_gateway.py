@@ -144,14 +144,18 @@ class ListingGateway:
         cancel: threading.Event,
         *,
         lane: Literal["interactive", "collection"] = "collection",
+        expected_owner: int | None = None,
+        allowed: Callable[[], bool] | None = None,
     ) -> Page:
         if type(rating) is not int or rating not in LEVELS.values():
             raise GatewayError("rating-parameter")
         if cursor is not None and (not cursor or len(cursor) > 1024 or not cursor.isprintable()):
             raise GatewayError("cursor-parameter")
         credentials = self.credential()
-        if credentials is None:
+        if credentials is None or (expected_owner is not None and credentials[0] != expected_owner):
             raise GatewayError("civitai-sign-in-required", 60)
+        if allowed is not None and not allowed():
+            raise GatewayError("request-canceled")
         member, access = credentials
         key = (member, rating, cursor)
         deadline = time.monotonic() + 10
@@ -183,9 +187,9 @@ class ListingGateway:
                 if lane == "collection":
                     wait = max(0.0, self.next_collection - self.clock())
                     self.next_collection = max(self.next_collection, self.clock()) + self.interval
-            if cancel.wait(wait):
+            if cancel.wait(wait) or (allowed is not None and not allowed()):
                 raise GatewayError("request-canceled")
-            result = self._load(member, rating, cursor, access, cancel)
+            result = self._load(member, rating, cursor, access, cancel, allowed)
             with self.condition:
                 self.interval = max(0.15, self.interval * 0.9)
                 self.cache[key] = (self.clock() + 20, result)
@@ -253,7 +257,13 @@ class ListingGateway:
                 reservation.release()
 
     def _load(
-        self, owner: int, rating: int, cursor: str | None, access: str, cancel: threading.Event
+        self,
+        owner: int,
+        rating: int,
+        cursor: str | None,
+        access: str,
+        cancel: threading.Event,
+        allowed: Callable[[], bool] | None = None,
     ) -> Page:
         params = {
             "browsingLevel": str(rating),
@@ -264,7 +274,7 @@ class ListingGateway:
         }
         if cursor is not None:
             params["cursor"] = cursor
-        return self._request_page(params, access, cancel, owner, rating)
+        return self._request_page(params, access, cancel, owner, rating, allowed)
 
     def _request_page(
         self,

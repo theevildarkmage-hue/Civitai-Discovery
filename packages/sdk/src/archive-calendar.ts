@@ -113,6 +113,7 @@ export function archiveCalendar(
   current: () => CalendarSelection,
   choose: (value: CalendarSelection, exact: boolean) => void,
   lookup: (month: string, signal: AbortSignal) => Promise<CalendarData>,
+  build?: (value: CalendarSelection, focus: () => HTMLElement) => void,
 ) {
   const root = node("div");
   root.className = "archive-calendar";
@@ -183,6 +184,15 @@ export function archiveCalendar(
   );
   recent.title = "Yesterday in Chicago, the latest finished local day";
   shortcuts.append(latest, recent);
+  const setup =
+    build &&
+    button("Build or rebuild", () => {
+      const selected = current();
+      if (!selected.day) return;
+      close();
+      build(selected, () => trigger);
+    });
+  if (setup) shortcuts.append(setup);
   panel.append(head, week, status, grid, legend, pickPeriod, shortcuts);
   root.append(trigger, panel);
 
@@ -209,6 +219,7 @@ export function archiveCalendar(
     next.disabled = shown >= latestDay.slice(0, 7);
     latest.disabled = !active?.latest;
     const state = current();
+    if (setup) setup.disabled = !state.day;
     const coverage = new Map(active?.days.map((entry) => [entry.day, entry]));
     const beginning = new Date(first);
     beginning.setUTCDate(1 - ((first.getUTCDay() + 6) % 7));

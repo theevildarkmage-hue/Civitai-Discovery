@@ -180,6 +180,11 @@
           "default": false,
           "title": "Seen Tracking",
           "type": "boolean"
+        },
+        "build": {
+          "default": false,
+          "title": "Build",
+          "type": "boolean"
         }
       },
       "required": [
@@ -385,6 +390,7 @@
         "enum": [
           "archive.read",
           "archive.gallery",
+          "archive.build",
           "gallery.personal",
           "gallery.recommend",
           "gallery.actions",

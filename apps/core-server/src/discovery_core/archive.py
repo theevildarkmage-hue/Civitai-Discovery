@@ -79,6 +79,10 @@ class CoverageError(ArchiveError):
     pass
 
 
+class CollectionRetired(ArchiveError):
+    pass
+
+
 @dataclass(frozen=True)
 class Window:
     day: str
@@ -372,6 +376,7 @@ class Archive:
         observed_at: int,
         ordered: bool,
         covered: bool,
+        still_authorized: Callable[[], bool] | None = None,
     ) -> bool:
         if len(artwork) > MAX_PAGE:
             raise CoverageError("page-limit")
@@ -430,6 +435,8 @@ class Archive:
                     *feed.key,
                 ),
             )
+            if still_authorized is not None and not still_authorized():
+                raise CollectionRetired("Collection scope changed before checkpointing.")
         return complete
 
     def overview(self, *, ratings: tuple[int, ...] = ALL_RATINGS) -> dict[str, object]:

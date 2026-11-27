@@ -17,6 +17,7 @@ from .capture_schedule import capture_slots, stored_seed
 from .civitai_gateway import ListingGateway, Page
 from .collection import Collection
 from .diagnostics import Diagnostics, Event
+from .gallery_build import BuildScope, Fetch, GalleryBuilder
 from .snapshots import Snapshots
 from .social_gateway import SocialError
 from .state import CapturePreferences, CaptureUpdate, SettingsConflict, SettingsStore
@@ -53,6 +54,7 @@ class DataServices:
         except OSError, ValueError:
             self.capture_seed = None
         self.gateway = ListingGateway(credential)
+        self.fetch_override = fetch
         self.collection = Collection(
             self.archive,
             fetch or self.gateway.fetch,
@@ -66,6 +68,35 @@ class DataServices:
         self.idle_tick: Callable[[], None] | None = None
         self.manual_lock = threading.Lock()
         self.manual_windows: tuple[Window, ...] = ()
+        self.gallery_builder: GalleryBuilder | None = None
+
+    def configure_gallery_builder(self, approved: Callable[[BuildScope], bool]) -> None:
+        def permitted(scope: BuildScope) -> bool:
+            grant = self.credential()
+            return grant is not None and grant[0] == scope.owner and approved(scope)
+
+        def scope_fetch(scope: BuildScope) -> Fetch:
+            def fetch(rating: int, cursor: str | None, cancel: threading.Event) -> Page:
+                return self.gateway.fetch(
+                    rating,
+                    cursor,
+                    cancel,
+                    expected_owner=scope.owner,
+                    allowed=lambda: permitted(scope),
+                )
+
+            return fetch
+
+        self.gallery_builder = GalleryBuilder(
+            self.archive.path.parent,
+            self.archive,
+            self.collection.fetch,
+            self.collection.active,
+            permitted,
+            clock=self.clock,
+            on_retry=lambda: self.capture_event("capture_retry_wait"),
+            scope_fetch=scope_fetch if self.fetch_override is None else None,
+        )
 
     def collection_ratings(self) -> tuple[int, ...]:
         return COLLECTION_RATINGS[self.settings.read().core.collection_coverage]
@@ -82,7 +113,8 @@ class DataServices:
         return {
             **self.archive.overview(ratings=self.collection_ratings()),
             "backups": self.snapshots.names(),
-            "collectionActive": self.collection.active.locked(),
+            "collectionActive": self.collection.active.locked()
+            or (self.gallery_builder is not None and self.gallery_builder.running),
             "retentionPolicy": "unlimited",
         }
 
@@ -123,6 +155,10 @@ class DataServices:
         from datetime import date
 
         if action.action == "refresh":
+            if self.gallery_builder is not None and self.gallery_builder.running:
+                raise ValueError(
+                    "Stop the selected gallery build before starting another collection."
+                )
             day = date.fromisoformat(action.day) if action.day is not None else None
             targets = self.collection.windows(day)
             added = self.collection.trigger(
@@ -140,6 +176,8 @@ class DataServices:
                 self.wake.set()
             return {"queued": added}
         if action.action == "pause":
+            if self.gallery_builder is not None:
+                self.gallery_builder.suspend()
             with self.manual_lock:
                 self.manual_windows = ()
             return {"paused": self.collection.pause()}
@@ -153,6 +191,8 @@ class DataServices:
         if action.action == "restore":
             if not action.name or not action.confirmation:
                 raise ValueError("Confirm the snapshot name to restore.")
+            if self.gallery_builder is not None and self.gallery_builder.running:
+                raise ValueError("Stop the selected gallery build before restoring a backup.")
             if not self.collection.active.acquire(blocking=False):
                 raise ValueError("Pause collection before restoring a backup.")
             try:
@@ -173,6 +213,12 @@ class DataServices:
         finally:
             self.shutdown.set()
             self.collection.cancel.set()
+            if self.gallery_builder is not None:
+                try:
+                    self.gallery_builder.suspend()
+                except ArchiveError, sqlite3.Error, OSError:
+                    # The worker is still canceled. A previously committed cursor is safe to resume.
+                    pass
             self.wake.set()
             thread.join(timeout=30)
             if thread.is_alive():
@@ -199,6 +245,8 @@ class DataServices:
             self.wake.clear()
 
     def capture_step(self, now: int) -> int:
+        if self.gallery_builder is not None and self.gallery_builder.running:
+            return self.gallery_builder.tick()
         if self.collection.cancel.is_set():
             return 0
         settings = self.settings.read().core

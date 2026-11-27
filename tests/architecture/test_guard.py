@@ -108,6 +108,16 @@ def test_archive_calendar_is_brokered_by_core_and_drawn_by_sdk() -> None:
     assert "archive-calendar-grid" not in shell
 
 
+def test_gallery_build_controls_use_shared_confirmation_and_no_transport_authority() -> None:
+    path = "packages/sdk/src/gallery-build.ts"
+    shared = (ROOT / path).read_text(encoding="utf-8")
+    host = (ROOT / "apps/web-shell/src/gallery.ts").read_text(encoding="utf-8")
+    broker = (ROOT / "apps/web-shell/src/apps.ts").read_text(encoding="utf-8")
+    assert "confirmAction(" in shared and "galleryBuildPanel(" in host
+    assert "/api/app-gallery-build" not in shared and "/api/app-gallery-build" not in host
+    assert broker.count("/api/app-gallery-build") == 1 and examine(path, shared, []) == []
+
+
 def test_every_requirement_has_exactly_one_primary_layer() -> None:
     boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
     approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)

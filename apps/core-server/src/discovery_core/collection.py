@@ -5,7 +5,14 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 
-from .archive import ALL_RATINGS, Archive, CoverageError, Window, finished_windows
+from .archive import (
+    ALL_RATINGS,
+    Archive,
+    CollectionRetired,
+    CoverageError,
+    Window,
+    finished_windows,
+)
 from .civitai_gateway import GatewayError, Page
 
 
@@ -75,6 +82,7 @@ class Collection:
         *,
         windows: tuple[Window, ...] | None = None,
         allowed: Callable[[], bool] = lambda: True,
+        review_commit: bool = False,
     ) -> int:
         if not 1 <= pages <= 20 or not self.active.acquire(blocking=False):
             return 0
@@ -102,7 +110,10 @@ class Collection:
                         observed_at=now,
                         ordered=True,
                         covered=page.covered,
+                        still_authorized=allowed if review_commit else None,
                     )
+                except CollectionRetired:
+                    break
                 except CoverageError as error:
                     self.archive.retry(feed, now + 60, str(error), paused=feed.attempts >= 2)
                 except GatewayError as error:

@@ -278,6 +278,12 @@ def test_gateway_fixed_url_account_cache_and_retry_after() -> None:
         )
     assert len(received) == 6 and calls == [1]
     actor[0] = 2
+    with pytest.raises(GatewayError, match="civitai-sign-in-required"):
+        gateway.fetch(1, None, Event(), expected_owner=1)
+    assert calls == [1]
+    with pytest.raises(GatewayError, match="request-canceled"):
+        gateway.fetch(1, None, Event(), expected_owner=2, allowed=lambda: False)
+    assert calls == [1]
     gateway.fetch(1, None, Event(), lane="interactive")
     assert calls == [1, 2]
     with pytest.raises(GatewayError) as first:

@@ -11,6 +11,7 @@ Description = Annotated[str, Field(min_length=1, max_length=400)]
 Permission = Literal[
     "archive.read",
     "archive.gallery",
+    "archive.build",
     "gallery.personal",
     "gallery.recommend",
     "gallery.actions",
@@ -62,6 +63,7 @@ class GalleryBlock(Spec):
     collection_actions: bool = False
     hide_artist: bool = False
     seen_tracking: bool = False
+    build: bool = False
 
 
 class HistoryBlock(Spec):
@@ -152,6 +154,8 @@ class ModulePackage(Spec):
                 raise ValueError("Archive blocks require archive permission.")
             if block.kind == "gallery" and "archive.gallery" not in self.permissions:
                 raise ValueError("Gallery blocks require gallery permission.")
+            if block.kind == "gallery" and block.build and "archive.build" not in self.permissions:
+                raise ValueError("Building archive periods requires separate permission.")
             if (
                 block.kind == "gallery"
                 and block.personal_views

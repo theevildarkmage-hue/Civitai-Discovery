@@ -35,6 +35,9 @@ from .data_http import DataServices, register_data
 from .diagnostics import Diagnostics
 from .follower_counts import FollowerCounts
 from .gallery_actions import ActionCommand, ActionRejected, ActionUncertain, GalleryActions
+from .gallery_build import BuildBusy, BuildScope, GalleryBuilder
+from .gallery_build_plan import BuildCommand, BuildSelection
+from .gallery_build_plan import Coverage as BuildCoverage
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
 from .identity_http import (
@@ -81,6 +84,7 @@ PRIVATE_ROUTES = (
     "/api/app-screen",
     "/api/app-gallery",
     "/api/app-gallery-calendar",
+    "/api/app-gallery-build",
     "/api/app-gallery-artwork",
     "/api/app-gallery-creator",
     "/api/app-gallery-decorations",
@@ -234,6 +238,9 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         )
     if services.data:
         register_data(app, services.data, bounded_json, diagnostics=services.diagnostics)
+        if services.modules is not None:
+            services.data.configure_gallery_builder(services.modules.build_allowed)
+            services.modules.gallery_builder_ready = True
     else:
 
         @app.get("/api/capture")
@@ -489,6 +496,81 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(
                 status_code=503, detail="Saved-day coverage is unavailable."
             ) from None
+
+    def build_target(
+        request: Request,
+        app_id: str,
+        choices: BuildSelection,
+    ) -> tuple[GalleryBuilder, BuildScope]:
+        data, registry = services.data, services.modules
+        if data is None or registry is None or data.gallery_builder is None:
+            raise HTTPException(status_code=404, detail="Gallery collection is unavailable.")
+        try:
+            live = validated_session(request)
+            if live.owner_id != request.state.discovery_viewer.owner_id:
+                raise ModuleUnavailable("Account changed.")
+            scope = registry.build_scope(app_id, choices, live)
+            return data.gallery_builder, scope
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Gallery collection is unavailable."
+            ) from None
+
+    @app.get("/api/app-gallery-build")
+    def gallery_build_status(
+        request: Request,
+        app_id: Annotated[str, Query(max_length=40)],
+        day: date,
+        segment: Segment,
+        coverage: BuildCoverage,
+    ) -> dict[str, object]:
+        choices = BuildSelection(day=day, segment=segment, coverage=coverage)
+        builder, scope = build_target(request, app_id, choices)
+        try:
+            status = builder.status(scope)
+            if build_target(request, app_id, choices)[1] != scope:
+                raise HTTPException(status_code=404, detail="Gallery collection is unavailable.")
+            return status
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Choose a finished gallery day.") from None
+        except ArchiveError, sqlite3.Error, OSError:
+            raise HTTPException(
+                status_code=503, detail="The build checkpoint is unavailable."
+            ) from None
+
+    @app.put("/api/app-gallery-build")
+    async def gallery_build_command(
+        request: Request,
+        app_id: Annotated[str, Query(max_length=40)],
+        day: date,
+        segment: Segment,
+        coverage: BuildCoverage,
+    ) -> dict[str, object]:
+        try:
+            command = BuildCommand.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Choose a valid build action.") from None
+
+        def apply() -> dict[str, object]:
+            choices = BuildSelection(day=day, segment=segment, coverage=coverage)
+            builder, scope = build_target(request, app_id, choices)
+            try:
+                result = builder.command(scope, command)
+                if services.data is not None:
+                    services.data.wake.set()
+                return result
+            except BuildBusy as error:
+                raise HTTPException(status_code=409, detail=str(error)) from None
+            except ValueError:
+                raise HTTPException(
+                    status_code=422, detail="Choose a finished gallery day."
+                ) from None
+            except ArchiveError, sqlite3.Error, OSError:
+                raise HTTPException(
+                    status_code=503, detail="The build checkpoint is unavailable."
+                ) from None
+
+        return await run_in_threadpool(apply)
 
     @app.get("/api/app-gallery-personal")
     def personal_gallery_status(request: Request, app_id: str) -> dict[str, object]:

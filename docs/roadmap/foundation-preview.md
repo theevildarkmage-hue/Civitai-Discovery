@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 37 |
-| Partial | 43 |
+| Passed | 38 |
+| Partial | 42 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -117,6 +117,8 @@ My Profile and Settings share archive capture fields. The built browser changed 
 
 Daily Gallery now renders the SDK calendar in the existing date field and reads only core receipts on open, month change and focus. The built desktop, tablet and phone repeat the pinned v3 coverage matrix. They demonstrate the latest finished Chicago day, latest saved period, exact half selection, an out-of-order month response, authorization failures, preserved outage markers and covered tab restoration without provider reads. The comparison captures under `artifacts/foundation/gallery-calendar` use identical dates and coverage but different synthetic background artwork. D01 remains partial until the startup/reload comparison has also been exercised on migrated D16 data.
 
+Daily Gallery's optional build panel now exercises range and rating choices without contacting the provider until Start. The browser stops a held Evening page, leaves the partially available gallery intact, reloads and continues at the saved Evening cursor without rereading Morning. The explicit rebuild confirmation names the date, half and rating scope. The browser can still open the original gallery while the new scan is held and after an unreachable range. A successful scan merges both old and new data. The approval compatibility and core rollback checks cover fresh versus legacy package authorization and stale commits. Setup, paused, confirm, rebuild and failure cases are reproduced in dark desktop and light tablet captures under `artifacts/foundation/gallery-build`.
+
 ## Continuation point
 
-Continue D04 using pinned `app.js` setup/build state, `discovery/history.py` estimate and rebuild handling, plus the pinned half-day, full-day and recovery replays. Add precise range and rating selection, owner-confirmed rebuild, checkpointed Stop/resume and read-only estimate/progress without dropping the last served archive. Continue D07 normalization/backfill and D16 read-only migration separately. Replay D01 against the migrated archive. Hosted Supabase remains deferred.
+D04's gate and strict shell visual check passed after regenerating the public manifest schema. Continue D07. The duplicate and observation helpers have standalone fixtures and are not wired yet. Connect the selected date and whole-archive report through Storage, compare current rating policy, and integrate canonical labels and archive backfill from already authorized grouped reads. Verify malformed ratings and keep prompts on demand. Then implement D16 read-only migration and replay D01 on the imported archive. Hosted Supabase remains deferred.

@@ -25,6 +25,8 @@ from .community_wire import CommunityError
 from .content_mirror import ContentMirror
 from .content_policy import Audience, ContentShape, Switches
 from .gallery_actions import ActionCommand, GalleryActions, Target
+from .gallery_build import BuildScope
+from .gallery_build_plan import BuildSelection
 from .gallery_calendar import gallery_calendar
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
@@ -82,6 +84,7 @@ class ModuleRegistry:
         self.recovery = recovery
         self.previews = previews
         self.archive_gallery = gallery
+        self.gallery_builder_ready = False
         self.social = social
         self.recommendations = recommendations
         self.content = content
@@ -138,8 +141,19 @@ class ModuleRegistry:
             pass
 
     def _approval(self, package: ModulePackage) -> str:
+        # Adding a false-by-default block grant must not revoke old approvals.
+        inactive_build_grants = {
+            index: {"build"}
+            for index, block in enumerate(package.screen)
+            if block.kind == "gallery" and not block.build
+        }
         return hashlib.sha256(
-            (self.bindings.get(package.id, "") + package.model_dump_json()).encode()
+            (
+                self.bindings.get(package.id, "")
+                + package.model_dump_json(
+                    exclude={"screen": inactive_build_grants} if inactive_build_grants else None,
+                )
+            ).encode()
         ).hexdigest()
 
     def restore_approval(self, name: str) -> None:
@@ -897,6 +911,32 @@ class ModuleRegistry:
             ):
                 raise ModuleUnavailable("Saved-day coverage is unavailable.")
         return result
+
+    def _may_build(self, app: str) -> str:
+        self._gallery_for(app)
+        package = self.packages[app]
+        if (
+            not self.gallery_builder_ready
+            or "archive.build" not in package.permissions
+            or not any(block.kind == "gallery" and block.build for block in package.screen)
+        ):
+            raise ModuleUnavailable("Gallery collection is unavailable.")
+        return self._approval(package)
+
+    def build_scope(self, app: str, selection: BuildSelection, viewer: SessionState) -> BuildScope:
+        with self.lock:
+            if not viewer.authenticated or viewer.owner_id is None:
+                raise ModuleUnavailable("Gallery collection is unavailable.")
+            return BuildScope(
+                owner=viewer.owner_id, app=app, approval=self._may_build(app), selection=selection
+            )
+
+    def build_allowed(self, scope: BuildScope) -> bool:
+        with self.lock:
+            try:
+                return self._may_build(scope.app) == scope.approval
+            except ModuleUnavailable:
+                return False
 
     def _personal_for(self, app: str, view: PersonalView | None) -> SocialSnapshots:
         self._gallery_for(app)
@@ -1689,6 +1729,13 @@ class ModuleRegistry:
                 rendered = block.model_dump(mode="json")
                 if block.kind == "gallery":
                     rendered["seen_tracking"] = block.seen_tracking and self._has_seen(app, viewer)
+                    rendered["build"] = (
+                        self.gallery_builder_ready
+                        and block.build
+                        and viewer is not None
+                        and viewer.authenticated
+                        and viewer.owner_id is not None
+                    )
                 if block.kind in ("gallery", "history", "community"):
                     rendered["collection_actions"] = (
                         block.collection_actions and self.collections is not None

@@ -43,7 +43,12 @@ export function confirmAction(
     "close",
     () => {
       dialog.remove();
-      const focus = trigger.isConnected ? trigger : options.fallback?.();
+      const focus =
+        trigger.isConnected &&
+        !trigger.closest("[hidden]") &&
+        !trigger.matches(":disabled")
+          ? trigger
+          : options.fallback?.();
       focus?.focus({ preventScroll: true });
     },
     { once: true },

@@ -1,0 +1,12 @@
+# ADR-0024: Selected archive builds and non-destructive rebuilds
+
+- Status: Accepted
+- Scope: D04
+
+Approve `archive.build` separately from `archive.gallery`. A module declares a gallery build block and the SDK opens the same panel and confirmation dialog for any such block. Core uses the approved package fingerprint and the current Civitai owner. Older packages that do not use the field keep their previous approval digest. The shell does not choose provider routes, receive listing cursors, or persist account or checkpoint data.
+
+Opening the panel reads local receipts and a planning estimate only. Use the pinned v3 benchmark corpus sizes, adjusted for the v4 public API page cap, and show the clean and delayed range as an estimate. It is not a reach guarantee or a claim about the current network. Dates and selected half-days are canonical Chicago windows. All day is the union of two halves. Safe, Mature and All are the existing collection rating groups and do not change the user's browsing or automatic capture settings. The existing approved listing gateway handles actual reads. Do not use the v3 diagnostic browser search transport.
+
+Build missing data using the existing archive's exact per-rating and per-period cursor. An explicit build reserves the core collection lane while working. Stop affects only the selected job. Retain already committed pages and recheck owner and package authority at the page transaction, including after a held response. After a service restart, continue only when the owner explicitly resumes. Bound retry attempts, allow provider backoff and retain checkpoints on an unproven boundary. No separate package-level collection engine exists.
+
+For a rebuild, show the selected date, period and coverage in the shared confirmation. Rescan into an isolated core SQLite archive so an unreachable range cannot first downgrade the existing receipts. Publish only after every selected feed crosses the required lower time boundary. Publication validates matching old and new windows and merges rows and membership in one transaction without deleting existing works. Older staged values cannot overwrite a newer main-archive observation. Failure, cancellation or revoked scope leaves the served archive unchanged. A replayed final merge is idempotent. This deliberately improves the pinned v3 path which needed a preflight probe before resetting its live feed checkpoints. The ordinary read-only calendar needs no collection grant.

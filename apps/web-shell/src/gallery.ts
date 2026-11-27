@@ -17,6 +17,10 @@ import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-foll
 import { artworkAppearanceMenu } from "../../../packages/sdk/src/artwork-appearance";
 import { holdArtworkLayout } from "../../../packages/sdk/src/artwork-layout";
 import {
+  galleryBuildPanel,
+  type BuildTransport,
+} from "../../../packages/sdk/src/gallery-build";
+import {
   archiveCalendar,
   coveredPeriod,
   latestChicagoDay,
@@ -174,6 +178,7 @@ export function renderGallery(
     window: GalleryWindow,
     ...command: Parameters<CreatorFollowAction>
   ) => ReturnType<CreatorFollowAction>,
+  buildTransport?: BuildTransport,
 ): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
@@ -214,6 +219,18 @@ export function renderGallery(
   }
   const segmentLabel = element("label", "Chicago time");
   segmentLabel.append(segment);
+  let lastCoverage: GalleryPage["coverage"] | undefined;
+  const build =
+    buildTransport &&
+    galleryBuildPanel(section, buildTransport, (selected) => {
+      calendar.clearCoverage();
+      if (date.value !== selected.day) return;
+      const target =
+        lastCoverage === "complete"
+          ? (segment.value as Segment)
+          : selected.segment;
+      void load(selected.day, target, 0);
+    });
   const calendar = archiveCalendar(
     () => ({ day: date.value, segment: segment.value as Segment }),
     (selected, exact) => {
@@ -231,6 +248,7 @@ export function renderGallery(
       );
     },
     monthCoverage,
+    build ? (selected, focus) => build.open(selected, focus) : undefined,
   );
   const datePair = element("div");
   datePair.className = "gallery-date-pair";
@@ -332,6 +350,7 @@ export function renderGallery(
   contentControls.append(contentInfo, checkTags);
   section.append(
     controls,
+    ...(build ? [build.root] : []),
     contentControls,
     personalTools,
     recommendations,
@@ -498,6 +517,7 @@ export function renderGallery(
     if (!section.isConnected) {
       window.removeEventListener("discovery-content-change", refreshForPolicy);
       calendar.dispose();
+      build?.dispose();
       restoringSelection?.abort();
       stopSeen?.();
       releaseLayout?.();
@@ -653,10 +673,13 @@ export function renderGallery(
           : data.personal?.generation) ?? undefined;
       updateModels(data.selectedModels, data.models);
       activeWindow = selected;
+      lastCoverage = data.coverage;
       date.value = data.day;
       date.max = latestChicagoDay();
       segment.value = data.segment;
       calendar.update();
+      if (data.coverage === "complete") build?.hide();
+      else if (build) build.open(selected);
       if (data.coverage === "complete")
         saveGallerySelection(app, {
           day: data.day,

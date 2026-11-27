@@ -6,6 +6,10 @@ import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
 import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
 import { readArtworkFacts } from "./artwork-facts-request";
 import type { ArtworkReactionCommand } from "../../../packages/sdk/src/artwork-reactions";
+import type {
+  BuildSelection,
+  BuildStatus,
+} from "../../../packages/sdk/src/gallery-build";
 import {
   ArtworkDeck,
   renderArtworkCard,
@@ -63,6 +67,7 @@ type ScreenBlock =
       artwork_details?: boolean;
       collection_actions?: boolean;
       hide_artist?: boolean;
+      build?: boolean;
     }
   | { kind: "profile"; title: string }
   | {
@@ -118,6 +123,8 @@ const permissionLabels: Record<string, string> = {
   "artwork.reactions.read": "Show your reaction state on eligible artwork",
   "gallery.personal": "Use your saved follows and reactions to rank artists",
   "archive.gallery": "Browse allowed creators in the daily archive",
+  "archive.build":
+    "Collect or rebuild selected archive periods when you choose",
   "archive.read": "Read allowed archive previews",
   "archive.media": "Display allowed photos and videos",
   "jobs.summary": "Refresh a small archive summary in the background",
@@ -530,6 +537,8 @@ export function createAppPanel(
         if (block.kind === "text") section.append(node("p", block.body));
         else if (block.kind === "gallery") {
           const remembersPosition = captureGallery === undefined;
+          const buildEndpoint = (selection: BuildSelection) =>
+            `/api/app-gallery-build?${new URLSearchParams({ app_id: id, ...selection })}`;
           const position = renderGallery(
             section,
             block.personal_views,
@@ -572,6 +581,21 @@ export function createAppPanel(
             block.social_actions
               ? (window, artwork, desired) =>
                   followArtworkCreator(id, artwork, window, request, desired)
+              : undefined,
+            block.build
+              ? {
+                  read: (choice, signal) =>
+                    request<BuildStatus>(buildEndpoint(choice), undefined, {
+                      signal,
+                    }),
+                  command: (choice, action) =>
+                    request<BuildStatus>(
+                      buildEndpoint(choice),
+                      action === "rebuild"
+                        ? { action, confirmation: choice.day }
+                        : { action },
+                    ),
+                }
               : undefined,
           );
           if (remembersPosition) captureGallery = { id, position };

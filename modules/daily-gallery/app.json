@@ -2,11 +2,12 @@
   "sdk": 1,
   "id": "daily-gallery",
   "name": "Daily Gallery",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "summary": "Explore the artists in your archive, day by day.",
   "theme": "mint",
   "permissions": [
     "archive.gallery",
+    "archive.build",
     "archive.media",
     "gallery.personal",
     "gallery.recommend",
@@ -24,6 +25,7 @@
       "collection_actions": true,
       "hide_artist": true,
       "seen_tracking": true,
+      "build": true,
       "personal_views": ["followed", "new", "for-you", "emerging"]
     }
   ]
