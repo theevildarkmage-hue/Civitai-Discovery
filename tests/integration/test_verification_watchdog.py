@@ -169,3 +169,4 @@ def test_failure_is_reported_before_the_next_case_and_persisted(tmp_path: Path) 
         i for i, line in enumerate(lines) if "[verify:test] START" in line and "test_later" in line
     )
     assert failure < later and "synthetic verification failure" in lines[failure + 1]
+    assert "[verify:test] at test_synthetic_failure.py:2" in lines[failure:later]

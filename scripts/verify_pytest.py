@@ -56,6 +56,19 @@ def pytest_runtest_makereport(
         if isinstance(message, str) and message:
             summary = message.splitlines()[0][:400]
             reporter.write_line(f"[verify:test] {summary}")
+        # Report the exact test-side call site, never a private absolute path.
+        traceback = getattr(report.longrepr, "reprtraceback", None)
+        for entry in reversed(getattr(traceback, "reprentries", ())):
+            location = getattr(entry, "reprfileloc", None)
+            source = getattr(location, "path", None)
+            line = getattr(location, "lineno", None)
+            if (
+                isinstance(source, str)
+                and type(line) is int
+                and Path(source).name == item.path.name
+            ):
+                reporter.write_line(f"[verify:test] at {item.path.name}:{line}")
+                break
     return report
 
 
