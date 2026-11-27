@@ -94,4 +94,6 @@ The [private denylist setup](../../CONTRIBUTING.md#set-up-a-private-identity-den
 
 The maintainer's private list is now configured in local Git metadata, including derived spelling and formatting variants. The checkout requires a nonempty list. The staged, commit-message and pre-push hooks automatically use it, and a supplemental list cannot displace it. The full-history check covers file content, names and commit metadata, including unreachable objects for exact owner matches. Negative tests use synthetic identities and audit output contains only status and redacted categories. Nothing from the private list is part of the publication candidate.
 
+The local file access check passed. Focused privacy and architecture regressions passed, and direct hook runs rejected synthetic identifiers in messages and history without echoing the fixture. The clean pre-push history check passed. No real identifier finding was confirmed and no history rewrite was needed.
+
 The pending public redistribution decision for the inherited header is independent of privacy validation. A passing scan does not authorize publication while that decision is open.

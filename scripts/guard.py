@@ -67,7 +67,13 @@ APPROVED = {
 
 
 def git(*args: str) -> bytes:
-    return subprocess.check_output(("git", *args), cwd=ROOT, timeout=20)  # noqa: S603, S607
+    # Git's raw diagnostics may contain private local paths or configuration.
+    return subprocess.check_output(  # noqa: S603
+        ("git", *args),  # noqa: S607
+        cwd=ROOT,
+        stderr=subprocess.PIPE,
+        timeout=20,
+    )
 
 
 def zone(name: str) -> tuple[str, str] | None:
