@@ -7,6 +7,8 @@ import os
 import re
 import subprocess  # noqa: S404
 import sys
+import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
@@ -24,6 +26,7 @@ PRIVACY = {
     ),
 }
 LOCAL_LIST = "DISCOVERY_PRIVATE_DENYLIST"
+LOCAL_LIST_NAME = "discovery-private-denylist.txt"
 SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
 PRIVATE_ARTIFACT = re.compile(
     r"(?:\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?|\.(?:log|har|vault|pem|key|pfx|p12|cadapp))$"
@@ -130,24 +133,117 @@ def architecture(path: str, source: str) -> list[str]:
 
 
 def privacy(path: str, source: str, denylist: list[str]) -> list[str]:
+    text = path + "\n" + source
     return [
-        *(label for label, pattern in PRIVACY.items() if pattern.search(path + "\n" + source)),
-        *(
-            "private denylist match"
-            for value in denylist
-            if value.casefold() in (path + "\n" + source).casefold()
-        ),
+        *(label for label, pattern in PRIVACY.items() if pattern.search(text)),
+        *(["private denylist match"] if private_identity_in(text, denylist) else []),
     ]
 
 
+def normalized(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).casefold()
+
+
+def private_identity_in(source: str, values: list[str]) -> bool:
+    if not values:
+        return False
+    text = normalized(source)
+    return any(normalized(value) in text for value in values if value)
+
+
+def read_denylist(git_dir: Path, *, required: bool = False, extra: Path | None = None) -> list[str]:
+    metadata = git_dir.resolve()
+    primary = metadata / "info" / LOCAL_LIST_NAME
+    paths = (primary,) if extra is None else (primary, extra)
+    entries: set[str] = set()
+    for index, path in enumerate(paths):
+        if not path.resolve().is_relative_to(metadata) or path.is_symlink():
+            raise ValueError("Private list is not a regular local Git metadata file")
+        if index == 0 and not path.exists() and not required:
+            continue
+        lines = {
+            normalized(item.strip())
+            for item in path.read_text(encoding="utf-8-sig").splitlines()
+            if item.strip()
+        }
+        if index == 0 and required and not lines:
+            raise ValueError("Required local list is empty")
+        entries.update(lines)
+    return sorted(entries)
+
+
 def denylist() -> list[str]:
-    name = os.environ.get(LOCAL_LIST)
-    if name is None:
-        return []
-    path = Path(name).resolve()
-    if path.is_relative_to(ROOT) and not path.is_relative_to(ROOT / ".git"):
-        raise ValueError("Keep the local denylist outside tracked project files.")
-    return [item.strip() for item in path.read_text(encoding="utf-8").splitlines() if item.strip()]
+    git_dir = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip())
+    try:
+        required = git("config", "--local", "--bool", "--get", "discovery.requirePrivateDenylist")
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        required = b"false"
+    extra = os.environ.get(LOCAL_LIST)
+    return read_denylist(
+        git_dir, required=required.strip() == b"true", extra=Path(extra) if extra else None
+    )
+
+
+def git_objects(raw: bytes) -> Iterable[tuple[bytes, bytes, bytes]]:
+    position = 0
+    while position < len(raw):
+        eol = raw.index(b"\n", position)
+        oid, kind, size = raw[position:eol].split()
+        end = eol + 1 + int(size)
+        if end >= len(raw) or raw[end] != 10:
+            raise ValueError("Truncated Git object data")
+        yield oid, kind, raw[eol + 1 : end]
+        position = end + 1
+
+
+def history_findings(
+    raw: bytes, reachable: set[bytes], values: list[str], hash_bytes: int
+) -> Counter[str]:
+    findings: Counter[str] = Counter()
+    for oid, kind, data in git_objects(raw):
+        if kind == b"tree":
+            paths = []
+            cursor = 0
+            while cursor < len(data):
+                stop = data.index(b"\x00", cursor)
+                _, name = data[cursor:stop].split(b" ", 1)
+                paths.append(name.decode("utf-8", errors="replace"))
+                cursor = stop + 1 + hash_bytes
+            content = "\n".join(paths)
+        else:
+            content = data.decode("utf-8", errors="replace")
+        if private_identity_in(content, values):
+            findings["private denylist match in local Git history"] += 1
+        if oid in reachable:
+            # Unreachable synthetic detector fixtures are not publishable refs.
+            for label, pattern in PRIVACY.items():
+                if pattern.search(content):
+                    findings[label + " in reachable Git history"] += 1
+        if kind in {b"commit", b"tag"}:
+            for line in content.split("\n\n", 1)[0].splitlines():
+                if line.startswith(("author ", "committer ", "tagger ")):
+                    identity = line.split(" ", 1)[1].rsplit(" ", 2)[0]
+                    if not PSEUDONYMOUS.fullmatch(identity):
+                        findings["non-pseudonymous local Git metadata"] += 1
+    return findings
+
+
+def verify_history(values: list[str]) -> int:
+    reachable = {
+        line.split(b" ", 1)[0]
+        for line in git("rev-list", "--objects", "--all", "--reflog", "HEAD").splitlines()
+    }
+    hash_bytes = {b"sha1": 20, b"sha256": 32}[git("rev-parse", "--show-object-format").strip()]
+    findings = history_findings(
+        git("cat-file", "--batch-all-objects", "--batch"), reachable, values, hash_bytes
+    )
+    for label, count in sorted(findings.items()):
+        print(f"Guard: {label} ({count})", file=sys.stderr)
+    if not findings:
+        print("Guard: local Git object privacy OK")
+    return bool(findings)
 
 
 def candidates(staged: bool) -> list[str]:
@@ -182,9 +278,23 @@ def valid_staged_identity(name: str, email: str, identity: str, values: list[str
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--staged", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--staged", action="store_true")
+    mode.add_argument("--history", action="store_true")
+    mode.add_argument("--message", type=Path)
     args = parser.parse_args()
-    values = denylist()
+    try:
+        values = denylist()
+        if args.history:
+            return verify_history(values)
+        if args.message is not None:
+            findings = privacy("", args.message.read_text(encoding="utf-8-sig"), values)
+            for finding in findings:
+                print(f"Guard: {finding} in commit message", file=sys.stderr)
+            return bool(findings)
+    except OSError, ValueError, KeyError, subprocess.SubprocessError:
+        print("Guard: local privacy configuration or input could not be verified", file=sys.stderr)
+        return 1
     count = 0
     for path in candidates(args.staged):
         data = git("show", f":{path}") if args.staged else (ROOT / path).read_bytes()

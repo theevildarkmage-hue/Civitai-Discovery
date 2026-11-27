@@ -17,7 +17,7 @@ To see the real workspace without hosted dependencies, run `uv run --locked pyth
 
 For an authorized v3 design comparison, pass `--legacy-db <v3-history.sqlite3> --legacy-day YYYY-MM-DD`. This reads metadata for exactly one Chicago day into a separate test archive. Add `--legacy-media` only when anonymous public PG/PG-13 previews are wanted. It still never uses the real account or Supabase. Keep the database path, imported metadata and screenshots local and out of Git.
 
-Set an explicit repository-local pseudonymous name and GitHub noreply-form address, and enable hooks with `git config --local core.hooksPath .githooks`. The staged guard requires both effective Git identities to match that local identity. An operator can point `DISCOVERY_PRIVATE_DENYLIST` at a UTF-8 one-entry-per-line private file under .git or outside the checkout. Do not put identifiers in test fixtures or arguments. Keep raw Playwright images, state, database fixtures and logs under ignored artifacts/. Test service outages with local fixtures only. For the initial publication boundary and final review evidence, see the [pre-GitHub audit](docs/audits/PRE_GITHUB_AUDIT.md).
+Set an explicit repository-local pseudonymous name and GitHub noreply-form address, and enable hooks with `git config --local core.hooksPath .githooks`. The staged guard requires both effective Git identities to match that local identity. The commit-message hook checks text before it enters history, and the pre-push hook scans local Git history. Do not put identifiers in test fixtures or arguments. Keep raw Playwright images, state, database fixtures and logs under ignored artifacts/. Test service outages with local fixtures only. For the initial publication boundary and final review evidence, see the [pre-GitHub audit](docs/audits/PRE_GITHUB_AUDIT.md).
 
 ### Set up a private identity denylist on Windows
 
@@ -29,13 +29,14 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $denylistPath) | Out-Nul
 notepad $denylistPath
 ```
 
-In the editor, enter one distinctive item per line, such as a full personal name, personal email, private alias or private path fragment. Save as UTF-8. Do not paste the values into chat, shell commands, test fixtures, or Git-tracked files. Once saved, point the guard at it in that PowerShell session and run the check:
+In the editor, enter one distinctive item per line, such as a full personal name, personal email, private alias or private path fragment. Save as UTF-8. Do not paste the values into chat, shell commands, test fixtures, or Git-tracked files. The guard loads this file automatically, including in a fresh shell. A maintainer checkout can require the file so a missing or empty list fails closed:
 
 ```powershell
-$env:DISCOVERY_PRIVATE_DENYLIST = (Resolve-Path -LiteralPath $denylistPath).Path
+git config --local discovery.requirePrivateDenylist true
 uv run --locked python scripts/guard.py
+uv run --locked python scripts/guard.py --history
 ```
 
-The guard reports findings by category, not by value. It checks tracked files and commit identities. A first-publication audit must additionally check the complete history. Keep the denylist in Git's local metadata, not in a branch. A separate shell may need to set the environment variable again.
+The guard reports findings by category, not by value. Keep the denylist in Git's local metadata, not in a branch. `DISCOVERY_PRIVATE_DENYLIST` can add another local Git metadata file for a temporary check, but cannot override the primary file.
 
 CI is declared for Windows and Linux. Hosting branch protection is not configured in the local-only repository. If hosted later with authorization, require the matrix checks and forbid direct integration unless approved. CI must not be given production credentials.

@@ -1,9 +1,17 @@
 import re
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
-from scripts.guard import ROOT, examine, valid_staged_identity
+from scripts.guard import (
+    LOCAL_LIST_NAME,
+    ROOT,
+    examine,
+    history_findings,
+    read_denylist,
+    valid_staged_identity,
+)
 from scripts.parity_progress import summary
 
 
@@ -27,6 +35,49 @@ def test_private_denylist_and_path() -> None:
     assert examine("status.txt", "only SyntheticIdentifier", ["syntheticidentifier"]) == [
         "private denylist match"
     ]
+
+
+def test_private_list_discovery_accepts_bom_and_cannot_be_bypassed_by_override(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "metadata"
+    (directory / "info").mkdir(parents=True)
+    primary = directory / "info" / LOCAL_LIST_NAME
+    supplement = directory / "info" / "synthetic.txt"
+    primary.write_text("Synthetic Person\n", encoding="utf-8-sig")
+    supplement.write_text("Synthetic Handle", encoding="utf-8")
+    assert read_denylist(directory, required=True, extra=supplement) == [
+        "synthetic handle",
+        "synthetic person",
+    ]
+    assert examine("example.txt", "Ｓｙｎｔｈｅｔｉｃ Person", read_denylist(directory)) == [
+        "private denylist match"
+    ]
+    with pytest.raises(ValueError):
+        read_denylist(directory, extra=tmp_path / "reachable.txt")
+    primary.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError):
+        read_denylist(directory, required=True, extra=supplement)
+
+
+def test_history_checks_deleted_content_commit_messages_and_filenames() -> None:
+    def frame(key: bytes, kind: bytes, data: bytes) -> bytes:
+        return b" ".join((key, kind, str(len(data)).encode())) + b"\n" + data + b"\n"
+
+    known, deleted, commit, tree = (key * 40 for key in (b"a", b"b", b"c", b"d"))
+    sample = (
+        frame(known, b"blob", b"public source")
+        + frame(deleted, b"blob", b"former Synthetic Alias")
+        + frame(
+            commit,
+            b"commit",
+            b"author Alias <synthetic@users.noreply.github.com> 0 +0000\n\nSynthetic Alias",
+        )
+        + frame(tree, b"tree", b"100644 Synthetic Alias.txt\0" + bytes(20))
+    )
+    assert history_findings(sample, {known, commit, tree}, ["synthetic alias"], 20) == {
+        "private denylist match in local Git history": 3,
+    }
 
 
 @pytest.mark.parametrize(
