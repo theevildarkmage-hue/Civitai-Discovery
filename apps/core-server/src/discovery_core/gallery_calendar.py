@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Literal, TypedDict
 
-from .archive import CHICAGO, LEVELS, Archive
+from .archive import CHICAGO, LEVELS, Archive, bind_archive_coverage
 
 EARLIEST = date(2000, 1, 1)
 Coverage = Literal["saved", "partial", "missing"]
@@ -41,10 +41,11 @@ def gallery_calendar(
         by_day: dict[str, dict[str, Coverage]] = defaultdict(dict)
         with archive.connection() as db:
             db.execute("BEGIN")
+            bind_archive_coverage(db)
             # The feed key starts with day. Neither query requires the artwork table.
             rows = db.execute(
                 f"""SELECT day,segment,COUNT(*) known,
-                    SUM(status='complete') completed FROM feeds
+                    SUM(status='complete' AND archive_canonical(day,segment,start_ms,end_ms)) completed FROM feeds
                     WHERE day BETWEEN ? AND ? AND rating IN ({mask})
                     GROUP BY day,segment ORDER BY day""",  # noqa: S608 - placeholders only
                 (beginning.isoformat(), ending.isoformat(), *levels),
@@ -54,6 +55,7 @@ def gallery_calendar(
             saved = db.execute(
                 f"""SELECT day,segment FROM feeds
                     WHERE day BETWEEN ? AND ? AND rating IN ({mask}) AND status='complete'
+                    AND archive_canonical(day,segment,start_ms,end_ms)
                     GROUP BY day,segment HAVING COUNT(*)=? ORDER BY day DESC,segment LIMIT 2""",  # noqa: S608
                 (EARLIEST.isoformat(), last_day.isoformat(), *levels, len(levels)),
             ).fetchall()

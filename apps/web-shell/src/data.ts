@@ -3,6 +3,10 @@ import {
   type DuplicateReport,
 } from "../../../packages/sdk/src/archive-duplicates";
 import {
+  archiveIntegrity,
+  type IntegrityReport,
+} from "../../../packages/sdk/src/archive-integrity";
+import {
   legacyArchivePanel,
   type ImportState,
 } from "../../../packages/sdk/src/legacy-archive";
@@ -73,6 +77,24 @@ export function createDataPanel(request: RequestJson): () => void {
     },
   });
   panel.append(migration.root);
+  const integrity = archiveIntegrity({
+    review: (scope, signal) =>
+      request<IntegrityReport>(
+        `/api/data/integrity?${new URLSearchParams(scope)}`,
+        undefined,
+        { signal },
+      ),
+    apply: (scope) =>
+      request<IntegrityReport>("/api/data/integrity", {
+        ...scope,
+        confirmed: true,
+      }),
+    changed: () => {
+      window.dispatchEvent(new Event("discovery-content-change"));
+      void load();
+    },
+  });
+  panel.append(integrity.panel);
 
   async function choose(
     action: string,
@@ -152,9 +174,11 @@ export function createDataPanel(request: RequestJson): () => void {
     try {
       const result = await request<ArchiveState>("/api/data");
       notice.hidden = result.notices.length === 0;
-      notice.textContent = result.notices.includes("provider-backoff")
-        ? "Civitai asked Discovery to slow down. Collection will retry from its checkpoint."
-        : "Some feeds did not cover the full period. Saved records are kept. Use Collect or resume to retry.";
+      notice.textContent = result.notices.includes("coverage-bounds")
+        ? "A saved period has incorrect Chicago boundaries. Use Archive integrity to check and repair it."
+        : result.notices.includes("provider-backoff")
+          ? "Civitai asked Discovery to slow down. Collection will retry from its checkpoint."
+          : "Some feeds did not cover the full period. Saved records are kept. Use Collect or resume to retry.";
       const text = `${result.records.toLocaleString()} metadata records · ${result.collectionActive ? "Collecting" : "Idle"}`;
       if (status.textContent !== text) status.textContent = text;
       coverage.replaceChildren();

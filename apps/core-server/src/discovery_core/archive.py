@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -94,6 +95,9 @@ UPSERT = f"""INSERT INTO metadata VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     stats=CASE WHEN {PRESERVE_COUNTS} THEN metadata.stats ELSE excluded.stats END,
     provenance=excluded.provenance, observed_at=excluded.observed_at
     WHERE excluded.observed_at >= metadata.observed_at"""  # noqa: S608 - fixed predicates only
+LINK_ARTWORK = """INSERT OR IGNORE INTO membership
+    SELECT ?1,?2,?3,id FROM metadata WHERE id=?4 AND rating=?3
+    AND created_ms>=?5 AND created_ms<?6"""
 
 
 class ArchiveError(RuntimeError):
@@ -149,6 +153,62 @@ def finished_windows(now: datetime, days: int = 3) -> list[Window]:
             w for w in (Window.on(day, "morning"), Window.on(day, "evening")) if w.end_ms <= cutoff
         )
     return result
+
+
+@lru_cache(maxsize=2048)
+def _canonical_bounds(day: str, segment: str) -> tuple[int, int] | None:
+    try:
+        parsed = date.fromisoformat(day)
+        if parsed.isoformat() != day or segment not in ("morning", "evening"):
+            return None
+        window = Window.on(parsed, "morning" if segment == "morning" else "evening")
+        return window.start_ms, window.end_ms
+    except ValueError, OverflowError:
+        return None
+
+
+def canonical_receipt(day: str, segment: str, start_ms: int, end_ms: int) -> bool:
+    return _canonical_bounds(day, segment) == (start_ms, end_ms)
+
+
+def bind_archive_coverage(db: sqlite3.Connection) -> None:
+    db.create_function("archive_canonical", 4, canonical_receipt, deterministic=True)
+
+
+def merge_observed_artwork(
+    db: sqlite3.Connection, rows: Sequence[Sequence[object]], identifiers: Sequence[int]
+) -> None:
+    """Keep the previous canonical membership only while its time and rating are current."""
+    if not identifiers:
+        return
+    holes = ",".join("?" for _ in identifiers)
+    select = f"SELECT id, rating, created_ms FROM metadata WHERE id IN ({holes})"  # noqa: S608
+    prior = {row[0]: (row[1], row[2]) for row in db.execute(select, identifiers)}
+    db.executemany(UPSERT, rows)
+    if not prior:
+        return
+    retired: list[tuple[str, str, int, int]] = []
+    for ident, rating, created_ms in db.execute(select, identifiers):
+        previous = prior.get(ident)
+        if previous is None or previous == (rating, created_ms) or previous[0] is None:
+            continue
+        try:
+            created = datetime.fromtimestamp(previous[1] / 1000, CHICAGO)
+            previous_window = Window.on(
+                created.date(), "morning" if created.hour < 12 else "evening"
+            )
+        except ValueError, OSError, OverflowError:
+            continue
+        if (
+            rating != previous[0]
+            or not previous_window.start_ms <= created_ms < previous_window.end_ms
+        ):
+            retired.append((previous_window.day, previous_window.segment, previous[0], ident))
+    if retired:
+        db.executemany(
+            "DELETE FROM membership WHERE day=? AND segment=? AND rating=? AND image_id=?",
+            retired,
+        )
 
 
 @dataclass(frozen=True)
@@ -326,8 +386,10 @@ class Archive:
             target = " AND (day,segment) IN (" + ",".join("(?,?)" for _ in windows) + ")"
             keys = [value for window in windows for value in (window.day, window.segment)]
         with self.connection() as db:
+            bind_archive_coverage(db)
             row = db.execute(
                 f"""SELECT * FROM feeds WHERE status IN ('queued','partial') AND due<=?
+                AND archive_canonical(day,segment,start_ms,end_ms)
                 AND rating IN ({rating_params}) {target} ORDER BY start_ms,rating LIMIT 1""",  # noqa: S608
                 (now, *selected, *keys),
             ).fetchone()
@@ -388,8 +450,19 @@ class Archive:
         with self.write() as db:
             db.execute(
                 """UPDATE feeds SET status=?,due=?,attempts=attempts+1,problem=?
-                WHERE day=? AND segment=? AND rating=? AND status!='paused'""",
-                ("paused" if paused else "partial", due, problem, *feed.key),
+                WHERE day=? AND segment=? AND rating=? AND status IN ('queued','partial')
+                AND cursor IS ? AND pages=? AND attempts=? AND start_ms=? AND end_ms=?""",
+                (
+                    "paused" if paused else "partial",
+                    due,
+                    problem,
+                    *feed.key,
+                    feed.cursor,
+                    feed.pages,
+                    feed.attempts,
+                    feed.window.start_ms,
+                    feed.window.end_ms,
+                ),
             )
 
     def commit_page(
@@ -403,6 +476,10 @@ class Archive:
         covered: bool,
         still_authorized: Callable[[], bool] | None = None,
     ) -> bool:
+        if not canonical_receipt(
+            feed.window.day, feed.window.segment, feed.window.start_ms, feed.window.end_ms
+        ):
+            raise CoverageError("invalid-feed-window")
         if len(artwork) > MAX_PAGE:
             raise CoverageError("page-limit")
         if not ordered or any(
@@ -416,7 +493,9 @@ class Archive:
             x for x in artwork if feed.window.start_ms <= x.created_ms < feed.window.end_ms
         ]
         # A nullable cursor is not proof of coverage: only traversal across the lower bound is.
-        complete = covered and oldest is not None and oldest < feed.window.start_ms
+        complete = covered and any(
+            row.rating == feed.rating and row.created_ms < feed.window.start_ms for row in artwork
+        )
         empty_runs = 0 if artwork else feed.empty_runs + 1
         if empty_runs >= 3:
             raise CoverageError("empty-pages")
@@ -424,13 +503,21 @@ class Archive:
             raise CoverageError("invalid-cursor")
         with self.write() as db:
             fresh = db.execute(
-                "SELECT status,cursor,pages FROM feeds WHERE day=? AND segment=? AND rating=?",
+                """SELECT status,cursor,pages,attempts,start_ms,end_ms
+                FROM feeds WHERE day=? AND segment=? AND rating=?""",
                 feed.key,
             ).fetchone()
             if (
                 fresh is None
                 or fresh["status"] not in ("queued", "partial")
-                or (fresh["cursor"], fresh["pages"]) != (feed.cursor, feed.pages)
+                or tuple(fresh[1:])
+                != (
+                    feed.cursor,
+                    feed.pages,
+                    feed.attempts,
+                    feed.window.start_ms,
+                    feed.window.end_ms,
+                )
             ):
                 return False
             if cursor and not complete:
@@ -438,12 +525,18 @@ class Archive:
                     "INSERT OR IGNORE INTO observed_cursor VALUES (?,?,?,?)", (*feed.key, cursor)
                 ).rowcount:
                     raise CoverageError("repeated-cursor")
-            db.executemany(
-                UPSERT, [row.columns("civitai-listing-v1", observed_at) for row in in_window]
+            identifiers = tuple(dict.fromkeys(row.id for row in in_window))
+            merge_observed_artwork(
+                db,
+                [row.columns("civitai-listing-v1", observed_at) for row in in_window],
+                identifiers,
             )
             db.executemany(
-                "INSERT OR IGNORE INTO membership VALUES (?,?,?,?)",
-                [(*feed.key, row.id) for row in in_window],
+                LINK_ARTWORK,
+                [
+                    (*feed.key, ident, feed.window.start_ms, feed.window.end_ms)
+                    for ident in identifiers
+                ],
             )
             status = "complete" if complete else "partial"
             if not complete and cursor is None:
@@ -471,21 +564,31 @@ class Archive:
             db.create_function(
                 "selected_rating", 1, lambda rating: rating in selected, deterministic=True
             )
+            bind_archive_coverage(db)
             count = db.execute("SELECT count(*) FROM metadata").fetchone()[0]
             days = db.execute(
-                """SELECT day, SUM(chosen) AS feeds, SUM(chosen AND status='complete') AS complete,
-                SUM(chosen AND status='paused') AS paused, SUM(chosen * pages) AS pages
+                """SELECT day, SUM(chosen) AS feeds,
+                SUM(chosen AND status='complete' AND archive_canonical(day,segment,start_ms,end_ms)) AS complete,
+                SUM(chosen AND status='paused') AS paused, SUM(chosen * pages) AS pages,
+                SUM(chosen AND NOT archive_canonical(day,segment,start_ms,end_ms)) AS badBounds
                 FROM (SELECT *, selected_rating(rating) AS chosen FROM feeds)
                 GROUP BY day ORDER BY day DESC LIMIT 31"""
             ).fetchall()
             summaries = [
-                {**dict(day), "dayComplete": day["complete"] == 2 * len(selected)} for day in days
+                {
+                    **{key: day[key] for key in ("day", "feeds", "complete", "paused", "pages")},
+                    "dayComplete": day["complete"] == 2 * len(selected),
+                }
+                for day in days
             ]
             failed = db.execute(
                 """SELECT DISTINCT problem FROM feeds WHERE problem IS NOT NULL
                 AND selected_rating(rating) ORDER BY problem LIMIT 10"""
             ).fetchall()
-            return {"records": count, "days": summaries, "notices": [r[0] for r in failed]}
+            notices = [r[0] for r in failed]
+            if any(day["badBounds"] for day in days):
+                notices.insert(0, "coverage-bounds")
+            return {"records": count, "days": summaries, "notices": notices}
 
     def previews(
         self,

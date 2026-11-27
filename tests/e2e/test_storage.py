@@ -28,7 +28,7 @@ def test_storage_workflow(tmp_path: Path, width: int, height: int) -> None:
         return Page(
             (
                 Artwork(10 + level, window.start_ms + 1, rating=level),
-                Artwork(300, window.start_ms - 1),
+                Artwork(300 + level, window.start_ms - 1, rating=level),
             ),
             None,
         )

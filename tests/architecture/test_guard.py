@@ -136,6 +136,14 @@ def test_legacy_archive_import_is_a_trusted_storage_operation() -> None:
         assert "legacy-archive" not in manifest.read_text(encoding="utf-8")
 
 
+def test_archive_integrity_controls_are_brokered_only_by_the_trusted_shell() -> None:
+    path = "packages/sdk/src/archive-integrity.ts"
+    shared = (ROOT / path).read_text(encoding="utf-8")
+    shell = (ROOT / "apps/web-shell/src/data.ts").read_text(encoding="utf-8")
+    assert "confirmAction(" in shared and "/api/" not in shared and examine(path, shared, []) == []
+    assert "archiveIntegrity(" in shell and shell.count("/api/data/integrity") == 2
+
+
 def test_every_requirement_has_exactly_one_primary_layer() -> None:
     boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
     approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)

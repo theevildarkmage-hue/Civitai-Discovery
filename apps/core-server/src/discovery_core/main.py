@@ -24,6 +24,12 @@ from .app_packages import PackageAction, PackageManager
 from .archive import CHICAGO, LEVELS, ArchiveError
 from .archive_duplicates import DuplicateReport
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
+from .archive_integrity import (
+    ArchiveIntegrity,
+    IntegrityCommand,
+    IntegrityReport,
+    IntegritySelection,
+)
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired, CollectionSelection
 from .artwork_facts import ArtworkDetailService, FactsFiltered, FactsUnavailable
@@ -112,6 +118,7 @@ PRIVATE_ROUTES = (
     "/api/recovery",
     "/api/data",
     "/api/data/duplicates",
+    "/api/data/integrity",
     "/api/legacy-archive",
     "/api/capture",
 )
@@ -615,6 +622,99 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(
                 status_code=503, detail="Archive hash statistics could not be read."
             ) from None
+
+    def archive_repair_owner(request: Request) -> int:
+        viewer = validated_session(request)
+        owner = viewer.owner_id
+        if (
+            not viewer.authenticated
+            or owner is None
+            or owner != request.state.discovery_viewer.owner_id
+        ):
+            raise HTTPException(status_code=401, detail="Sign-in required.")
+        return owner
+
+    @app.get("/api/data/integrity")
+    def archive_integrity_review(
+        request: Request, day: date, segment: Segment = "all"
+    ) -> IntegrityReport:
+        data = services.data
+        if data is None:
+            raise HTTPException(status_code=404, detail="Archive maintenance is unavailable.")
+        owner = archive_repair_owner(request)
+
+        def allowed() -> bool:
+            viewer = validated_session(request)
+            return viewer.authenticated and viewer.owner_id == owner
+
+        try:
+            return ArchiveIntegrity(data.archive).check(IntegritySelection(day, segment), allowed)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except ArchiveError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except sqlite3.Error, OSError:
+            raise HTTPException(
+                status_code=503,
+                detail="The archive could not be checked. Use a verified backup if the database is damaged.",
+            ) from None
+
+    @app.put("/api/data/integrity")
+    async def archive_integrity_apply(request: Request) -> IntegrityReport:
+        data = services.data
+        if data is None:
+            raise HTTPException(status_code=404, detail="Archive maintenance is unavailable.")
+        try:
+            command = IntegrityCommand.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(
+                status_code=422, detail="Confirm a specific archive period."
+            ) from None
+
+        if not command.confirmed:
+            raise HTTPException(status_code=422, detail="Confirm a specific archive period.")
+
+        def repair() -> IntegrityReport:
+            owner = archive_repair_owner(request)
+            if services.recovery.load().safe_mode:
+                raise HTTPException(
+                    status_code=409, detail="Archive repair is disabled in Safe Mode."
+                )
+
+            def allowed() -> bool:
+                viewer = validated_session(request)
+                return (
+                    viewer.authenticated
+                    and viewer.owner_id == owner
+                    and not services.recovery.load().safe_mode
+                )
+
+            if (
+                (data.legacy_migration is not None and data.legacy_migration.running)
+                or (data.gallery_builder is not None and data.gallery_builder.running)
+                or not data.collection.active.acquire(blocking=False)
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Pause collection and finish any import before repairing the archive.",
+                )
+            try:
+                return ArchiveIntegrity(data.archive).repair(
+                    IntegritySelection(command.day, command.segment), allowed
+                )
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from None
+            except ArchiveError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from None
+            except sqlite3.Error, OSError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="The archive could not be repaired. No changes were saved.",
+                ) from None
+            finally:
+                data.collection.active.release()
+
+        return await run_in_threadpool(repair)
 
     @app.get("/api/legacy-archive")
     def legacy_archive_status(request: Request) -> dict[str, object]:

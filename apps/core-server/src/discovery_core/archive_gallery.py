@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Literal
 
-from .archive import CHICAGO, LEVELS, Archive, Window
+from .archive import CHICAGO, LEVELS, Archive, Window, bind_archive_coverage
 from .content_policy import Audience
 from .gallery_models import matches_model, model_labels
 from .media_availability import MissingArtwork
@@ -161,6 +161,7 @@ class ArchiveGallery:
         earliest = date(2000, 1, 1)
         with self.archive.connection() as db:
             db.execute("BEGIN")
+            bind_archive_coverage(db)
             day = window.day
             segment = window.segment
             if day is None and levels:
@@ -168,8 +169,8 @@ class ArchiveGallery:
                 # period. A standalone half may open instead of an incomplete union.
                 result = db.execute(
                     f"""SELECT day,
-                        COUNT(*) FILTER (WHERE status='complete' AND segment='morning') AS morning,
-                        COUNT(*) FILTER (WHERE status='complete' AND segment='evening') AS evening
+                        COUNT(*) FILTER (WHERE status='complete' AND archive_canonical(day,segment,start_ms,end_ms) AND segment='morning') AS morning,
+                        COUNT(*) FILTER (WHERE status='complete' AND archive_canonical(day,segment,start_ms,end_ms) AND segment='evening') AS evening
                         FROM feeds WHERE day BETWEEN ? AND ? AND rating IN ({placeholders})
                         AND (?='all' OR segment=?) GROUP BY day
                         ORDER BY (morning=? OR evening=?) DESC, day DESC LIMIT 1""",  # noqa: S608
@@ -197,7 +198,7 @@ class ArchiveGallery:
                     period
                     for (period,) in db.execute(
                         f"""SELECT segment FROM feeds WHERE day=? AND rating IN ({placeholders})
-                            AND status='complete' GROUP BY segment HAVING COUNT(*)=?""",  # noqa: S608
+                            AND status='complete' AND archive_canonical(day,segment,start_ms,end_ms) GROUP BY segment HAVING COUNT(*)=?""",  # noqa: S608
                         (day.isoformat(), *levels, len(levels)),
                     )
                 }
@@ -228,7 +229,7 @@ class ArchiveGallery:
             if not levels:
                 return response
             complete, known = db.execute(
-                f"""SELECT COUNT(*) FILTER (WHERE status='complete'), COUNT(*)
+                f"""SELECT COUNT(*) FILTER (WHERE status='complete' AND archive_canonical(day,segment,start_ms,end_ms)), COUNT(*)
                     FROM feeds WHERE day=? AND rating IN ({placeholders})
                     AND segment IN ({segment_holes})""",  # noqa: S608 - placeholders only
                 (day.isoformat(), *levels, *segments),

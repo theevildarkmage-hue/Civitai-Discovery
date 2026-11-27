@@ -3,7 +3,16 @@
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
-from .archive import MAX_PAGE, UPSERT, Archive, ArchiveError, Window, checked_ratings
+from .archive import (
+    LINK_ARTWORK,
+    MAX_PAGE,
+    Archive,
+    ArchiveError,
+    Window,
+    bind_archive_coverage,
+    checked_ratings,
+    merge_observed_artwork,
+)
 
 
 @dataclass(frozen=True)
@@ -41,8 +50,9 @@ def build_progress(
     holes = ",".join(["(?,?,?)"] * len(keys))
     with archive.connection() as db:
         db.execute("BEGIN")
+        bind_archive_coverage(db)
         row = db.execute(
-            f"""SELECT COUNT(*) FILTER (WHERE status='complete'),
+            f"""SELECT COUNT(*) FILTER (WHERE status='complete' AND archive_canonical(day,segment,start_ms,end_ms)),
                 COUNT(*) FILTER (WHERE status='paused'), COALESCE(SUM(pages),0),
                 MIN(due) FILTER (WHERE status='partial' AND attempts>0 AND due>?),
                 COALESCE(MAX(attempts),0)
@@ -109,10 +119,11 @@ def publish_rebuild(
                 key,
             )
             while rows := listing.fetchmany(MAX_PAGE):
-                target.executemany(UPSERT, rows)
+                identities = [row[0] for row in rows]
+                merge_observed_artwork(target, [tuple(row) for row in rows], identities)
                 target.executemany(
-                    "INSERT OR IGNORE INTO membership VALUES (?,?,?,?)",
-                    [(*key, row[0]) for row in rows],
+                    LINK_ARTWORK,
+                    [(*key, ident, *bounds) for ident in identities],
                 )
             target.execute(
                 """UPDATE feeds SET cursor=NULL,pages=?,empty_runs=0,watermark=?,attempts=0,

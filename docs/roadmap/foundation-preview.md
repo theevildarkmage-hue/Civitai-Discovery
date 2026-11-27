@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 41 |
-| Partial | 40 |
+| Passed | 42 |
+| Partial | 39 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -121,6 +121,8 @@ Daily Gallery's optional build panel now exercises range and rating choices with
 
 The built Storage importer now previews a preselected v3 SQLite source without reading artwork, offers Cancel and Stop before publication, and publishes metadata, exact Chicago coverage, and membership together. On the same synthetic DST transition day, the pinned v3.0.2 source in isolated development mode and the built v4 shell opened the same creator and cover. v4 then restored the selected Morning and model on reload without provider access. Screenshots of both builds and v4's preview, confirmation, progress, cancellation and result are in `artifacts/foundation/legacy-archive`. The integration cases check source bytes, consistent WAL snapshots, repeat adoption without artwork reads, missing-table recovery, incomplete feed claims, rollback and compatibility of backups made before or after the first import. P8 account and preferences migration remains open.
 
+Storage can check and repair a selected period's archive membership without a provider call. A malformed half never appears saved in the calendar. The browser first canceled repair without a write, then fixed one wrong link and restored the missing one. Both artwork records and the unaffected half stayed saved. Daily Gallery kept the selected artwork visible while showing partial coverage and a rebuild option. The read-only check, confirmation, result and partial gallery were inspected at desktop dark and tablet light in `artifacts/foundation/archive-integrity`. Core regression cases also check a late retry, reclassified artwork, Safe Mode and an occupied collection lane.
+
 ## Continuation point
 
-Continue with D06 and D05. Start with abnormal archive publication and repair from interrupted feeds, then test older-range collection, bounded fallback and uncertain boundaries. Preserve an already served archive during remediation. D08's continuous pagination and exact eligible and hidden counts and D15's cross-tab/reload restoration remain subsequent Daily Gallery work. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.
+Continue D05 with the policy-enforcing public listing API, dated cursor, older cursor compatibility, bounded restart and suspicious-volume verification. Preserve already served data. D08's continuous pagination and exact eligible and hidden counts and D15's cross-tab/reload restoration remain subsequent Daily Gallery work. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.
