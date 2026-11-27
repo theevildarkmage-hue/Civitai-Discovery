@@ -78,6 +78,7 @@ from .modules import (
 from .network import NetworkPolicy, validate_port
 from .package_format import PackageError
 from .profile_features import ProfileFeatures
+from .recommendation_tags import RecommendationTags
 from .recommendations import PlanView, Recommendations
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
@@ -88,6 +89,7 @@ from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
 PRIVATE_ROUTES = (
+    "/api/network-sharing",
     "/api/account/avatar",
     "/api/settings",
     "/api/apps",
@@ -383,6 +385,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             "values": snapshot.core.model_dump(mode="json"),
             "listenerMode": services.network.mode,
         }
+
+    @app.get("/api/network-sharing")
+    def network_sharing() -> dict[str, str | None]:
+        return services.network.sharing()
 
     @app.put("/api/settings")
     async def update_settings(request: Request) -> dict[str, object]:
@@ -1857,7 +1863,12 @@ def main() -> None:
         social = SocialSnapshots(args.data_dir / "social-signals.json", social_wire)
         gallery = ArchiveGallery(data.archive)
         followers = FollowerCounts(args.data_dir / "creator-followers.sqlite")
-        recommendations = Recommendations(gallery, social_wire, followers)
+        ranking_tags = None
+        try:
+            ranking_tags = RecommendationTags(args.data_dir / "recommendation-tags.sqlite")
+        except OSError, sqlite3.Error, ValueError:
+            services.diagnostics.append("recommendation_tag_cache_unavailable")
+        recommendations = Recommendations(gallery, social_wire, followers, tags=ranking_tags)
         content = ContentMirror(args.data_dir, social_wire)
         profile = ProfileFeatures(social_wire, args.data_dir / "profile-uploads.sqlite")
         history = TimeMachineJobs(

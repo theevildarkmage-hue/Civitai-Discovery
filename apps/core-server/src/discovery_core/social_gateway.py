@@ -4,6 +4,7 @@ import json
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
+from enum import Enum
 from threading import Event
 from typing import Literal
 
@@ -23,6 +24,25 @@ TraitProcedure = Literal["tag.getVotableTags", "user.getCreator", "image.getReso
 Cursor = str | int
 ReactionRow = tuple[int, int, str | None, frozenset[str]]
 ReactionPage = tuple[list[ReactionRow], Cursor | None]
+
+
+class OptionalTrait(Enum):
+    MISSING = "missing"
+
+
+def _missing_trait(raw: object, procedure: TraitProcedure) -> bool:
+    if not isinstance(raw, dict) or "result" in raw:
+        return False
+    error = raw.get("error")
+    detail = error.get("json") if isinstance(error, dict) else None
+    values = detail.get("data") if isinstance(detail, dict) else None
+    return (
+        isinstance(values, dict)
+        and values.get("code") == "NOT_FOUND"
+        and type(values.get("httpStatus")) is int
+        and values["httpStatus"] == 404
+        and values.get("path") == procedure
+    )
 
 
 class SocialError(RuntimeError):
@@ -113,6 +133,7 @@ class SocialGateway:
         body_limit: int = MAX_BODY,
         post_data: dict[str, object] | None = None,
         public_version: int | None = None,
+        optional_not_found: TraitProcedure | None = None,
     ) -> object:
         if stop.is_set() or time.monotonic() >= deadline:
             raise SocialError("request-budget")
@@ -153,9 +174,11 @@ class SocialGateway:
                     )
                 if response.status_code in (401, 403):
                     raise SocialError("account-unavailable")
+                missing_envelope = response.status_code == 404 and optional_not_found is not None
                 if (
                     response.status_code
-                    not in ((200, 207, 404) if params.get("batch") == "1" else (200,))
+                    not in ((200, 207) if params.get("batch") == "1" else (200,))
+                    and not missing_envelope
                     or response.headers.get("Content-Encoding", "identity").lower() != "identity"
                 ):
                     raise SocialError("provider-response")
@@ -168,7 +191,14 @@ class SocialGateway:
                     ):
                         raise SocialError("request-budget")
                     body.extend(part)
-                return json.loads(body)
+                decoded = json.loads(body)
+                if missing_envelope and (
+                    not isinstance(decoded, list)
+                    or optional_not_found is None
+                    or not any(_missing_trait(item, optional_not_found) for item in decoded)
+                ):
+                    raise SocialError("provider-response")
+                return decoded
         except httpx.HTTPError, ValueError, RecursionError:
             raise SocialError("provider-unavailable") from None
 
@@ -259,6 +289,8 @@ class SocialGateway:
         stop: Event,
         deadline: float,
         allowed: Callable[[], bool],
+        *,
+        typed_missing: bool = False,
     ) -> list[object]:
         if (
             procedure
@@ -268,6 +300,8 @@ class SocialGateway:
             raise SocialError("unknown-operation")
         if any(bounded_int(ident) is None for ident in ids) or stop.wait(0.15):
             raise SocialError("request-budget")
+        if typed_missing and procedure != "tag.getVotableTags":
+            raise SocialError("unknown-operation")
         return self._trait_inputs(
             procedure,
             tuple(
@@ -278,6 +312,7 @@ class SocialGateway:
             stop,
             deadline,
             allowed,
+            typed_missing=typed_missing,
         )
 
     def creator_profiles(
@@ -311,13 +346,33 @@ class SocialGateway:
         stop: Event,
         deadline: float,
         allowed: Callable[[], bool],
+        *,
+        typed_missing: bool = False,
     ) -> list[object]:
         payload = {str(index): {"json": entry} for index, entry in enumerate(inputs)}
         params = {"batch": "1", "input": json.dumps(payload, separators=(",", ":"))}
         path = ",".join([procedure] * len(inputs))
-        values = self._wire(path, params, owner, stop, deadline, allowed)
+        values = self._wire(
+            path,
+            params,
+            owner,
+            stop,
+            deadline,
+            allowed,
+            optional_not_found=procedure
+            if procedure in ("tag.getVotableTags", "image.get")
+            else None,
+        )
         if not isinstance(values, list) or len(values) != len(inputs):
             raise SocialError("provider-shape")
+        if typed_missing:
+            result = [
+                OptionalTrait.MISSING if _missing_trait(value, procedure) else self._extract(value)
+                for value in values
+            ]
+            if any(value is None for value in result):
+                raise SocialError("provider-shape")
+            return result
         return [self._extract(value, optional=True) for value in values]
 
     def taste_listing(

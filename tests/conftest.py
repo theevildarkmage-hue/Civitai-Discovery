@@ -61,6 +61,7 @@ def serve(
     fixture_collection_grants: Callable[[], tuple[bool, bool]] | None = None,
     fixture_user_grant: Callable[[], bool] | None = None,
     tls: bool = False,
+    tls_hostname: str = "127.0.0.1",
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
     content: ContentMirror | None = None,
@@ -92,7 +93,7 @@ def serve(
 
     with socket.socket() as sock:
         port = bind_browser_port(sock)
-        url = f"{'https' if tls else 'http'}://127.0.0.1:{port}"
+        url = f"https://{tls_hostname}:{port}" if tls else f"http://127.0.0.1:{port}"
         cert, key = self_signed(root) if tls else (None, None)
         network = (
             NetworkPolicy.remote(url, port=port, tls=True) if tls else NetworkPolicy.loopback(port)
@@ -122,6 +123,8 @@ def serve(
                 log_level="warning",
                 proxy_headers=False,
                 lifespan="off",
+                timeout_keep_alive=5,
+                timeout_graceful_shutdown=5,
                 loop="conftest:windows_browser_event_loop" if sys.platform == "win32" else "auto",
                 ssl_certfile=cert,
                 ssl_keyfile=key,

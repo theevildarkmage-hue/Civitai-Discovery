@@ -16,6 +16,7 @@ Event = Literal[
     "capture_requested",
     "capture_scheduled",
     "capture_retry_wait",
+    "recommendation_tag_cache_unavailable",
 ]
 EVENTS = frozenset(
     {
@@ -28,6 +29,7 @@ EVENTS = frozenset(
         "capture_requested",
         "capture_scheduled",
         "capture_retry_wait",
+        "recommendation_tag_cache_unavailable",
     }
 )
 

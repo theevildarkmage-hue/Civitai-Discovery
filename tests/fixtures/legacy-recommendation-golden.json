@@ -1,0 +1,465 @@
+{
+  "artworkTags": {
+    "101": [
+      "generic",
+      "heart-shape",
+      "distinctive"
+    ],
+    "102": [
+      "like-shape",
+      "shared",
+      "missing-baseline"
+    ],
+    "103": [
+      "only-disliked",
+      "low-support"
+    ],
+    "104": [
+      "generic"
+    ]
+  },
+  "baseline": {
+    "distinctive": 5,
+    "generic": 95,
+    "heart-shape": 1,
+    "like-shape": 10,
+    "shared": 40
+  },
+  "components": {
+    "101": {
+      "reaction": 2.1009174311926606,
+      "recent": 1.0
+    },
+    "102": {
+      "reaction": 1.2025069547580296,
+      "recent": 0.2
+    },
+    "104": {
+      "reaction": 0.8623853211009175,
+      "recent": 0.0
+    }
+  },
+  "emerging": [
+    1,
+    4,
+    5,
+    9,
+    10,
+    11
+  ],
+  "forYou": [
+    1,
+    2,
+    3,
+    5,
+    8,
+    4,
+    6,
+    7,
+    9,
+    14,
+    10,
+    11,
+    12,
+    13
+  ],
+  "modelWeights": {
+    "55": 0.2,
+    "98": 0.8
+  },
+  "noMatchesOrder": [
+    8,
+    2,
+    3,
+    1,
+    14,
+    6,
+    4,
+    10,
+    11,
+    7,
+    5,
+    12,
+    9,
+    13
+  ],
+  "observations": [
+    [
+      [
+        "Heart",
+        "Like"
+      ],
+      [
+        "heart-shape",
+        "shared"
+      ]
+    ],
+    [
+      [
+        "Heart"
+      ],
+      [
+        "heart-shape",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Heart"
+      ],
+      [
+        "heart-shape",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Like"
+      ],
+      [
+        "like-shape",
+        "shared",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Like"
+      ],
+      [
+        "like-shape",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Like"
+      ],
+      [
+        "like-shape",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Laugh"
+      ],
+      [
+        "shared",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Cry"
+      ],
+      [
+        "shared",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Laugh",
+        "Cry"
+      ],
+      [
+        "shared",
+        "generic"
+      ]
+    ],
+    [
+      [
+        "Dislike"
+      ],
+      [
+        "only-disliked",
+        "shared"
+      ]
+    ],
+    [
+      [
+        "Dislike"
+      ],
+      [
+        "only-disliked",
+        "shared"
+      ]
+    ],
+    [
+      [
+        "Dislike"
+      ],
+      [
+        "only-disliked",
+        "shared"
+      ]
+    ],
+    [
+      [],
+      [
+        "generic",
+        "low-support"
+      ]
+    ]
+  ],
+  "rankCandidates": [
+    {
+      "artwork": 1,
+      "followers": 999,
+      "key": "alpha-similar",
+      "model_share": 0.5,
+      "quality": 8,
+      "recent_match": 8,
+      "works": 12
+    },
+    {
+      "artwork": 2,
+      "key": "beta-similar",
+      "model_share": 0.1,
+      "quality": 9,
+      "reaction_match": 5,
+      "recent_match": 3,
+      "works": 99
+    },
+    {
+      "artwork": 3,
+      "followed": true,
+      "followers": 400,
+      "key": "old-friend",
+      "quality": 3,
+      "reaction_match": 7,
+      "works": 9
+    },
+    {
+      "artwork": 4,
+      "followers": 3,
+      "key": "old-reaction",
+      "quality": 2,
+      "reacted": 5,
+      "reaction_match": 3,
+      "works": 15
+    },
+    {
+      "artwork": 5,
+      "followers": 999,
+      "key": "small-signal",
+      "quality": 7,
+      "reaction_match": 1,
+      "works": 80
+    },
+    {
+      "artwork": 6,
+      "followers": 1000,
+      "key": "alpha-new",
+      "quality": 2,
+      "reaction_match": 3,
+      "works": 40
+    },
+    {
+      "artwork": 7,
+      "followers": 1000,
+      "key": "beta-new",
+      "quality": 2,
+      "reaction_match": 3,
+      "works": 40
+    },
+    {
+      "artwork": 8,
+      "key": "below-model-floor",
+      "model_share": 0.09,
+      "quality": 11,
+      "recent_match": 4,
+      "works": 10
+    },
+    {
+      "artwork": 9,
+      "followers": 10,
+      "key": "seen-match",
+      "model_share": 0.7,
+      "quality": 6,
+      "recent_match": 6,
+      "seen": true,
+      "works": 11
+    },
+    {
+      "artwork": 10,
+      "followers": 250,
+      "key": "fallback-dense",
+      "quality": 8,
+      "works": 85
+    },
+    {
+      "artwork": 11,
+      "followers": 0,
+      "key": "fallback-light",
+      "quality": 3,
+      "works": 2
+    },
+    {
+      "artwork": 12,
+      "key": "archived-friend",
+      "quality": 15,
+      "reacted": 14,
+      "seen": true,
+      "works": 22
+    },
+    {
+      "artwork": 13,
+      "followers": 5,
+      "key": "person-own",
+      "own": true,
+      "quality": 9,
+      "reaction_match": 20,
+      "recent_match": 0.2,
+      "works": 6
+    },
+    {
+      "artwork": 14,
+      "key": "fallback-unknown",
+      "quality": 2,
+      "works": 14
+    }
+  ],
+  "reactionWeights": {
+    "generic": 0.8623853211009175,
+    "heart-shape": 1.238532110091743,
+    "like-shape": 0.6772388162529233,
+    "shared": 0.5252681385051062
+  },
+  "recent": [
+    [
+      [
+        "generic",
+        "distinctive"
+      ],
+      [
+        98,
+        55
+      ]
+    ],
+    [
+      [
+        "generic",
+        "distinctive"
+      ],
+      [
+        98,
+        55
+      ]
+    ],
+    [
+      [
+        "generic",
+        "distinctive"
+      ],
+      [
+        98,
+        55
+      ]
+    ],
+    [
+      [
+        "generic",
+        "distinctive"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic",
+        "distinctive"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic",
+        "missing-baseline"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic",
+        "missing-baseline"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic",
+        "missing-baseline"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic"
+      ],
+      [
+        98
+      ]
+    ],
+    [
+      [
+        "generic"
+      ],
+      []
+    ],
+    [
+      [
+        "generic",
+        "low-support"
+      ],
+      []
+    ],
+    [
+      [
+        "generic",
+        "low-support"
+      ],
+      []
+    ]
+  ],
+  "recentWeights": {
+    "distinctive": 1.0,
+    "missing-baseline": 0.2
+  },
+  "revision": "6a4f87afa32cd92d824c54a5af802fdf2d01350b",
+  "sampled": 100
+}

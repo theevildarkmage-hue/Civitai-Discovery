@@ -217,6 +217,8 @@ Test startup with delayed settings, a ready or declined Community app, restored 
 
 Run the [bounded verifier](docs/operations/verification.md) for each gate. Record per-stage receipts, named test progress and traces for hard deadlines. On timeout or cancellation, stop only the spawned command tree. Keep CI network limits and actual application acceptance intact. An interrupted or timed-out gate cannot close a phase.
 
+Replay recommendation preparation after a typed missing target, known-empty result, service failure, and a local restart. Only committed, owner-scoped evidence should be reused. For HTTPS sharing, test copy and fallback selection, then reopen without sharing a sign-in session. Keep a real LAN deployment separate from the isolated browser case. See ADR-0034 and parity rows R08 and A06.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

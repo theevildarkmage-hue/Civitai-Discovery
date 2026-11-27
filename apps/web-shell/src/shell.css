@@ -224,7 +224,8 @@ form {
   font-weight: 400;
 }
 select,
-input[type="number"] {
+input[type="number"],
+#network-share-address {
   min-height: 2.75rem;
   max-width: 100%;
   color: var(--text);
@@ -233,6 +234,48 @@ input[type="number"] {
   border-radius: 0.45rem;
   padding: 0.4rem 0.7rem;
 }
+.settings-network {
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  padding: 0.7rem 0.9rem;
+  margin-block: 0.8rem;
+}
+
+.settings-network summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.settings-network summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.settings-network p {
+  margin-block: 0.55rem;
+}
+
+#network-share-controls:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.45rem;
+  max-width: 46rem;
+}
+
+#network-share-controls :is(label, p) {
+  grid-column: 1 / -1;
+}
+
+#network-share-address {
+  min-width: 0;
+}
+
+@media (max-width: 440px) {
+  #network-share-controls:not([hidden]) {
+    grid-template-columns: 1fr;
+  }
+}
+
 fieldset {
   border: 1px solid var(--border);
   border-radius: 0.65rem;

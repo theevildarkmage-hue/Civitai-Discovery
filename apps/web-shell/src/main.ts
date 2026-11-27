@@ -131,6 +131,80 @@ const importContent = element<HTMLButtonElement>("import-content-controls");
 const accountFilter = element<HTMLInputElement>("apply-account-filters");
 const artworkFilter = element<HTMLInputElement>("apply-artwork-filters");
 const tagFilter = element<HTMLInputElement>("apply-tag-filters");
+const networkSharing = element<HTMLDetailsElement>("network-sharing");
+const networkStatus = element("network-shared-status");
+const shareControls = element("network-share-controls");
+const shareAddress = element<HTMLInputElement>("network-share-address");
+const copyNetwork = element<HTMLButtonElement>("network-copy");
+const copyStatus = element("network-copy-status");
+const localNetworkGuide = element("network-local-guide");
+let networkLookup = 0;
+
+networkSharing.addEventListener("toggle", () => {
+  const current = ++networkLookup;
+  shareControls.hidden = true;
+  copyStatus.textContent = "";
+  localNetworkGuide.hidden = true;
+  shareAddress.value = "";
+  if (!networkSharing.open) return;
+  networkStatus.textContent = "Checking the current listener.";
+  void request<{ mode: string; shareOrigin: string | null }>(
+    "/api/network-sharing",
+  )
+    .then(({ mode, shareOrigin }) => {
+      if (current !== networkLookup) return;
+      if (mode === "loopback" && shareOrigin === null) {
+        networkStatus.textContent = "Only this device can open Discovery.";
+        localNetworkGuide.hidden = false;
+        return;
+      }
+      if ((mode === "tls" || mode === "proxy") && shareOrigin === null) {
+        networkStatus.textContent =
+          "The HTTPS listener has no address that another device can open.";
+        localNetworkGuide.hidden = false;
+        return;
+      }
+      if (
+        (mode !== "tls" && mode !== "proxy") ||
+        typeof shareOrigin !== "string"
+      )
+        throw new Error("Address unavailable");
+      const address = new URL(shareOrigin);
+      if (
+        address.protocol !== "https:" ||
+        address.origin !== shareOrigin ||
+        address.origin !== location.origin
+      )
+        throw new Error("Address unavailable");
+      networkStatus.textContent =
+        mode === "tls"
+          ? "Internal HTTPS is configured on this installation."
+          : "Internal HTTPS is configured through a reverse proxy.";
+      shareAddress.value = address.href;
+      shareControls.hidden = false;
+    })
+    .catch(() => {
+      if (current === networkLookup)
+        networkStatus.textContent =
+          "The current sharing address could not be verified.";
+    });
+});
+
+copyNetwork.addEventListener("click", async () => {
+  const value = shareAddress.value;
+  const current = networkLookup;
+  if (!value || shareControls.hidden) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (current === networkLookup) copyStatus.textContent = "Address copied.";
+  } catch {
+    if (current !== networkLookup) return;
+    shareAddress.focus();
+    shareAddress.select();
+    copyStatus.textContent =
+      "Clipboard access is unavailable. Copy the selected address.";
+  }
+});
 const contentSummary = accountContentSummary(
   (refresh) =>
     request<AccountContentStatus>(

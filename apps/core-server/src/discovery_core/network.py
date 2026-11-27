@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from ipaddress import ip_address
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -20,6 +21,25 @@ class NetworkPolicy:
     origins: frozenset[str]
     mode: Literal["loopback", "proxy", "tls"]
     bind_host: str
+
+    def sharing(self) -> dict[str, str | None]:
+        # An exact configured origin only. Never enumerate network adapters or
+        # derive an outward address from an incoming header.
+        origin = (
+            next(iter(self.origins)) if self.mode != "loopback" and len(self.origins) == 1 else None
+        )
+        if origin is not None:
+            name = urlsplit(origin).hostname
+            local = name is None or name == "localhost" or name.endswith(".localhost")
+            if not local and name is not None:
+                try:
+                    address = ip_address(name)
+                    local = address.is_loopback or address.is_unspecified
+                except ValueError:
+                    local = name.startswith("127.")
+            if local:
+                origin = None
+        return {"mode": self.mode, "shareOrigin": origin}
 
     @classmethod
     def loopback(cls, port: int) -> NetworkPolicy:

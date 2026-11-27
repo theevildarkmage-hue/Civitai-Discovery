@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 56 |
-| Partial | 25 |
+| Passed | 58 |
+| Partial | 23 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -135,6 +135,8 @@ Daily Gallery now retains its media preference across browser contexts and local
 
 At workspace startup, saved appearance is applied before routing. A ready, approved Community opens first on a fresh tab, a valid saved tab wins, and Safe Mode takes precedence over an optional view. During enrollment, dismissing an OAuth error returns to the waiting state without unlocking private routes. The shared gallery card shows a five-work creator heart separately from the ten-work Worth Following dashboard. The same five named creators matched pinned v3's boundary decisions. A confirmed Daily follow updates the dashboard, while Time Machine keeps its existing reversible walk. Emerging uses the pinned fresh under-1,000 rule, not older retired tuning modes. Inspected responsive captures are under `artifacts/foundation/workspace-startup`, `artifacts/foundation/familiarity`, and `artifacts/p7/recommendations`. The final production bundle passed all 312 tests and an isolated recapture matched all eight references. See [ADR-0033](../decisions/ADR-0033-workspace-startup-and-familiarity.md).
 
+Daily Gallery now commits known recommendation tags and typed unavailable outcomes separately. The built desktop and tablet replays prepared a partial batch, reported exactly one unavailable preview, kept successful work during an outage, retried only unfinished targets, and reopened without redundant tag reads. The Settings sharing panel copied the configured HTTPS origin and an independent browser opened signed out. Inspected captures are under `artifacts/foundation/tag-preparation` and `artifacts/foundation/network-sharing`. The full bounded gate passed nine stages and 329 tests in 10 minutes 39 seconds of pytest time. A separate six-case run includes the additional interrupt cleanup check. The six-case gallery recapture matched all eight unchanged shell references after inspection of small pixel differences in the earlier light captures. The numerical oracle matched v3 scores and lane arrays on its seeded corpus only. See [ADR-0034](../decisions/ADR-0034-scoped-tag-preparation-and-sharing.md).
+
 ## Continuation point
 
-Finish the isolated R08 tag preparation checkpoint under `artifacts/foundation/r08-draft`, using the independently validated strict transport, durable outcomes and browser retry/restart. Include the exact pinned v3 numerical scorer and lane fixtures without claiming full R04/R05/R06/R09 coverage from them alone. Continue the A06 candidate under `artifacts/foundation/a06-draft` and verify local HTTPS origin sharing without delegating any session. P7, broader P8 migration, physical LAN and distribution remain open. Hosted Supabase remains deferred.
+Continue the preliminary and pinned reading orders in `artifacts/foundation/rank-draft` (three scoped browser scenarios and four recommendation integration cases pass against the isolated build). Review active reads against refreshed eligibility, add browser replay for independently scoped tabs, and compare the exact ranked representative and reason across both applications before changing R04–R06 or R09. The separate A01 operator-client replay is validated in scratch and can be promoted with its existing live-default evidence. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.

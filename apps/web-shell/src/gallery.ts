@@ -76,6 +76,13 @@ type RecommendationStatus = {
   busy: boolean;
   failed: boolean;
   partial: boolean;
+  retryAfter?: number;
+  tagCoverage?: {
+    total: number;
+    analyzed: number;
+    unavailable: number;
+    pending: number;
+  };
 };
 
 function isRecommendation(view: View): boolean {
@@ -370,9 +377,22 @@ export function renderGallery(
   recommendations.hidden = true;
   const recommendationInfo = element("p");
   recommendationInfo.setAttribute("role", "status");
+  const tagCoverage = element("p");
+  const tagPreparation = element("progress");
+  tagPreparation.setAttribute(
+    "aria-label",
+    "Preparing tag-based recommendations",
+  );
+  tagCoverage.hidden = true;
+  tagPreparation.hidden = true;
   const prepare = element("button", "Prepare recommendations");
   prepare.type = "button";
-  recommendations.append(recommendationInfo, prepare);
+  recommendations.append(
+    recommendationInfo,
+    tagCoverage,
+    tagPreparation,
+    prepare,
+  );
   const contentControls = element("div");
   contentControls.className = "gallery-personal";
   contentControls.hidden = true;
@@ -601,10 +621,25 @@ export function renderGallery(
     selected: GalleryWindow,
   ) {
     recommendations.hidden = false;
-    prepare.textContent = current.ready
-      ? "Refresh recommendations"
-      : "Prepare recommendations";
-    prepare.disabled = current.refreshing || current.busy;
+    const tags = current.tagCoverage;
+    tagCoverage.hidden = !tags?.total;
+    tagPreparation.hidden = !tags?.total || !current.refreshing;
+    if (tags?.total) {
+      tagCoverage.textContent = `${tags.analyzed.toLocaleString()} of ${tags.total.toLocaleString()} creator previews analyzed. ${tags.unavailable.toLocaleString()} unavailable, ${tags.pending.toLocaleString()} remaining.`;
+      tagPreparation.max = tags.total;
+      tagPreparation.value = tags.analyzed + tags.unavailable;
+    }
+    prepare.textContent = current.failed
+      ? tags?.total
+        ? "Retry tag preparation"
+        : "Retry recommendations"
+      : current.ready
+        ? tags?.pending
+          ? "Continue tag preparation"
+          : "Refresh recommendations"
+        : "Prepare recommendations";
+    const wait = current.retryAfter ?? 0;
+    prepare.disabled = current.refreshing || current.busy || wait > 0;
     recommendationInfo.textContent = current.refreshing
       ? "Preparing recommendations for this archive window."
       : current.busy
@@ -618,22 +653,27 @@ export function renderGallery(
               ? "Some signals could not be matched. Emerging includes only verified follower counts."
               : "Recommendations are ready for this window."
             : "Prepare this window using your reactions, recent work, and public creator details.";
-    if (current.refreshing || current.busy) {
-      recommendationPoll = window.setTimeout(() => {
-        if (
-          section.isConnected &&
-          !section.closest("[hidden]") &&
-          isRecommendation(openView())
-        ) {
-          void load(
-            selected.day,
-            selected.segment,
-            0,
-            undefined,
-            selected.selectedModels,
-          );
-        }
-      }, 1400);
+    if (wait)
+      recommendationInfo.textContent += ` Retry will be available in about ${wait} seconds.`;
+    if (current.refreshing || current.busy || wait) {
+      recommendationPoll = window.setTimeout(
+        () => {
+          if (
+            section.isConnected &&
+            !section.closest("[hidden]") &&
+            isRecommendation(openView())
+          ) {
+            void load(
+              selected.day,
+              selected.segment,
+              0,
+              undefined,
+              selected.selectedModels,
+            );
+          }
+        },
+        wait ? 1000 * wait + 250 : 1400,
+      );
     }
   }
 

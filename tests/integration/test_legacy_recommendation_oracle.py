@@ -1,0 +1,60 @@
+import json
+import math
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from discovery_core.gallery_taste import (
+    Candidate,
+    TasteObservation,
+    distinctive_reaction_tags,
+    order_for_you,
+)
+from discovery_core.recommendations import recent_weights
+
+GOLDEN = Path(__file__).resolve().parents[1] / "fixtures/legacy-recommendation-golden.json"
+
+
+def test_same_mixed_reactions_recent_uploads_and_a_population_baseline() -> None:
+    corpus = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    assert corpus["revision"] == "6a4f87afa32cd92d824c54a5af802fdf2d01350b"
+    observations = [
+        TasteObservation(frozenset(tags), frozenset(reactions))
+        for reactions, tags in corpus["observations"]
+    ]
+    baseline = Counter(corpus["baseline"])
+    expected = distinctive_reaction_tags(observations, baseline, corpus["sampled"])
+    recent, models = recent_weights(
+        [
+            {"tags": [{"name": tag} for tag in tags], "modelVersionIds": versions}
+            for tags, versions in corpus["recent"]
+        ],
+        baseline,
+        corpus["sampled"],
+    )
+    assert expected == pytest.approx(corpus["reactionWeights"])
+    assert recent == pytest.approx(corpus["recentWeights"])
+    assert models == pytest.approx(
+        {int(key): value for key, value in corpus["modelWeights"].items()}
+    )
+    assert "only-disliked" not in expected
+    assert "generic" not in recent and "low-support" not in recent
+    for ident, tags in corpus["artworkTags"].items():
+        reaction = math.fsum(expected.get(tag, 0) for tag in tags)
+        style = math.fsum(recent.get(tag, 0) for tag in tags)
+        if (reaction, style) == (0, 0):
+            assert ident not in corpus["components"]
+        else:
+            assert {"reaction": reaction, "recent": style} == pytest.approx(
+                corpus["components"][ident]
+            )
+
+
+def test_exact_v3_slot_order_with_qualified_model_matches_ties_and_fallback() -> None:
+    corpus = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    candidates = [Candidate(**row) for row in corpus["rankCandidates"]]
+    assert [row.artwork for row in order_for_you(candidates)] == corpus["forYou"]
+    assert [row.artwork for row in order_for_you(candidates, emerging=True)] == corpus["emerging"]
+    fallback = [replace(row, reaction_match=0, recent_match=0) for row in candidates]
+    assert [row.artwork for row in order_for_you(fallback)] == corpus["noMatchesOrder"]

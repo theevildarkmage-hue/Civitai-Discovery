@@ -155,6 +155,26 @@
               ></span>
             </label>
           </div>
+          <details id="network-sharing" class="settings-network">
+            <summary>Internal network access</summary>
+            <p id="network-shared-status" role="status"></p>
+            <div id="network-share-controls" hidden>
+              <label for="network-share-address">Shareable HTTPS address</label>
+              <input id="network-share-address" type="url" readonly />
+              <button id="network-copy" type="button">Copy address</button>
+              <p class="hint">
+                The link does not share your session. Each browser must sign in
+                separately.
+              </p>
+            </div>
+            <p class="hint" id="network-local-guide" hidden>
+              To allow an internal network browser, configure a trusted HTTPS
+              address and the matching OAuth callback at launch, then restart
+              Discovery. Saving a local port never opens the listener to other
+              devices.
+            </p>
+            <p class="hint" id="network-copy-status" role="status"></p>
+          </details>
           <fieldset>
             <legend>Artwork playback</legend>
             <label>

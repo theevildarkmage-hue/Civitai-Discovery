@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypedDict
 
 from .archive import LEVELS
 from .archive_gallery import MAX_OFFSET, PAGE_SIZE, ArchiveGallery, Cover, GalleryWindow
@@ -23,7 +23,15 @@ from .gallery_taste import (
     order_for_you,
     recommendation_indicator,
 )
-from .social_gateway import POSITIVE_REACTIONS, REACTIONS, Cursor, SocialError, SocialGateway
+from .recommendation_tags import RecommendationTags
+from .social_gateway import (
+    POSITIVE_REACTIONS,
+    REACTIONS,
+    Cursor,
+    OptionalTrait,
+    SocialError,
+    SocialGateway,
+)
 from .social_snapshots import SocialSnapshot
 
 MAX_WIRE_COVERS = 96
@@ -32,6 +40,24 @@ SAMPLE_PAGES = 3
 PAGE_TTL = 15 * 60
 PlanView = Literal["for-you", "emerging"]
 Labels = frozenset[str]
+
+
+class TagCoverage(TypedDict):
+    total: int
+    analyzed: int
+    unavailable: int
+    pending: int
+
+
+def tag_coverage(ids: tuple[int, ...], saved: Mapping[int, Labels | None]) -> TagCoverage:
+    unavailable = sum(ident in saved and saved[ident] is None for ident in ids)
+    analyzed = sum(saved.get(ident) is not None for ident in ids)
+    return {
+        "total": len(ids),
+        "analyzed": analyzed,
+        "unavailable": unavailable,
+        "pending": len(ids) - analyzed - unavailable,
+    }
 
 
 class RecommendationOutdated(ValueError):
@@ -161,7 +187,7 @@ class Context:
         return Sample(tuple(rows.values()), True)
 
     def cover_features(
-        self, covers: Sequence[Cover], counts: FollowerCounts
+        self, covers: Sequence[Cover], counts: FollowerCounts, *, read_tags: bool = True
     ) -> tuple[dict[int, Labels], dict[int, int]]:
         image_ids = tuple(row.artwork for row in covers)
         aliases = counts.resolve(self.owner, [row.creator for row in covers if row.author is None])
@@ -172,7 +198,7 @@ class Context:
         }
         creator_ids = tuple(dict.fromkeys(covered.values()))
         tags: dict[int, Labels] = {}
-        for start in range(0, len(image_ids), 12):
+        for start in range(0, len(image_ids) if read_tags else 0, 12):
             one = image_ids[start : start + 12]
             batch = self.gateway.trait_batch(
                 "tag.getVotableTags", one, self.owner, self.stop, self.deadline, self.allowed
@@ -208,6 +234,49 @@ class Context:
             for artwork, ident in covered.items()
             if (row := observations.get(ident)) is not None and row.fresh(now)
         }
+
+    def cover_tags(
+        self,
+        covers: Sequence[Cover],
+        store: RecommendationTags,
+        progress: Callable[[TagCoverage], None],
+    ) -> dict[int, Labels]:
+        image_ids = tuple(row.artwork for row in covers)
+        generation = store.generation(self.owner)
+        results = store.lookup(self.owner, image_ids)
+        progress(tag_coverage(image_ids, results))
+        pending = tuple(ident for ident in image_ids if ident not in results)[:MAX_WIRE_COVERS]
+        for start in range(0, len(pending), 12):
+            ids = pending[start : start + 12]
+            batch = self.gateway.trait_batch(
+                "tag.getVotableTags",
+                ids,
+                self.owner,
+                self.stop,
+                self.deadline,
+                self.allowed,
+                typed_missing=True,
+            )
+            observed: dict[int, Labels | None] = {}
+            for ident, value in zip(ids, batch, strict=True):
+                if value is OptionalTrait.MISSING:
+                    observed[ident] = None
+                elif (known := tag_names(value)) is not None:
+                    observed[ident] = known
+                else:
+                    raise SocialError("tag-shape")
+            credentials = self.gateway.credential()
+            if (
+                self.stop.is_set()
+                or not self.allowed()
+                or credentials is None
+                or credentials[0] != self.owner
+                or not store.record(self.owner, generation, observed)
+            ):
+                raise SocialError("account-unavailable")
+            results.update(observed)
+            progress(tag_coverage(image_ids, results))
+        return {ident: row for ident, row in results.items() if row is not None}
 
     def cover_resources(self, image_ids: tuple[int, ...]) -> dict[int, tuple[int, ...]]:
         result = {}
@@ -286,6 +355,9 @@ def prepare_candidates(
     signals: SocialSnapshot,
     owner_name: str | None,
     seen: frozenset[str],
+    *,
+    tag_store: RecommendationTags | None = None,
+    progress: Callable[[TagCoverage], None] = lambda _: None,
 ) -> tuple[list[Candidate], bool]:
     reacted = context.sample(reactions=REACTIONS)
     recent = context.sample(userId=scope.owner, publishedOnly=True, includeBaseModel=True)
@@ -332,7 +404,11 @@ def prepare_candidates(
             partial = True
     taste = distinctive_reaction_tags(observations, base, observed_baseline)
     style, familiar_models = recent_weights(recent.rows, base, observed_baseline)
-    features, profiles = context.cover_features(covers[:MAX_WIRE_COVERS], counts)
+    features, profiles = context.cover_features(
+        covers[:MAX_WIRE_COVERS], counts, read_tags=tag_store is None
+    )
+    if tag_store is not None:
+        features = context.cover_tags(covers, tag_store, progress)
     models: dict[int, tuple[int, ...]] = {}
     if familiar_models:
         relevant = tuple(
@@ -398,11 +474,14 @@ class Recommendations:
         gateway: SocialGateway,
         counts: FollowerCounts,
         clock: Callable[[], float] = time.monotonic,
+        *,
+        tags: RecommendationTags | None = None,
     ):
         self.archive = archive
         self.gateway = gateway
         self.counts = counts
         self.clock = clock
+        self.tags = tags
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.job_cancel: threading.Event | None = None
@@ -411,6 +490,7 @@ class Recommendations:
         self.plan: Plan | None = None
         self.retry_at = 0.0
         self.worker: threading.Thread | None = None
+        self.tag_progress: tuple[Scope, TagCoverage] | None = None
 
     def begin(
         self,
@@ -425,6 +505,7 @@ class Recommendations:
                 return
             self.in_progress = scope
             self.failed = None
+            self.tag_progress = None
             cancel = threading.Event()
             self.job_cancel = cancel
             self.worker = threading.Thread(
@@ -443,6 +524,10 @@ class Recommendations:
                 self.plan = None
             if self.failed is not None and self.failed.owner == owner:
                 self.failed = None
+            if self.tag_progress is not None and self.tag_progress[0].owner == owner:
+                self.tag_progress = None
+        if self.tags is not None:
+            self.tags.erase(owner)
 
     def _prepare(
         self,
@@ -454,6 +539,12 @@ class Recommendations:
         cancel: threading.Event,
     ) -> None:
         delay = 15.0
+
+        def progress(value: TagCoverage) -> None:
+            with self.lock:
+                if not cancel.is_set() and self.in_progress == scope:
+                    self.tag_progress = scope, value
+
         try:
             if not allowed() or cancel.is_set():
                 raise SocialError("account-unavailable")
@@ -469,6 +560,8 @@ class Recommendations:
                     signals,
                     owner_name,
                     seen,
+                    tag_store=self.tags,
+                    progress=progress,
                 )
                 if rows
                 else ([], False)
@@ -506,6 +599,8 @@ class Recommendations:
             with self.lock:
                 if not cancel.is_set():
                     self.plan = draft
+                    if self.tag_progress is not None and self.tag_progress[1]["pending"]:
+                        delay = 0.0
         except (SocialError, OSError, ValueError, sqlite3.Error) as error:
             if isinstance(error, SocialError):
                 delay = max(delay, error.retry)
@@ -536,7 +631,12 @@ class Recommendations:
                 "failed": self.failed == scope,
                 "partial": plan.partial if plan else False,
                 "counts": plan.counts[view] if plan else None,
+                "retryAfter": max(0, math.ceil(self.retry_at - self.clock()))
+                if self.failed == scope
+                else 0,
             }
+            if self.tag_progress is not None and self.tag_progress[0] == scope:
+                state["tagCoverage"] = self.tag_progress[1]
             if plan is None:
                 return [], False, state
             rows = plan.emerging if view == "emerging" else plan.for_you
