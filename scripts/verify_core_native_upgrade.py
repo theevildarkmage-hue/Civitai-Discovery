@@ -12,11 +12,13 @@ import time
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from discovery_core.archive import UPSERT, Archive, Artwork, Window
 from discovery_core.core_release import RELEASE_CONTEXT, CoreAsset, CoreRelease
 from discovery_core.core_update_activation import CoreActivation
 from discovery_core.core_update_checks import CheckReceipt
@@ -169,6 +171,15 @@ def main() -> None:
         settings = data / "settings.json"
         original = b'{"core":{"collection_auto":false,"check_for_updates":true}}'
         settings.write_bytes(original)
+        archive = Archive(data / "archive.sqlite")
+        coverage = Window.on(date(2026, 1, 12), "morning")
+        archive.queue([coverage])
+        with archive.write() as db:
+            db.execute(
+                UPSERT,
+                Artwork(21, coverage.start_ms + 1, "Isolated Creator").columns("synthetic", 1),
+            )
+        saved = archive.overview()
         coordinator = CoreActivation(root / "install", data, key.public_key(), native_platform())
         port = local_port()
         browser = play.chromium.launch()
@@ -231,6 +242,11 @@ def main() -> None:
                 page.close()
             with launch(root, releases, port, new.version):
                 assert coordinator.status().active.digest == new.assets[0].sha256
+                assert archive.overview() == saved
+                with archive.connection() as db:
+                    rows = db.execute("SELECT id,creator FROM metadata")
+                    assert [tuple(row) for row in rows] == [(21, "Isolated Creator")]
+                    assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         finally:
             browser.close()
     print(
