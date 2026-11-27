@@ -84,7 +84,12 @@ class ProfileScan:
                 """CREATE TABLE IF NOT EXISTS reaction_scan_work (
                 generation TEXT NOT NULL REFERENCES reaction_scan(generation) ON DELETE CASCADE,
                 artwork INTEGER NOT NULL, creator INTEGER NOT NULL, name TEXT, mask INTEGER NOT NULL,
+                name_key TEXT, ordinal INTEGER NOT NULL,
                 PRIMARY KEY(generation, artwork)) WITHOUT ROWID"""
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS reaction_scan_creator_order "
+                "ON reaction_scan_work(generation,creator,ordinal)"
             )
             db.execute(
                 """CREATE TABLE IF NOT EXISTS reaction_publication (
@@ -95,8 +100,13 @@ class ProfileScan:
             db.execute(
                 """CREATE TABLE IF NOT EXISTS reaction_creator (
                 generation TEXT NOT NULL REFERENCES reaction_publication(generation) ON DELETE CASCADE,
-                creator INTEGER NOT NULL, works INTEGER NOT NULL, positive INTEGER NOT NULL,
+                creator INTEGER NOT NULL, works INTEGER NOT NULL, positive INTEGER NOT NULL, name TEXT,
                 PRIMARY KEY(generation, creator)) WITHOUT ROWID"""
+            )
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS reaction_positive_alias (
+                generation TEXT NOT NULL REFERENCES reaction_publication(generation) ON DELETE CASCADE,
+                name_key TEXT NOT NULL, PRIMARY KEY(generation, name_key)) WITHOUT ROWID"""
             )
             yield db
 
@@ -176,8 +186,9 @@ class ProfileScan:
                 if inserted.rowcount != 1:
                     raise SocialError("provider-cursor")
             added = 0
-            for artwork, creator, name, reactions in rows:
+            for index, (artwork, creator, name, reactions) in enumerate(rows):
                 mask = sum(_BITS[kind] for kind in reactions)
+                name_key = name.casefold() if name is not None else None
                 prior = db.execute(
                     "SELECT creator FROM reaction_scan_work WHERE generation=? AND artwork=?",
                     (generation, artwork),
@@ -185,13 +196,21 @@ class ProfileScan:
                 if prior is None:
                     added += 1
                     db.execute(
-                        "INSERT INTO reaction_scan_work VALUES (?,?,?,?,?)",
-                        (generation, artwork, creator, name, mask),
+                        "INSERT INTO reaction_scan_work VALUES (?,?,?,?,?,?,?)",
+                        (
+                            generation,
+                            artwork,
+                            creator,
+                            name,
+                            mask,
+                            name_key,
+                            state.pages * PAGE_SIZE + index,
+                        ),
                     )
                 elif prior[0] == creator:
                     db.execute(
-                        "UPDATE reaction_scan_work SET name=?,mask=? WHERE generation=? AND artwork=?",
-                        (name, mask, generation, artwork),
+                        "UPDATE reaction_scan_work SET name=?,mask=?,name_key=? WHERE generation=? AND artwork=?",
+                        (name, mask, name_key, generation, artwork),
                     )
                 else:
                     raise SocialError("provider-shape")
@@ -300,9 +319,17 @@ class ProfileScan:
                 (state.owner, state.generation, works, creators, now, json.dumps(totals)),
             )
             db.execute(
-                "INSERT INTO reaction_creator SELECT generation, creator, count(*), sum((mask & ?) != 0) "
-                "FROM reaction_scan_work WHERE generation=? GROUP BY creator",
+                "INSERT INTO reaction_creator "
+                "SELECT w.generation,w.creator,count(*),sum((w.mask & ?) != 0),"
+                "(SELECT n.name FROM reaction_scan_work n WHERE n.generation=w.generation "
+                "AND n.creator=w.creator AND n.name IS NOT NULL ORDER BY n.ordinal LIMIT 1) "
+                "FROM reaction_scan_work w WHERE w.generation=? GROUP BY w.creator",
                 (_POSITIVE, state.generation),
+            )
+            db.execute(
+                "INSERT INTO reaction_positive_alias SELECT DISTINCT generation,name_key "
+                "FROM reaction_scan_work WHERE generation=? AND name_key IS NOT NULL AND (mask & ?) != 0",
+                (state.generation, _POSITIVE),
             )
             db.execute("DELETE FROM reaction_scan WHERE generation=?", (state.generation,))
             return PublishedReactions(state.owner, state.generation, works, creators, now, totals)
@@ -354,6 +381,32 @@ class ProfileScan:
                 (state.owner, state.generation, json.dumps(creators)),
             )
             return {creator: (works, positive) for creator, works, positive in items}
+
+    def creator_names(self, state: PublishedReactions, creators: tuple[int, ...]) -> dict[int, str]:
+        if not 1 <= len(creators) <= 128:
+            raise SocialError("request-budget")
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT c.creator,c.name FROM reaction_creator c "
+                "JOIN reaction_publication p ON p.generation=c.generation "
+                "WHERE p.owner=? AND p.generation=? AND c.name IS NOT NULL "
+                "AND c.creator IN (SELECT value FROM json_each(?))",
+                (state.owner, state.generation, json.dumps(creators)),
+            )
+            return dict(rows)
+
+    def positive_aliases(self, state: PublishedReactions, names: tuple[str, ...]) -> frozenset[str]:
+        if not 1 <= len(names) <= 128 or any(bounded_text(name, 200) is None for name in names):
+            raise SocialError("request-budget")
+        keys = tuple(name.casefold() for name in names)
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT a.name_key FROM reaction_positive_alias a "
+                "JOIN reaction_publication p ON p.generation=a.generation "
+                "WHERE p.owner=? AND p.generation=? AND a.name_key IN (SELECT value FROM json_each(?))",
+                (state.owner, state.generation, json.dumps(keys)),
+            )
+            return frozenset(name for (name,) in rows)
 
     def clear(self, owner: int, *, forget: bool = False) -> None:
         if self.profile.path.exists() or self.profile.path.is_symlink():

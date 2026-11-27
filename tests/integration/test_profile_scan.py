@@ -230,3 +230,38 @@ def test_oversized_checkpoint_or_publication_payload_is_not_parsed(tmp_path: Pat
         db.execute("UPDATE reaction_publication SET reactions=?", ("[" * 2_000,))
     with pytest.raises(SocialError, match="snapshot-shape"):
         scan.published(42)
+
+
+def test_publication_picks_first_observed_creator_name_and_only_positive_aliases(
+    tmp_path: Path,
+) -> None:
+    scan = ProfileScan(ProfileImport(tmp_path / "profile.sqlite"))
+    state = scan.begin(42, "approved", 100)
+    state = scan.append(
+        state,
+        (
+            [
+                (800, 22, "First spelling", frozenset({"Heart"})),
+                (4, 22, "StraßeMaker", frozenset({"Like"})),
+                (13, 25, "No positive evidence", frozenset({"Dislike"})),
+            ],
+            10,
+        ),
+        101,
+    )
+    state = scan.append(state, ([(800, 22, "Updated spelling", frozenset({"Dislike"}))], None), 102)
+    published = scan.publish(state, 103)
+    assert scan.creator_names(published, (22, 25, 999)) == {
+        22: "Updated spelling",
+        25: "No positive evidence",
+    }
+    assert scan.positive_aliases(
+        published,
+        (
+            "STRASSEM AKER",
+            "STRASSEMAKER",
+            "Updated spelling",
+            "First spelling",
+            "No positive evidence",
+        ),
+    ) == {"strassemaker"}
