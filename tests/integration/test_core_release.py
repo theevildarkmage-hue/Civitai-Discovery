@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from discovery_core import core_update_checks
 from discovery_core.core_release import (
     MAX_RECEIPT,
     RELEASE_CONTEXT,
@@ -223,3 +224,51 @@ def test_concurrent_check_cannot_launch_second_source_read(tmp_path: Path) -> No
         worker.join(3)
     assert not worker.is_alive() and results == ["checked"]
     assert service.available() is None
+
+
+def test_status_poll_cannot_hold_a_receipt_open_during_atomic_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    current = CoreUpdateChecks(
+        tmp_path / "check.json",
+        key.public_key(),
+        lambda: signed(key, release("4.1.0")),
+        "4.0.0",
+        "stable",
+        "windows-x64",
+        lambda: 150,
+    )
+    entered, release_write, reader_entered, reader_finished = (Event() for _ in range(4))
+    actual = core_update_checks.atomic_write
+
+    def write(path: Path, payload: str) -> None:
+        if json.loads(payload)["verified"]:
+            entered.set()
+            assert release_write.wait(3)
+        actual(path, payload)
+
+    monkeypatch.setattr(core_update_checks, "atomic_write", write)
+    answers: list[object] = []
+
+    def reader() -> None:
+        reader_entered.set()
+        answers.append(current.available())
+        reader_finished.set()
+
+    checked: list[str] = []
+    worker = Thread(target=lambda: checked.append(current.check(enabled=True)), daemon=True)
+    poll = Thread(target=reader, daemon=True)
+    worker.start()
+    try:
+        assert entered.wait(2)
+        poll.start()
+        assert reader_entered.wait(2)
+        assert not reader_finished.wait(0.1)
+    finally:
+        release_write.set()
+        worker.join(3)
+        if poll.ident is not None:
+            poll.join(3)
+    assert not worker.is_alive() and not poll.is_alive() and checked == ["checked"]
+    assert len(answers) == 1 and answers[0] is not None

@@ -56,21 +56,24 @@ class CoreUpdateChecks:
         self.platform = platform
         self.clock = clock
         self.lock = threading.Lock()
+        self.state_lock = threading.Lock()
 
     def _read(self) -> CheckReceipt:
-        if self.receipt.is_symlink():
-            raise CoreReleaseError("release-state")
-        try:
-            with self.receipt.open("rb") as handle:
-                raw = handle.read(MAX_STATE + 1)
-        except FileNotFoundError:
-            return CheckReceipt()
+        with self.state_lock:
+            if self.receipt.is_symlink():
+                raise CoreReleaseError("release-state")
+            try:
+                with self.receipt.open("rb") as handle:
+                    raw = handle.read(MAX_STATE + 1)
+            except FileNotFoundError:
+                return CheckReceipt()
         if len(raw) > MAX_STATE:
             raise CoreReleaseError("release-state")
         return CheckReceipt.model_validate_json(raw)
 
     def _write(self, receipt: CheckReceipt) -> None:
-        atomic_write(self.receipt, receipt.model_dump_json())
+        with self.state_lock:
+            atomic_write(self.receipt, receipt.model_dump_json())
 
     def available(self) -> tuple[CoreRelease, CoreAsset] | None:
         verified = self.verified()
