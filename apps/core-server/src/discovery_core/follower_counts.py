@@ -16,6 +16,7 @@ from .social_gateway import SocialError
 CREATOR_TTL = 86400
 RETRY_TTL = 300
 MAX_IDS = 96
+MAX_SCOPE = 12_100
 MAX_RESERVATIONS = 2048
 APPLICATION_ID = 0x43444643
 
@@ -45,7 +46,7 @@ class FollowerCounts:
     def __init__(self, path: Path, clock: Callable[[], float] = time.time):
         self.path, self.clock = path, clock
         self.lock = Lock()
-        self.attempted: OrderedDict[tuple[int, int], float] = OrderedDict()
+        self.attempted: OrderedDict[tuple[int, int | str], float] = OrderedDict()
         self.erased_before: OrderedDict[int, float] = OrderedDict()
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self._connect() as db:
@@ -78,34 +79,54 @@ class FollowerCounts:
     def lookup(self, owner: int, ids: Sequence[int]) -> dict[int, Observation]:
         if len(ids) > MAX_IDS:
             raise ValueError("Creator follower lookup exceeds its budget.")
+        return self.lookup_many(owner, ids)
+
+    def lookup_many(self, owner: int, ids: Sequence[int]) -> dict[int, Observation]:
+        if len(ids) > MAX_SCOPE:
+            raise ValueError("Creator follower scope exceeds its budget.")
         if not ids:
             return {}
-        holes = ",".join("?" for _ in ids)
+        result: dict[int, Observation] = {}
         with self._connect() as db:
-            return {
-                ident: Observation(count, at)
-                for ident, count, at in db.execute(
-                    f"SELECT id,count,at FROM followers WHERE owner=? AND id IN ({holes})",  # noqa: S608
-                    (owner, *ids),
+            for start in range(0, len(ids), MAX_IDS):
+                batch = ids[start : start + MAX_IDS]
+                holes = ",".join("?" for _ in batch)
+                result.update(
+                    (ident, Observation(count, at))
+                    for ident, count, at in db.execute(
+                        f"SELECT id,count,at FROM followers WHERE owner=? AND id IN ({holes})",  # noqa: S608
+                        (owner, *batch),
+                    )
                 )
-            }
+        return result
 
     def resolve(self, owner: int, names: Sequence[str]) -> dict[str, int]:
         if len(names) > MAX_IDS:
             raise ValueError("Creator alias lookup exceeds its budget.")
+        return self.resolve_many(owner, names)
+
+    def resolve_many(self, owner: int, names: Sequence[str]) -> dict[str, int]:
+        if len(names) > MAX_SCOPE:
+            raise ValueError("Creator alias scope exceeds its budget.")
         if not names:
             return {}
-        holes = ",".join("?" for _ in names)
+        result: dict[str, int] = {}
         with self._connect() as db:
-            return dict(
-                db.execute(
-                    f"SELECT name,id FROM aliases WHERE owner=? AND name IN ({holes})",  # noqa: S608
-                    (owner, *(name.casefold() for name in names)),
-                ).fetchall()
-            )
+            for start in range(0, len(names), MAX_IDS):
+                batch = names[start : start + MAX_IDS]
+                holes = ",".join("?" for _ in batch)
+                result.update(
+                    db.execute(
+                        f"SELECT name,id FROM aliases WHERE owner=? AND name IN ({holes})",  # noqa: S608
+                        (owner, *(name.casefold() for name in batch)),
+                    ).fetchall()
+                )
+        return result
 
-    def reserve(self, owner: int, ids: Sequence[int]) -> tuple[int, ...]:
+    def reserve(self, owner: int, ids: Sequence[int], limit: int = MAX_IDS) -> tuple[int, ...]:
         """Claim a refresh before sending a batch. Another caller may use cached data."""
+        if not 1 <= limit <= MAX_IDS:
+            raise ValueError("Creator follower reservation exceeds its budget.")
         with self.lock:
             known = self.lookup(owner, ids)
             now = self.clock()
@@ -120,6 +141,35 @@ class FollowerCounts:
                 self.attempted[key] = now
                 self.attempted.move_to_end(key)
                 reserved.append(ident)
+                if len(reserved) == limit:
+                    break
+            while len(self.attempted) > MAX_RESERVATIONS:
+                self.attempted.popitem(last=False)
+            return tuple(reserved)
+
+    def reserve_names(
+        self, owner: int, names: Sequence[str], limit: int = MAX_IDS
+    ) -> tuple[str, ...]:
+        """An unresolved legacy name must not cause repeated provider lookups."""
+        if not 1 <= limit <= MAX_IDS:
+            raise ValueError("Creator alias reservation exceeds its budget.")
+        with self.lock:
+            now = self.clock()
+            known = self.resolve(owner, names)
+            reserved = []
+            for name in dict.fromkeys(names):
+                alias = name.casefold()
+                if alias in known or not name or len(name) > 200 or not name.isprintable():
+                    continue
+                key = (owner, alias)
+                recent = self.attempted.get(key)
+                if recent is not None and 0 <= now - recent < RETRY_TTL:
+                    continue
+                self.attempted[key] = now
+                self.attempted.move_to_end(key)
+                reserved.append(name)
+                if len(reserved) == limit:
+                    break
             while len(self.attempted) > MAX_RESERVATIONS:
                 self.attempted.popitem(last=False)
             return tuple(reserved)

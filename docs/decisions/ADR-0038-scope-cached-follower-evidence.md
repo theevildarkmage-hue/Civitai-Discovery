@@ -1,0 +1,11 @@
+# ADR-0038 — Project cached follower evidence outside the provider budget
+
+Status: accepted with pinned v3, actual browser, and isolated provider evidence. See the phase ledger.
+
+V3 `server.py:day_view_order` ranks the entire selected archive using cached counts. `discovery/taste.py:follower_records` batches SQLite name queries and distinguishes missing evidence from zero. The v4 recommendation preparation previously passed only the first 96 covers to both provider enrichment and cached lookups, incorrectly hiding a qualifying cached tail from Emerging and suppressing the relevant For You lane signals.
+
+Use a single bounded local projection over the selected archive scope, in SQLite chunks through one connection. Reserve no more than 96 new follower targets across numeric and name queries in batches of 12. Prefer known stable numeric IDs. For legacy profiles without IDs, use the existing validated creator profile parser and require the casefolded returned name to match before persisting a scoped alias. Do not infer a count from a missing profile or use a stale count to grant Emerging eligibility. Retain verified earlier data, never retry a denied account, and respect Civitai's provider backoff.
+
+Expose the existing preparation cooldown in the actual Gallery control. Keeping it invisible made the enabled Refresh action silently ineffective; removing it would increase uncontrolled provider traffic. An explicitly triggered later preparation uses the existing count/rate reservations and gets the remaining profiles without repeating current observations. The selected reading order remains stable while a generation is in flight. Different date and period selections do not inherit another scope's order or details.
+
+The important new gate is an actual desktop and tablet refresh over the same 105 synthetic names and Civitai identifiers played through pinned v3's SQLite rank. The candidate displays the cached zero-count tail during the first bounded preparation, exposes the pacing state, and after the explicit refresh requests only the remaining eight identifiers. Both visible orders match pinned v3. Separately preserve the exact 17/3 For You / Emerging corpus, document stale-only differences introduced by the accepted v4 content boundary, and exercise alias mismatch, 429 pacing, retry, account isolation and unknown count outcomes.

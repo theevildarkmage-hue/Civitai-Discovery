@@ -16,6 +16,10 @@ from .archive import (
 )
 
 
+class RestoreUnavailable(ArchiveError):
+    """The selected backup could not finish restoring due to a storage error."""
+
+
 class Snapshots:
     def __init__(self, archive: Archive, root: Path) -> None:
         self.archive = archive
@@ -72,8 +76,8 @@ class Snapshots:
             ):
                 self._validate(snapshot, self._schema(current))
                 snapshot.backup(current, pages=256)
-        except sqlite3.Error:
-            raise ArchiveError("The backup database could not be validated or restored.") from None
+        except sqlite3.Error, OSError:
+            raise RestoreUnavailable("Backup restore unavailable.") from None
 
     def remove(self, name: str, confirmation: str) -> None:
         if not BACKUP_NAME.fullmatch(name) or confirmation != name:

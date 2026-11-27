@@ -211,13 +211,28 @@ def run(
             parameters = json.loads(request.url.params["input"])
             results = []
             for item in parameters.values():
-                actor = item["json"]["id"]
                 if action == "user.getCreator":
-                    trait: object = {
-                        "id": actor,
-                        "username": "Aster" if actor == 451 else "Birch",
-                        "followerCount": 30,
-                    }
+                    details = item["json"]
+                    actor = details.get("id")
+                    display = {451: "Aster", 452: "Birch"}
+                    if actor is None and isinstance(name := details.get("username"), str):
+                        actor = next(
+                            (
+                                i
+                                for i, username in display.items()
+                                if username.casefold() == name.casefold()
+                            ),
+                            None,
+                        )
+                    trait: object = (
+                        {
+                            "id": actor,
+                            "username": display[actor],
+                            "stats": {"followerCountAllTime": 30},
+                        }
+                        if actor in display
+                        else None
+                    )
                 elif action == "tag.getVotableTags":
                     trait = [{"id": 7, "name": "Luminous"}]
                 else:

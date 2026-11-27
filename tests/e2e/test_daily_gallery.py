@@ -5,6 +5,7 @@ import re
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -16,7 +17,7 @@ from discovery_core.main import WEB, LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
 from gallery_fixture import CDN, DAY, VIDEO, gallery_fixture, sample_image
-from playwright.sync_api import Route, expect, sync_playwright
+from playwright.sync_api import Request, Route, expect, sync_playwright
 
 
 @pytest.mark.parametrize(
@@ -82,18 +83,22 @@ def test_daily_gallery_popular_on_owned_browser(
             reduced_motion="reduce",
         )
         errors: list[str] = []
+        action = "initial open"
+        dispatched: dict[Request, str] = {}
         page.on("pageerror", lambda error: errors.append(error.message))
-        page.on(
-            "requestfailed",
-            lambda req: (
-                errors.append(req.url)
-                if not (
-                    req.failure == "net::ERR_ABORTED"
-                    and ("cover=true" in req.url or "poster=true" in req.url)
-                )
-                else None
-            ),
-        )
+        page.on("request", lambda req: dispatched.__setitem__(req, action))
+
+        def on_failed(req: Request) -> None:
+            if req.failure == "net::ERR_ABORTED" and (
+                "cover=true" in req.url or "poster=true" in req.url
+            ):
+                return
+            sent = dispatched.get(req, "unknown interaction")
+            errors.append(
+                f"{req.method} {urlsplit(req.url).path} {req.failure}, sent during {sent}, failed during {action}"
+            )
+
+        page.on("requestfailed", on_failed)
         page.goto(app.url)
         manager = page.get_by_role("navigation").get_by_role("button", name="App Manager")
         manager.click()
@@ -173,11 +178,13 @@ def test_daily_gallery_popular_on_owned_browser(
         # Capture it only after the fixed-window references.
         page.screenshot(path=artifact / f"popular-{width}.png", full_page=True)
         if width == 768:
+            action = "explicit gallery retry"
             page.route("**/api/app-gallery?*", lambda route: route.fulfill(status=503), times=1)
             nav.get_by_role("button", name="Daily Gallery", exact=True).click()
             expect(page.get_by_text("The gallery could not be loaded.")).to_be_visible()
             page.get_by_role("button", name="Try again").click()
             expect(page.get_by_text("Artists 1–12.", exact=False)).to_be_visible()
+        action = "artwork detail and carousel"
         card = page.get_by_role("button", name="Open artwork by DailyTotal")
         artist = page.locator(".artist-card", has=card)
         expect(artist).to_have_attribute("data-sdk-component", "artwork-card")
@@ -256,11 +263,13 @@ def test_daily_gallery_popular_on_owned_browser(
             expect(dialog.get_by_text("Collection record 1 · image")).to_be_visible()
             photo.evaluate("(img) => img.decode()")
             page.keyboard.press("Escape")
+        action = "pinned pagination"
         page.get_by_role("button", name="Next page").click()
         expect(page.get_by_text("Artists 13–17.", exact=False)).to_be_visible()
         expect(card).to_have_count(0)
         page.get_by_role("button", name="Previous page").click()
         expect(card).to_be_visible()
+        action = "evening video scope"
         page.get_by_label("Chicago time").select_option("evening")
         page.get_by_role("button", name="Show artists").click()
         video_card = page.get_by_role("button", name="Open artwork by EveningCreator")
@@ -303,6 +312,7 @@ def test_daily_gallery_popular_on_owned_browser(
                 },
             )
             assert hidden_image.status == 404
+        action = "media preference reload"
         page.reload()
         expect(video_card).to_be_visible()
         expect(page.locator(".artist-card")).to_have_count(1)
@@ -312,23 +322,28 @@ def test_daily_gallery_popular_on_owned_browser(
         expect(page.get_by_label("Chicago time")).to_have_value("evening")
         expect(video_card).to_be_visible()
         expect(card).to_have_count(0)
+        action = "return to the all-day reading window"
         page.get_by_label("Chicago time").select_option("all")
         page.get_by_role("button", name="Show artists").click()
         expect(card).to_be_visible()
+        action = "open a different archive day"
         page.get_by_label("Archive date").fill("2024-11-04")
         page.get_by_label("Chicago time").select_option("evening")
         page.get_by_role("button", name="Show artists").click()
         expect(page.get_by_text("No artists match this window", exact=False)).to_be_visible()
+        action = "disable and reload the module"
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_role("button", name="Disable Daily Gallery").click()
         expect(page.get_by_role("button", name="Enable Daily Gallery")).to_be_visible()
         assert httpx.get(endpoint, headers=app.headers, trust_env=False).status_code == 404
         page.reload()
+        action = "re-enable and reopen the module"
         manager.click()
         page.get_by_role("button", name="Enable Daily Gallery").click()
         page.get_by_role("button", name="Open Daily Gallery").click()
         expect(card).to_be_visible()
         if width == 768:
+            action = "reopen under the changed content policy"
             page.get_by_role("button", name="Account menu").click()
             page.get_by_role("button", name="Settings", exact=True).click()
             page.get_by_role("checkbox", name="XXX", exact=True).check()
@@ -340,6 +355,7 @@ def test_daily_gallery_popular_on_owned_browser(
                 "Open artwork by RestrictedCreator"
             )
         if (width == 1440 and dark) or width == 768:
+            action = "reload the expanded creator carousel"
             media_stamp[0] += 20
             if width == 768:
                 # Full-page capture can reset Chromium's device state.

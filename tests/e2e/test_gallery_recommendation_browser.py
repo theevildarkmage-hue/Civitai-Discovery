@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import re
+import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -141,10 +142,12 @@ def test_prepare_recommendations_and_open_emerging(
     history = ProfileReactionTags(tmp_path / "rank-history.sqlite")
     uploads = ProfileUploads(tmp_path / "upload-history.sqlite")
     baseline = ComparisonBaseline(tmp_path / "comparison.sqlite")
+    preparation_clock = [time.time()]
     recommend = Recommendations(
         archive,
         wire,
         counts,
+        lambda: preparation_clock[0],
         history=history if durable else None,
         uploads=uploads if durable else None,
         baseline=baseline if durable else None,
@@ -195,6 +198,7 @@ def test_prepare_recommendations_and_open_emerging(
             "response",
             lambda reply: errors.append(str(reply.status)) if reply.status >= 400 else None,
         )
+        page.clock.install()
         page.goto(app.url)
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_text("Manage packages and reviewed releases").click()
@@ -245,7 +249,7 @@ def test_prepare_recommendations_and_open_emerging(
                 reaction_scan = history.append(reaction_scan, reactions[start:end], cursor)
                 upload_scan = uploads.append(upload_scan, publications[start:end], cursor)
 
-        target = Path("artifacts/foundation/creator-marker/captures") / history_mode
+        target = Path("artifacts/foundation/rank-lanes/small-corpus") / history_mode
         target.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=target / f"pending-{width}.png", full_page=True)
         endpoint = "/api/app-gallery-recommendation?app_id=daily-gallery&view=for-you"
@@ -285,7 +289,8 @@ def test_prepare_recommendations_and_open_emerging(
         assert not worker.is_alive(), "Recommendation preparation did not finish after release."
         expect(page.get_by_text("Some signals could not be matched.", exact=False)).to_be_visible()
         assert all(
-            row["json"]["id"] != 702
+            row["json"].get("id") != 702
+            and row["json"].get("username", "").casefold() != "singlehit"
             for call in calls
             if "user.getCreator" in call.url.path
             for row in json.loads(call.url.params["input"]).values()
@@ -407,7 +412,12 @@ def test_prepare_recommendations_and_open_emerging(
 
         page.get_by_label("Chicago time").select_option("evening")
         page.get_by_role("button", name="Show artists").click()
-        expect(page.get_by_role("button", name="Prepare recommendations")).to_be_enabled()
+        prepare_evening = page.get_by_role("button", name="Prepare recommendations")
+        expect(prepare_evening).to_be_disabled()
+        expect(page.get_by_text("in about 15 seconds.", exact=False)).to_be_visible()
+        preparation_clock[0] += 16
+        page.clock.fast_forward(16_500)
+        expect(prepare_evening).to_be_enabled()
         expect(page.locator(".gallery-card")).to_have_count(0)
         assert len(calls) == total_calls
         assert not errors

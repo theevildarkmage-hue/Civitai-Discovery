@@ -46,9 +46,10 @@ def _missing_trait(raw: object, procedure: TraitProcedure) -> bool:
 
 
 class SocialError(RuntimeError):
-    def __init__(self, reason: str, retry: float = 15):
+    def __init__(self, reason: str, retry: float = 15, *, rate_limited: bool = False):
         super().__init__(reason)
         self.retry = retry
+        self.rate_limited = rate_limited
 
 
 def following(value: object) -> frozenset[int]:
@@ -171,6 +172,7 @@ class SocialGateway:
                     raise SocialError(
                         "provider-busy",
                         max(15, retry_after(response.headers.get("Retry-After"), time.time())),
+                        rate_limited=response.status_code == 429,
                     )
                 if response.status_code in (401, 403):
                     raise SocialError("account-unavailable")

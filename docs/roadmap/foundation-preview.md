@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 62 |
-| Partial | 19 |
+| Passed | 64 |
+| Partial | 17 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -151,6 +151,12 @@ The built artwork cards now show a separate creator-size marker where verified e
 
 The verifier itself now reports the assertion location immediately and stops detached browser descendants under an independent Linux cleanup deadline. Twelve targeted Windows watchdog cases passed, and native Ubuntu WSL checks reproduced and then closed the detached-listener leak without touching unrelated processes. The strict visual comparison has a separately logged 30-second deadline. See the [verification guide](../operations/verification.md).
 
+The larger recommendation replay uses verified cached counts from the whole authorized plan, independently of the 96 new lookup slots. In the actual built desktop and tablet Gallery, the cached zero-count creator beyond the first 96 appeared on the first preparation; after visible cooldown, an explicit refresh queried only eight unchecked numeric IDs. The exact orders match pinned v3 on the same 105-creator archive. Core verifies name-only aliases, stops for explicit rate limits and respects extended backoff. A plain provider outage still allows a partial local result and does not make stale evidence eligible. See [ADR-0038](../decisions/ADR-0038-scope-cached-follower-evidence.md) and `artifacts/foundation/rank-lanes`.
+
+Unreadable settings now open a recovery-only CLI shell bound to loopback. The browser checked that sign-in, collection, private routes and modules stayed disabled and original bytes were preserved, then opened normally only after repair and restart. A native SQLite backup step was interrupted and verified to leave live rows and the backup intact before explicit retry. The authorized Storage export excludes private identity and activity files. The pinned native recovery and secure backup fixture cases passed. Hosted operator recovery remains outside local storage acceptance. See [ADR-0039](../decisions/ADR-0039-fail-closed-on-unreadable-settings.md) and `artifacts/foundation/settings-startup`.
+
+Final R05/S05 combined verification `artifacts/verification/run-0iqwc0gp` passed nine stages and 365 tests. An earlier gate caught a stale-count regression and two intermittent request aborts in Popular Gallery. A plain outage is now distinct from a rate limit, and failures name the dispatched and active interactions without relaxing the Popular checks. One obsolete run was stopped and its owned processes were confirmed gone. Both corrected focused and final full gates passed. The strict visual gate `run-klgj5i8h` matched all eight unchanged references after isolating a two-RGB-level desktop artwork-edge raster difference.
+
 ## Continuation point
 
-The narrow S05 fix is committed. The malformed-during-use and failed-save browser paths give useful status without changing the archive or exposing private paths. Damaged settings at process startup and interrupted restore remain open. Resume R05 using `artifacts/foundation/rank-lanes/NEXT.md`. The tested scratch runtime keeps the 96-request budget, reads verified evidence across the whole plan, validates name-only profile matches, and exposes the existing preparation cooldown. The candidate matches pinned v3 on a 105-creator archive and has inspected built desktop and tablet evidence, but it is not yet promoted or accepted. For A08, the pinned no-reload renewal investigation is in `artifacts/foundation/session-write-recovery/NEXT.md`. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.
+Next improvements are isolated, not accepted. R03 has a tested scheduler and overlap candidate with a wired My Profile browser and pinned SQLite oracle in `artifacts/foundation/activity-reconciliation/NEXT.md`. M02's read-only probe is under `artifacts/foundation/community-notices/NEXT.md`. For A08, see `artifacts/foundation/session-write-recovery/NEXT.md`. A03 remains distinct from the deferred hosted M07 acceptance. P7, broader P8 migration, physical LAN and distribution remain open.

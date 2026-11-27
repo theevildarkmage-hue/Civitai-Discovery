@@ -661,7 +661,9 @@ export function renderGallery(
               ? "Showing a preliminary order based on your saved activity. Prepare recommendations to match artwork tags."
               : "Prepare this window using your reactions, recent work, and public creator details.";
     if (wait)
-      recommendationInfo.textContent += ` Retry will be available in about ${wait} seconds.`;
+      recommendationInfo.textContent += current.failed
+        ? ` Try again in about ${wait} seconds.`
+        : ` Next preparation will be available in about ${wait} seconds.`;
     if (current.refreshing || current.busy || wait) {
       recommendationPoll = window.setTimeout(
         () => {

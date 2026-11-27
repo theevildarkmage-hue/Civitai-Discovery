@@ -83,7 +83,14 @@ from .recommendation_tags import RecommendationTags
 from .recommendations import PlanView, Recommendations
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
-from .state import CoreSettingsUpdate, Recovery, SettingsConflict, SettingsStore, installation_lock
+from .state import (
+    CorePreferences,
+    CoreSettingsUpdate,
+    Recovery,
+    SettingsConflict,
+    SettingsStore,
+    installation_lock,
+)
 from .time_machine import HistoryConflict, HistoryCreatorUnavailable, TimeMachine
 from .time_machine_jobs import TimeMachineJobs
 from .vault import VaultError
@@ -200,6 +207,7 @@ class LocalServices:
     packages: PackageManager | None = None
     content: ContentMirror | None = None
     account_avatar: AccountAvatar | None = None
+    settings_recovery: bool = False
 
     @classmethod
     def from_root(cls, root: Path, network: NetworkPolicy) -> LocalServices:
@@ -352,6 +360,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             "cloud": current.cloud,
             "blocked": current.blocked,
         }
+        if services.settings_recovery:
+            result["settingsRecovery"] = True
         if current.authenticated and current.owner_id is not None:
             # Browser-local preference namespace, not an authentication capability.
             result["readingScope"] = reading_scope(current.owner_id)
@@ -1770,6 +1780,20 @@ async def bounded_json(request: Request, *, limit: int = MAX_SETTINGS_BYTES) -> 
     return bytes(body)
 
 
+@dataclass(frozen=True)
+class StartupSettings:
+    port: int
+    recovery: bool = False
+
+
+def resolve_startup_settings(settings: SettingsStore, override: int | None) -> StartupSettings:
+    try:
+        saved = settings.read().core
+    except OSError, ValidationError:
+        return StartupSettings(override if override is not None else CorePreferences().port, True)
+    return StartupSettings(override if override is not None else saved.port)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".civitai-discovery")
@@ -1829,11 +1853,14 @@ def main() -> None:
             "OAuth requires an approved Discovery Edge, a vault key file and an exact redirect for remote access."
         )
     with installation_lock(args.data_dir):
-        port = (
-            args.port
-            if args.port is not None
-            else SettingsStore(args.data_dir / "settings.json").read().core.port
+        startup = resolve_startup_settings(
+            SettingsStore(args.data_dir / "settings.json"), args.port
         )
+        if startup.recovery and args.public_origin:
+            parser.error(
+                "The saved settings cannot be read. Launch on loopback to recover locally."
+            )
+        port = startup.port
         try:
             validate_port(port)
             network = (
@@ -1844,6 +1871,17 @@ def main() -> None:
         except ValueError as error:
             parser.error(str(error))
         services = LocalServices.from_root(args.data_dir, network)
+        if startup.recovery:
+            # Do not initialize OAuth, archives, modules or background jobs when
+            # there is no usable saved policy. The damaged file stays untouched.
+            uvicorn.run(
+                create_app(replace(services, settings_recovery=True)),
+                host=network.bind_host,
+                port=port,
+                proxy_headers=False,
+                access_log=False,
+            )
+            return
         browser = None
         if args.oauth_development_offline or args.discovery_edge:
             try:

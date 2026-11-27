@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict
 
 from .archive import LEVELS
 from .archive_gallery import MAX_OFFSET, PAGE_SIZE, ArchiveGallery, Cover, GalleryWindow
+from .card_metadata import creator_metadata
 from .civitai_gateway import bounded_int, bounded_text
 from .comparison_baseline import ComparisonBaseline
 from .follower_counts import FollowerCounts, follower_count
@@ -59,6 +60,21 @@ class TagCoverage(TypedDict):
     analyzed: int
     unavailable: int
     pending: int
+
+
+def cover_creators(
+    covers: Sequence[Cover], counts: FollowerCounts, owner: int
+) -> tuple[dict[int, int], tuple[str, ...]]:
+    names = tuple(dict.fromkeys(row.creator for row in covers if row.author is None))
+    aliases = counts.resolve_many(owner, names)
+    return (
+        {
+            row.artwork: ident
+            for row in covers
+            if (ident := row.author or aliases.get(row.key)) is not None
+        },
+        tuple(name for name in names if name.casefold() not in aliases),
+    )
 
 
 def tag_coverage(ids: tuple[int, ...], saved: Mapping[int, Labels | None]) -> TagCoverage:
@@ -193,14 +209,16 @@ class Context:
     def cover_features(
         self, covers: Sequence[Cover], counts: FollowerCounts, *, read_tags: bool = True
     ) -> tuple[dict[int, Labels], dict[int, int]]:
-        image_ids = tuple(row.artwork for row in covers)
-        aliases = counts.resolve(self.owner, [row.creator for row in covers if row.author is None])
-        covered = {
-            row.artwork: ident
-            for row in covers
-            if (ident := row.author or aliases.get(row.creator.casefold())) is not None
-        }
+        image_ids = tuple(row.artwork for row in covers[:MAX_WIRE_COVERS])
+        covered, unresolved = cover_creators(covers, counts, self.owner)
         creator_ids = tuple(dict.fromkeys(covered.values()))
+        cached_counts = counts.lookup_many(self.owner, creator_ids)
+        now = counts.clock()
+        pending = tuple(
+            ident
+            for ident in creator_ids
+            if ident not in cached_counts or not cached_counts[ident].fresh(now)
+        )
         tags: dict[int, Labels] = {}
         for start in range(0, len(image_ids) if read_tags else 0, 12):
             one = image_ids[start : start + 12]
@@ -210,16 +228,23 @@ class Context:
             for ident, item in zip(one, batch, strict=True):
                 if (known := tag_names(item)) is not None:
                     tags[ident] = known
-        for start in range(0, len(creator_ids), 12):
-            creators = counts.reserve(self.owner, creator_ids[start : start + 12])
+        available = MAX_WIRE_COVERS
+        for start in range(0, len(pending), 12):
+            if available <= 0:
+                break
+            creators = counts.reserve(self.owner, pending[start : start + 12], min(12, available))
             if not creators:
                 continue
+            available -= len(creators)
             stamp = counts.clock()
             try:
                 batch = self.gateway.trait_batch(
                     "user.getCreator", creators, self.owner, self.stop, self.deadline, self.allowed
                 )
-            except SocialError:
+            except SocialError as issue:
+                if str(issue) == "account-unavailable" or issue.rate_limited or issue.retry > 15:
+                    raise
+                available = 0
                 break
             if not self.allowed() or self.stop.is_set():
                 raise SocialError("account-unavailable")
@@ -231,7 +256,38 @@ class Context:
                 ],
                 stamp,
             )
-        observations = counts.lookup(self.owner, creator_ids)
+        for start in range(0, len(unresolved), 12):
+            if available <= 0:
+                break
+            selected = counts.reserve_names(
+                self.owner, unresolved[start : start + 12], min(12, available)
+            )
+            if not selected:
+                continue
+            available -= len(selected)
+            stamp = counts.clock()
+            try:
+                records = self.gateway.creator_profiles(
+                    selected, self.owner, self.stop, self.deadline, self.allowed
+                )
+            except SocialError as issue:
+                if str(issue) == "account-unavailable" or issue.rate_limited or issue.retry > 15:
+                    raise
+                break
+            if not self.allowed() or self.stop.is_set():
+                raise SocialError("account-unavailable")
+            verified = [
+                (profile.ident, name, profile.followers)
+                for name, data in zip(selected, records, strict=True)
+                if (profile := creator_metadata(data, name, None)) is not None
+            ]
+            counts.record(self.owner, verified, stamp)
+        # A concurrent retirement may have rejected a provider observation. Only
+        # persisted owner-scoped aliases and counts can affect the selected cover.
+        if unresolved:
+            covered, _ = cover_creators(covers, counts, self.owner)
+        creator_ids = tuple(dict.fromkeys(covered.values()))
+        observations = counts.lookup_many(self.owner, creator_ids)
         now = counts.clock()
         return tags, {
             artwork: row.count
@@ -503,9 +559,7 @@ def prepare_candidates(
         style, familiar_models = recent_weights(recent.rows, base, observed_baseline)
     else:
         style, familiar_models, partial = {}, {}, True
-    features, profiles = context.cover_features(
-        covers[:MAX_WIRE_COVERS], counts, read_tags=tag_store is None
-    )
+    features, profiles = context.cover_features(covers, counts, read_tags=tag_store is None)
     if tag_store is not None:
         features = context.cover_tags(covers, tag_store, progress)
     models: dict[int, tuple[int, ...]] = {}
@@ -653,10 +707,9 @@ class Recommendations:
         covers = self.archive.covers(scope.window, scope.ratings)
         if not covers:
             return
-        profiles = {}
-        ids = tuple(dict.fromkeys(row.author for row in covers if row.author is not None))
-        for start in range(0, len(ids), MAX_WIRE_COVERS):
-            profiles.update(self.counts.lookup(scope.owner, ids[start : start + MAX_WIRE_COVERS]))
+        covered, _ = cover_creators(covers, self.counts, scope.owner)
+        ids = tuple(dict.fromkeys(covered.values()))
+        profiles = self.counts.lookup_many(scope.owner, ids)
         now = self.counts.clock()
         by_id = {row.artwork: row for row in covers}
         ordered = order_for_you(
@@ -667,8 +720,8 @@ class Recommendations:
                     row.works,
                     row.quality,
                     followers=profile.count
-                    if row.author is not None
-                    and (profile := profiles.get(row.author)) is not None
+                    if (ident := covered.get(row.artwork)) is not None
+                    and (profile := profiles.get(ident)) is not None
                     and profile.fresh(now)
                     else None,
                     reacted=snapshot.reaction_counts.get(
@@ -877,7 +930,7 @@ class Recommendations:
             "busy": self.in_progress is not None and self.in_progress != scope,
             "failed": failed,
             "partial": plan.partial if plan else False,
-            "retryAfter": max(0, math.ceil(self.retry_at - self.clock())) if failed else 0,
+            "retryAfter": max(0, math.ceil(self.retry_at - self.clock())),
         }
         if self.tag_progress is not None and self.tag_progress[0] == scope:
             state["tagCoverage"] = self.tag_progress[1]

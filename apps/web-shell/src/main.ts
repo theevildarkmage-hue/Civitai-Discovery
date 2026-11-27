@@ -449,6 +449,7 @@ type Bootstrap = {
   readingScope?: string;
   cloud: string;
   blocked: string;
+  settingsRecovery?: boolean;
   account?: { name: string | null; avatar: boolean } | null;
 };
 
@@ -601,6 +602,19 @@ async function boot(): Promise<void> {
   }
   try {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
+    if (bootstrap.settingsRecovery) {
+      document.documentElement.dataset.theme = "system";
+      element("welcome").hidden = false;
+      element("welcome-step").textContent = "Local recovery";
+      element("welcome-title").textContent = "Settings need recovery";
+      element("welcome-intro").textContent =
+        "Discovery couldn’t read your saved settings. Sign-in and collection are paused.";
+      setSignInMessage(
+        "Restore a valid settings file and restart Discovery. Your settings and archive have not been replaced.",
+      );
+      loading.hidden = true;
+      return;
+    }
     beginReadingSession(
       bootstrap.authenticated ? bootstrap.readingScope : undefined,
       bootstrap.authenticated,

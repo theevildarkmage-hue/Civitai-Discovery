@@ -58,14 +58,19 @@ def recommendation_provider(request: httpx.Request) -> httpx.Response:
     counts = {OWNER: 1, FOLLOWED: 5, REACTED: 30, 701: 1000, 702: 999, 703: 0}
     for index, call in enumerate(calls):
         details = payload[str(index)]["json"]
-        ident = details["id"]
         if call == "tag.getVotableTags":
+            ident = details["id"]
             assert details["type"] == "image"
             result = [{"name": "luminous"}] if ident in (3, 12) else []
         elif call == "image.getResources":
+            ident = details["id"]
             result = [{"imageId": ident, "detected": ident == 3, "modelVersionId": 555}]
         else:
             assert call == "user.getCreator"
+            ident = details.get("id")
+            if ident is None:
+                # No additional public usernames in this synthetic response.
+                assert isinstance(details["username"], str)
             if ident not in counts:
                 status = 207
                 reply.append({"error": {"json": {"data": {"code": "NOT_FOUND"}}}})

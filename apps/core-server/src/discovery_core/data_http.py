@@ -19,7 +19,7 @@ from .collection import Collection, PeriodFetch
 from .diagnostics import Diagnostics, Event
 from .gallery_build import BuildScope, GalleryBuilder
 from .legacy_migration import LegacyMigration
-from .snapshots import Snapshots
+from .snapshots import RestoreUnavailable, Snapshots
 from .social_gateway import SocialError
 from .state import CapturePreferences, CaptureUpdate, SettingsConflict, SettingsStore
 
@@ -354,6 +354,11 @@ def register_data(
             raise HTTPException(status_code=422, detail="Provide a valid data action.") from None
         try:
             return await run_in_threadpool(services.perform, update, manual_worker=manual_worker)
+        except RestoreUnavailable:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not finish restoring this backup. Check local storage and review the current archive before retrying.",
+            ) from None
         except ValueError, ArchiveError:
             raise HTTPException(
                 status_code=409,
