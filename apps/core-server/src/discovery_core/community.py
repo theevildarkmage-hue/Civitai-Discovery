@@ -15,8 +15,11 @@ from .archive import LEVELS
 from .civitai_gateway import bounded_int, bounded_text
 from .community_wire import CommunityArt, CommunityError, EdgeOperation
 from .content_policy import Audience
+from .media_availability import MissingArtwork
 
 PAGE = 8
+PRESENTATION_PAGES = 6
+PRESENTATION_CAP = PAGE * PRESENTATION_PAGES
 PRESENTATION_TTL = 180
 INTENT_TTL = 120
 CURSOR = re.compile(r"[1-9][0-9]{0,15}")
@@ -82,6 +85,7 @@ class Presentation:
     expires: float
     cards: dict[int, CommunityArt]
     next_cursor: str | None
+    requested_pages: int = 1
 
 
 @dataclass(frozen=True)
@@ -158,6 +162,7 @@ class Community:
         return {
             "artwork": art.id,
             "creator": art.username,
+            "creatorId": art.creator,
             "media": art.media,
             "createdDay": art.created_day,
         }
@@ -186,10 +191,13 @@ class Community:
         scope: CommunityScope,
         cursor: str | None,
         allowed: Callable[[], bool],
+        *,
+        append: bool = False,
     ) -> dict[str, object]:
         if not self.operations.acquire(blocking=False):
             raise CommunityError("busy")
         try:
+            previous = None
             if cursor is not None:
                 with self.lock:
                     previous = self.pages.get(scope.app)
@@ -200,6 +208,8 @@ class Community:
                     or previous.expires < time.monotonic()
                 ):
                     raise CommunityError("expired")
+            if append and (previous is None or previous.requested_pages >= PRESENTATION_PAGES):
+                raise CommunityError("expired")
             if not allowed():
                 raise CommunityError("expired")
             quota, submit, report = self._status(scope.owner)
@@ -220,7 +230,17 @@ class Community:
             ):
                 raise CommunityError("unavailable")
             deadline = time.monotonic() + 15
-            cards: dict[int, CommunityArt] = {}
+            retained = previous if append else None
+            cards = (
+                {
+                    ident: art
+                    for ident, art in retained.cards.items()
+                    if _permitted(scope, art, display=True)
+                }
+                if retained is not None
+                else {}
+            )
+            requested = 1 if retained is None else retained.requested_pages + 1
             seen: set[int] = set()
             visible = []
             for row in items:
@@ -234,6 +254,9 @@ class Community:
                 ):
                     raise CommunityError("unavailable")
                 seen.add(ident)
+                if ident in cards:
+                    # A repeated recommendations row cannot replace prior attribution or scope.
+                    continue
                 audience = scope.audience
                 if audience and not audience.allows(ident, creator, None, skip_tags=True):
                     continue
@@ -255,12 +278,13 @@ class Community:
                 raise CommunityError("expired")
             with self.lock:
                 self.pages[scope.app] = Presentation(
-                    scope, time.monotonic() + PRESENTATION_TTL, cards, next_cursor
+                    scope, time.monotonic() + PRESENTATION_TTL, cards, next_cursor, requested
                 )
             return {
                 "state": "ready",
                 "items": visible,
                 "more": next_cursor,
+                "canAppend": bool(next_cursor and requested < PRESENTATION_PAGES),
                 "quota": quota,
                 "submissions": scope.writes and submit,
                 "reporting": scope.writes and report,
@@ -352,12 +376,73 @@ class Community:
             self.operations.release()
 
     def _presented(self, scope: CommunityScope, artwork: int) -> CommunityArt | None:
+        page = self._presentation(scope)
+        if page is None:
+            return None
+        art = page.cards.get(artwork)
+        return art if art and _permitted(scope, art, display=True) else None
+
+    def _presentation(self, scope: CommunityScope) -> Presentation | None:
         with self.lock:
             page = self.pages.get(scope.app)
         if page is None or page.scope != scope or page.expires < time.monotonic():
             return None
-        art = page.cards.get(artwork)
-        return art if art and _permitted(scope, art, display=True) else None
+        return page
+
+    def select_artwork(
+        self,
+        scope: CommunityScope,
+        artwork: int | None,
+        creator: int | None,
+        destination: Literal["newer", "older"] | int,
+        media_filter: str,
+        missing: frozenset[MissingArtwork] = frozenset(),
+    ) -> dict[str, object]:
+        page = self._presentation(scope)
+        if page is None or (artwork is None) == (creator is None):
+            raise CommunityError("expired")
+
+        def permitted(item: CommunityArt) -> bool:
+            return (media_filter == "all" or item.media == media_filter) and _permitted(
+                scope, item, display=True
+            )
+
+        if artwork is not None:
+            anchor = page.cards.get(artwork)
+            if anchor is None or not permitted(anchor):
+                raise CommunityError("expired")
+            creator = anchor.creator
+        eligible = [
+            item for item in page.cards.values() if item.creator == creator and permitted(item)
+        ]
+        group = [item for item in eligible if (item.id, item.source, item.media) not in missing]
+        if not group:
+            return {"exhausted": True}
+        if isinstance(destination, int):
+            if destination < 1 or (artwork is not None and destination > len(group)):
+                raise CommunityError("expired")
+            index = min(destination - 1, len(group) - 1)
+        elif artwork is not None:
+            offset = next(index for index, item in enumerate(eligible) if item.id == artwork)
+            direction = 1 if destination == "older" else -1
+            positions = {item.id: index for index, item in enumerate(group)}
+            candidates = (
+                eligible[(offset + step * direction) % len(eligible)].id
+                for step in range(1, len(eligible) + 1)
+            )
+            index = next(positions[ident] for ident in candidates if ident in positions)
+        else:
+            raise CommunityError("expired")
+        selected = group[index]
+        return {
+            "id": selected.id,
+            "creator": selected.username,
+            "createdDay": selected.created_day,
+            "media_type": selected.media,
+            "hasMedia": scope.media,
+            "position": index + 1,
+            "works": len(group),
+        }
 
     def card_action_target(self, scope: CommunityScope, artwork: int) -> CommunityArt:
         art = self._presented(scope, artwork)

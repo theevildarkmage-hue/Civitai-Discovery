@@ -2,8 +2,12 @@ import json
 from pathlib import Path
 
 import pytest
+from discovery_core.content_mirror import ContentMirror
+from discovery_core.content_policy import Audience
+from discovery_core.identity import SessionState
 from discovery_core.module_contracts import ModuleCommand, ModulePackage
 from discovery_core.modules import ModuleRegistry, ModuleUnavailable
+from discovery_core.social_gateway import SocialGateway
 from discovery_core.state import Recovery, SettingsStore
 from pydantic import ValidationError
 
@@ -33,6 +37,36 @@ def command(values: dict[str, object]) -> ModuleCommand:
 def test_public_schema_matches_runtime() -> None:
     path = Path("packages/contracts/module-v1.schema.json")
     assert json.loads(path.read_text(encoding="utf-8")) == ModulePackage.model_json_schema()
+
+
+def test_verify_rating_applies_to_generic_archive_without_imported_rules(tmp_path: Path) -> None:
+    pack(tmp_path, example())
+    content = ContentMirror(tmp_path, SocialGateway(lambda: None))
+    archive = [{"id": 11, "creator": "Synthetic", "media_type": "image", "thumbnail": "sample"}]
+
+    def filtered(_limit: int, audience: Audience) -> list[dict[str, object]]:
+        return [row for row in archive if audience.allows(11, 5, "Synthetic")]
+
+    registry = ModuleRegistry(
+        tmp_path,
+        SettingsStore(tmp_path / "settings.json"),
+        Recovery(tmp_path / "boot.json"),
+        lambda _limit: archive,
+        content=content,
+        filtered_previews=filtered,
+    )
+    app = registry.packages["field-notes"]
+    registry.apply(command({"app": app.id, "op": "enable", "permissions": app.permissions}))
+    first = SessionState(True, "online", owner_id=7)
+    assert registry.media_source(app.id, 11, viewer=first) == ("sample", "image")
+    content.accept_rating(7, 11, 16)
+    assert "Synthetic" not in json.dumps(registry.screen(app.id, first))
+    with pytest.raises(ModuleUnavailable):
+        registry.media_source(app.id, 11, viewer=first)
+    assert registry.media_source(app.id, 11, viewer=SessionState(True, "online", owner_id=8)) == (
+        "sample",
+        "image",
+    )
 
 
 def test_community_reaction_state_cannot_claim_ambient_social_authority() -> None:

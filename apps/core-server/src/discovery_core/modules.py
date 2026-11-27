@@ -278,19 +278,26 @@ class ModuleRegistry:
             )
 
     def community_view(
-        self, app: str, viewer: SessionState, cursor: str | None, command: CommunityCommand | None
+        self,
+        app: str,
+        viewer: SessionState,
+        cursor: str | None,
+        command: CommunityCommand | None,
+        *,
+        append: bool,
+        fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
         scope = self._community_scope(app, viewer)
         assert self.community is not None
 
         def allowed() -> bool:
             try:
-                return self._community_scope(app, viewer) == scope
+                return self._community_scope(app, fresh()) == scope
             except ModuleUnavailable, CommunityError:
                 return False
 
         if command is None:
-            return self.community.page(scope, cursor, allowed)
+            return self.community.page(scope, cursor, allowed, append=append)
         return self.community.command(scope, command, allowed)
 
     def community_media(
@@ -300,9 +307,28 @@ class ModuleRegistry:
         assert self.community is not None
         return self.community.media(scope, artwork, intent)
 
+    def community_artwork(
+        self,
+        app: str,
+        viewer: SessionState,
+        artwork: int | None,
+        creator: int | None,
+        destination: GalleryNavigation,
+        media_filter: str,
+        missing: frozenset[MissingArtwork],
+    ) -> dict[str, object]:
+        with self.lock:
+            scope = self._community_scope(app, viewer)
+            assert self.community is not None
+            return self.community.select_artwork(
+                scope, artwork, creator, destination, media_filter, missing
+            )
+
     def _previews_for(self, count: int, viewer: SessionState | None) -> list[dict[str, object]]:
         audience, _ = self._audience(viewer)
-        if audience is None or (audience.rules is None and not audience.required):
+        if audience is None or (
+            audience.rules is None and not audience.required and not audience.exclusions
+        ):
             return self.previews(count)
         return self.filtered_previews(count, audience) if self.filtered_previews else []
 
@@ -1487,7 +1513,12 @@ class ModuleRegistry:
             receipt = (
                 self.jobs.read().get(app)
                 if package.job is not None
-                and (audience is None or (audience.rules is None and not audience.required))
+                and (
+                    audience is None
+                    or (
+                        audience.rules is None and not audience.required and not audience.exclusions
+                    )
+                )
                 else None
             )
             blocks = []

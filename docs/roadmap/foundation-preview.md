@@ -27,11 +27,11 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 21 |
-| Partial | 57 |
+| Passed | 23 |
+| Partial | 56 |
 | Failed | 0 |
 | Blocked | 1 |
-| Not implemented | 3 |
+| Not implemented | 2 |
 | **Total** | **82** |
 <!-- parity-progress:end -->
 
@@ -91,6 +91,8 @@ The listing gateway now accepts optional first-party video still hints from its 
 
 Responsive artwork controls now use centered shared SVG arrows and keep Close and carousel navigation on screen in short landscape. Playwright drove real touch controls and a native video at tablet and phone dimensions. Modified keys and keys on the video player did not navigate the gallery. A second browser tab saved new coverage, while the original tab removed its old artwork, held its scroll position during the delayed authorized read, and restored the gallery at the same pixel position. Captures are under `artifacts/foundation/artwork-interactions`.
 
+Community now groups overlapping recommendation pages in shared creator cards. Loading more preserved the original card node and first recommendation credit. Inline and detail navigation changed credit, date and selected-work actions together. The browser reported and reacted to the second work, closed on the last selected work even after a held request completed, and skipped a CDN-confirmed missing work without writing viewing history. Review the inspected `grouped-carousel-*.png` and `grouped-detail-*.png` captures under `artifacts/p7/community`. The compact shared card was corrected after the first captures showed arrows crossing the attribution. Three pinned legacy replays passed. This is local fixture evidence, not live moderation or CDN acceptance.
+
 ## Continuation point
 
-Continue M10 and C13 with Community carousel grouping and exact per-work attribution and actions. Inspect pinned `static/ui/community.js:appendRecommendations` and the shared v3 card append code. Reconcile older and newer grouped items through the actual browser, including attribution, reports, last selection, and stale request rejection on close. Retain only a bounded active presentation and do not widen Community authority beyond those authorized items. D07 remaining normalization and backfill cases are tracked in the register. Hosted Supabase remains deferred.
+Continue T02 and T06. The pinned Time Machine `static/app.js` and `discovery/timemachine.py` confirm local keyboard search with candidate progress and same-creator restoration after another tab changes content policy. The v4 host currently remounts the history block and forgets the selected creator, and the search is a row of buttons without v3 keyboard navigation or progress. Retain only the selected creator in active shell memory, retire old reads, and reauthorize through core when returning. Replay `timemachine_filters_browser.py`, then cover mixed-case search, multiple followed identities, filtered counts, same-creator re-entry and delayed stale-response retirement through the built 4.0 browser at desktop and tablet widths. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.

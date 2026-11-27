@@ -77,8 +77,9 @@ export type ArtworkMenuItem = {
 type CardOptions = {
   element?: "li" | "article";
   density?: "compact" | "portrait";
+  presentation?: "auto";
   autoPlay?: boolean;
-  subtitle?: string;
+  subtitle?: string | ((artwork: ArtistArtwork) => string | undefined);
   archiveDay?: string;
   avatar?: string;
   readDecoration?: (id: number) => Promise<CardDecoration | undefined>;
@@ -97,6 +98,7 @@ type CardOptions = {
   recoverCover?: (source: string) => string | undefined;
   poster?: (artwork: number) => string | undefined;
   removed?: (artwork: ArtistArtwork, reason: "missing" | "filtered") => void;
+  markUnavailable?: (artwork: number) => void;
   focusFallback?: HTMLElement;
   navigate?: (
     id: number,
@@ -286,12 +288,8 @@ export function renderArtworkCard(
   dateLine.append(date);
   const followers = element("small");
   followers.hidden = true;
-  byline.append(
-    element("strong", card.creator),
-    dateLine,
-    element("small", options.subtitle),
-    followers,
-  );
+  const subtitle = element("small");
+  byline.append(element("strong", card.creator), dateLine, subtitle, followers);
   if (options.avatar) {
     const picture = element("img");
     const source = localMedia(options.avatar);
@@ -629,6 +627,7 @@ export function renderArtworkCard(
       return;
     if (missingArtwork === id) return;
     missingArtwork = id;
+    options.markUnavailable?.(id);
     if (moving) missingWhileMoving = true;
     else skipMissing();
   }
@@ -651,6 +650,11 @@ export function renderArtworkCard(
     date.dateTime = dateLine.hidden ? "" : (day ?? "");
     date.textContent =
       !dateLine.hidden && dateValue ? cardDate.format(dateValue) : "";
+    subtitle.textContent =
+      (typeof options.subtitle === "function"
+        ? options.subtitle(displayed)
+        : options.subtitle) ?? "";
+    subtitle.hidden = !subtitle.textContent;
     const evidence = displayed.id === card.id ? card.indicator : undefined;
     kind.toggleAttribute("data-recommendation", !!evidence);
     kind.textContent =
@@ -670,8 +674,21 @@ export function renderArtworkCard(
     deck.offer(stage, options.autoPlay ? video : undefined);
     const poster = video && localMedia(options.poster?.(displayed.id));
     preview.toggleAttribute("data-optional-poster", !!poster);
+    paintPositions();
+    paintReactions();
+    if (poster || (displayed.hasMedia && displayed.media_type === "image")) {
+      const src = poster ?? localMedia(options.media?.(displayed.id, true));
+      if (!src) return;
+      if (initial) sources.set(preview, src);
+      else loadMovedPreview(src, !!poster);
+    }
+  }
+
+  function paintPositions(): void {
     const index = displayed.position ?? 1;
     const works = displayed.works;
+    if (options.presentation === "auto")
+      cell.dataset.presentation = works > 1 ? "creator" : "artwork";
     if (markerWorks !== works) {
       markerWorks = works;
       const count = Math.min(works, markerLimit);
@@ -714,13 +731,6 @@ export function renderArtworkCard(
       });
     if (displayed.reactions !== undefined)
       activity.textContent = `${displayed.reactions.toLocaleString()} reactions · ${works} ${works === 1 ? "work" : "works"}`;
-    paintReactions();
-    if (poster || (displayed.hasMedia && displayed.media_type === "image")) {
-      const src = poster ?? localMedia(options.media?.(displayed.id, true));
-      if (!src) return;
-      if (initial) sources.set(preview, src);
-      else loadMovedPreview(src, !!poster);
-    }
   }
   function paintReactions(focus?: ArtworkReaction) {
     const read = observed.get(displayed.id);
@@ -920,6 +930,16 @@ export function renderArtworkCard(
     element: cell,
     trigger: action,
     artwork: () => displayed.id,
+    updateWorks: (works: number) => {
+      if (
+        !Number.isSafeInteger(works) ||
+        works < (displayed.position ?? 1) ||
+        filtering
+      )
+        return;
+      displayed = { ...displayed, works };
+      paintPositions();
+    },
     decorate,
   };
 }

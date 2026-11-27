@@ -26,7 +26,7 @@ from .artwork_collections import ArtworkCollections, CollectionGrantRequired, Co
 from .artwork_facts import ArtworkDetailService, FactsFiltered, FactsUnavailable
 from .card_metadata import MAX_ARTWORKS, CardMetadata
 from .catalog_wire import CatalogWire
-from .community import Community, CommunityCommand
+from .community import PRESENTATION_CAP, Community, CommunityCommand
 from .community_wire import CommunityArtwork, CommunityError, CommunityWire
 from .content_mirror import ContentMirror
 from .data_http import DataServices, register_data
@@ -92,6 +92,7 @@ PRIVATE_ROUTES = (
     "/api/app-history",
     "/api/app-profile",
     "/api/app-community",
+    "/api/app-community-artwork",
     "/api/content-controls",
     "/api/app-gallery-recommendation",
     "/api/app-media",
@@ -887,11 +888,14 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         request: Request,
         app_id: str,
         cursor: str | None = Query(default=None, pattern=r"^[1-9][0-9]{0,15}$"),
+        append: bool = False,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Community is unavailable.")
         command = None
+        if append and cursor is None:
+            raise HTTPException(status_code=422, detail="Invalid Community operation.")
         if request.method == "PUT":
             if cursor is not None:
                 raise HTTPException(status_code=422, detail="Invalid Community operation.")
@@ -908,11 +912,54 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 request.state.discovery_viewer,
                 cursor,
                 command,
+                append=append,
+                fresh=lambda: validated_session(request),
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="Community is unavailable.") from None
         except CommunityError as error:
             return {"state": error.code}
+
+    @app.get("/api/app-community-artwork")
+    def app_community_artwork(
+        request: Request,
+        app_id: str,
+        artwork: int | None = Query(default=None, gt=0, le=2**53 - 1),
+        creator: int | None = Query(default=None, gt=0, le=2**53 - 1),
+        step: Literal["newer", "older"] | None = None,
+        position: int | None = Query(default=None, ge=1, le=PRESENTATION_CAP),
+        media_filter: GalleryMediaType = "all",
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None or len(app_id) > 40:
+            raise HTTPException(status_code=404, detail="Community artwork is unavailable.")
+        destination = step if step is not None else position
+        if (
+            destination is None
+            or (step is not None and position is not None)
+            or (artwork is None) == (creator is None)
+            or (creator is not None and step is not None)
+        ):
+            raise HTTPException(status_code=422, detail="Invalid Community carousel operation.")
+        try:
+            viewer = request.state.discovery_viewer
+            return registry.community_artwork(
+                app_id,
+                viewer,
+                artwork,
+                creator,
+                destination,
+                media_filter,
+                services.media.availability.known(
+                    MediaScope(viewer.owner_id, app_id, ("community", None))
+                )
+                if services.media
+                else frozenset(),
+            )
+        except ModuleUnavailable, CommunityError:
+            raise HTTPException(
+                status_code=404, detail="Community artwork is unavailable."
+            ) from None
 
     @app.get("/api/app-gallery-artwork")
     def app_gallery_artwork(

@@ -24,6 +24,7 @@ from discovery_core.community_wire import CommunityArtwork, CommunityWire
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.follower_counts import FollowerCounts
 from discovery_core.gallery_actions import GalleryActions
+from discovery_core.gallery_seen import SeenStore
 from discovery_core.identity_models import CloudGrant, Renewal
 from discovery_core.identity_transport import DiscoveryEdge, Transport
 from discovery_core.main import LocalServices
@@ -31,12 +32,13 @@ from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
 from discovery_core.social_gateway import SocialGateway
 from gallery_fixture import sample_image
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Route, expect, sync_playwright
 from social_fixture import credentials, envelope
 
 OWNER = 17
 EDGE = "https://fixture-community.supabase.co/functions/v1/community-v1"
 SOURCE = "https://image.civitai.com/fixture-community.png"
+GROUPED_SOURCE = "https://image.civitai.com/fixture-alternate.png"
 AVATAR = "https://image.civitai.com/fixture-avatar.png"
 VIDEO = "https://image.civitai.com/fixture/current/original=true/community.webm"
 POSTER = (
@@ -57,13 +59,18 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_text())
     account_reactions = ActionProvider(creator=21, artwork=100)
     account_reactions.reactions.add("Heart")
+    grouped_reactions = ActionProvider(creator=21, artwork=104)
+    grouped_reactions.reactions.add("Laugh")
     action_clock = [1.0]
+    media_clock = [1.0]
     avatars: list[str] = []
     decorated: list[tuple[str, ...]] = []
     reaction_batches: list[tuple[int, ...]] = []
     ready = False
     hidden = False
     restricted_details: set[int] = set()
+    group_next_page = False
+    grouped_media_missing = False
     saves: list[object] = []
     hide_writes: list[object] = []
     pictures = {
@@ -71,7 +78,22 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         101: (22, "Hidden Artist", 16, "video"),
         102: (23, "Second Page", 1, "image"),
         103: (24, "Juniper", 1, "video"),
+        104: (21, "Aster", 1, "image"),
     }
+
+    def action_provider(request: httpx.Request) -> httpx.Response:
+        endpoint = request.url.path.rsplit("/", 1)[-1]
+        if endpoint == "reaction.getMyImageReactions":
+            ids = json.loads(request.url.params["input"])["json"]["imageIds"]
+            if ids == [104]:
+                return grouped_reactions(request)
+        elif endpoint == "reaction.toggle":
+            if json.loads(request.content)["json"]["entityId"] == 104:
+                return grouped_reactions(request)
+        elif endpoint == "image.get":
+            if json.loads(request.url.params["input"])["0"]["json"]["id"] == 104:
+                return grouped_reactions(request)
+        return account_reactions(request)
 
     def upstream(request: httpx.Request) -> httpx.Response:
         nonlocal hidden
@@ -99,26 +121,39 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                     },
                 )
             if operation == "gallery":
-                ids = [100, 101, 103] if fields["cursor"] is None else [102]
+                initial = fields["cursor"] is None
+                ids = [100, 101, 103] if initial else [100, 104, 102] if group_next_page else [102]
                 return httpx.Response(
                     200,
                     json={
                         "apiVersion": 1,
                         "feedVersion": 3,
-                        "nextCursor": "19" if ids[0] == 100 else None,
+                        "nextCursor": "19" if initial else None,
                         "items": [
                             {
                                 "imageId": ident,
                                 "creatorId": pictures[ident][0],
-                                "recommender": "Synthetic Member",
-                                "submittedAt": "2026-11-26T12:00:00Z",
+                                "recommender": "Second Member"
+                                if ident == 104
+                                else (
+                                    "Repeated credit"
+                                    if ident == 100 and not initial
+                                    else "Synthetic Member"
+                                ),
+                                "submittedAt": "2026-11-25T12:00:00Z"
+                                if ident == 104
+                                else "2026-11-26T12:00:00Z",
                             }
                             for ident in ids
                         ],
                     },
                 )
             if operation == "report":
-                assert fields == {"artwork": 100, "reason": "ownership"}
+                assert fields == (
+                    {"artwork": 104, "reason": "abuse"}
+                    if group_next_page
+                    else {"artwork": 100, "reason": "ownership"}
+                )
                 return httpx.Response(200, json={"apiVersion": 1, "reported": True})
             assert fields["artwork"] == 101
             if operation == "recommend":
@@ -139,7 +174,9 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                 return httpx.Response(
                     200, content=sample_image(), headers={"content-type": "image/png"}
                 )
-            assert str(request.url) in (SOURCE, AVATAR)
+            if str(request.url) == GROUPED_SOURCE and grouped_media_missing:
+                return httpx.Response(410)
+            assert str(request.url) in (SOURCE, AVATAR, GROUPED_SOURCE)
             (avatars if str(request.url) == AVATAR else media).append(str(request.url))
             return httpx.Response(
                 200, content=sample_image(), headers={"content-type": "image/png"}
@@ -158,7 +195,11 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                             "username": name,
                             "type": kind,
                             "browsingLevel": rating,
-                            "url": VIDEO if ident == 103 else SOURCE,
+                            "url": VIDEO
+                            if ident == 103
+                            else GROUPED_SOURCE
+                            if ident == 104
+                            else SOURCE,
                         }
                     ]
                 },
@@ -224,8 +265,15 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                             "nsfwLevel": 16 if ident in restricted_details else pictures[ident][2],
                             "baseModel": "Community sample",
                             "meta": {"prompt": f"Community artwork {ident}"},
-                            "reactions": ["Heart"] if ident == 100 else [],
-                            "stats": {"heartCountAllTime": 18 if ident == 100 else 0},
+                            "reactions": ["Heart"]
+                            if ident == 100
+                            else ["Laugh"]
+                            if ident == 104
+                            else [],
+                            "stats": {
+                                "heartCountAllTime": 18 if ident == 100 else 0,
+                                "laughCountAllTime": 5 if ident == 104 else 0,
+                            },
                         }
                     ).json()
                     for ident in ids_in_batch
@@ -247,7 +295,9 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                             "availability": "Public",
                             "ingestion": "Scanned",
                             "publishedAt": "2025-11-20T00:00:00Z",
-                            "createdAt": "2025-11-19T03:00:00Z",
+                            "createdAt": "2025-11-18T03:00:00Z"
+                            if ident == 104
+                            else "2025-11-19T03:00:00Z",
                         }
                     }
                 }
@@ -271,6 +321,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         lambda owner: grant if owner == OWNER else None,
     )
     features = Community(wire, CommunityArtwork(lambda: (OWNER, PROVIDER), transport))
+    seen = SeenStore(tmp_path / "views.sqlite")
     mirror = ContentMirror(tmp_path, SocialGateway(lambda: (OWNER, PROVIDER), transport))
     decoration = CardMetadata(
         mirror.gateway, FollowerCounts(tmp_path / "followers.sqlite"), lambda: action_clock[0]
@@ -288,14 +339,13 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             lambda _: [],
             community=features,
             actions=GalleryActions(
-                ActionWire(
-                    lambda: (OWNER, credentials()[1]), httpx.MockTransport(account_reactions)
-                ),
+                ActionWire(lambda: (OWNER, credentials()[1]), httpx.MockTransport(action_provider)),
                 lambda: action_clock[0],
             ),
             content=mirror,
             card_metadata=decoration,
             artwork_details=ArtworkDetailService(mirror.gateway),
+            seen=seen,
             collections=ArtworkCollections(lambda owner, _: (owner, PROVIDER), transport),
             artist_hiding=ArtistHiding(mirror, lambda owner: (owner, PROVIDER), transport),
         )
@@ -312,7 +362,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             fixture_collection_grants=lambda: (True, True),
             fixture_user_grant=lambda: True,
             module_factory=registry,
-            media=MediaRelay(transport),
+            media=MediaRelay(transport, lambda: media_clock[0]),
             package_factory=lambda reg: PackageManager(tmp_path, reg),
         ) as app,
         sync_playwright() as playwright,
@@ -324,7 +374,16 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             reduced_motion="reduce",
         )
         errors: list[str] = []
+        hidden_media_requests: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))
+        page.on(
+            "request",
+            lambda request: (
+                hidden_media_requests.append(request.url)
+                if "/api/app-media?" in request.url and "artwork=101" in request.url
+                else None
+            ),
+        )
         page.goto(app.url)
         page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
         page.get_by_text("Manage packages and reviewed releases").click()
@@ -499,6 +558,85 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         page.screenshot(path=artifact / f"report-{width}.png")
         page.keyboard.press("Escape")
         expect(card).to_be_focused()
+        if width != 390:
+            group_next_page = True
+            action_clock[0] += 61
+            media_clock[0] += 11
+            card.evaluate("node => node.setAttribute('data-retained-card', 'true')")
+            page.get_by_role("button", name="Load more recommendations").click()
+            expect(page.get_by_text("More recommendations loaded.", exact=False)).to_be_visible()
+            expect(card).to_have_attribute("data-retained-card", "true")
+            expect(card).to_have_count(1)
+            grouped = page.locator(".artist-card", has=card)
+            expect(grouped).to_have_attribute("data-presentation", "creator")
+            expect(grouped.get_by_text("1 of 2 · image", exact=True)).to_be_visible()
+            expect(
+                grouped.get_by_text("Recommended by Synthetic Member", exact=False)
+            ).to_be_visible()
+            expect(page.get_by_text("Repeated credit", exact=False)).to_have_count(0)
+            expect(page.get_by_role("button", name="Open artwork by Second Page")).to_be_visible()
+            group_url = f"{app.url}/api/app-community?app_id=community&append=true&cursor=19"
+            assert page.request.get(group_url).json()["state"] == "expired"
+            carousel_url = (
+                f"{app.url}/api/app-community-artwork?app_id=community&artwork=101&step=older"
+            )
+            assert page.request.get(carousel_url).status == 404
+            group_link = grouped.get_by_role("link", name="Open on Civitai", exact=False)
+            grouped.get_by_role("button", name="Browse older artwork").click()
+            expect(group_link).to_have_attribute("href", "https://civitai.com/images/104")
+            expect(grouped.locator("time")).to_have_attribute("datetime", "2025-11-18")
+            expect(grouped.get_by_text("Recommended by Second Member", exact=False)).to_be_visible()
+            byline = grouped.locator(".artist-identity").bounding_box()
+            assert byline is not None
+            for label in ("Browse newer artwork", "Browse older artwork"):
+                arrow = grouped.get_by_role("button", name=label).bounding_box()
+                assert arrow is not None and arrow["y"] + arrow["height"] < byline["y"]
+            changed = list(account_reactions.writes)
+            grouped.get_by_role("button", name="Laughs: 5, reacted", exact=True).click()
+            expect(grouped.get_by_text("Reaction confirmed.", exact=False)).to_be_visible()
+            assert grouped_reactions.writes == ["reaction.toggle"]
+            assert account_reactions.writes == changed
+            page.screenshot(path=artifact / f"grouped-carousel-{width}.png")
+
+            grouped.get_by_role("button", name="Artwork details").click()
+            expect(dialog.get_by_text("Community artwork 104", exact=True)).to_be_visible()
+            expect(dialog.get_by_text("Recommended by Second Member", exact=False)).to_be_visible()
+            dialog.get_by_label("Report reason").select_option("abuse")
+            dialog.get_by_role("button", name="Send report").click()
+            expect(dialog.get_by_text("Report recorded.")).to_be_visible()
+            assert ("report", {"artwork": 104, "reason": "abuse"}) in operations
+            page.screenshot(path=artifact / f"grouped-detail-{width}.png")
+            dialog.get_by_role("button", name="Newer artwork").press("ArrowLeft")
+            expect(dialog.get_by_text("Community artwork 100", exact=True)).to_be_visible()
+            expect(
+                dialog.get_by_text("Recommended by Synthetic Member", exact=False)
+            ).to_be_visible()
+
+            pending: list[Route] = []
+            pattern = "**/api/app-community-artwork?*"
+            page.route(pattern, lambda route: pending.append(route))
+            dialog.get_by_role("button", name="Older artwork").click()
+            expect(dialog.get_by_text("Checking artwork…", exact=True)).to_be_visible()
+            assert len(pending) == 1
+            page.keyboard.press("Escape")
+            expect(card).to_be_focused()
+            delayed = pending.pop()
+            delayed.fulfill(response=delayed.fetch())
+            page.unroute(pattern)
+            expect(group_link).to_have_attribute("href", "https://civitai.com/images/100")
+            grouped_media_missing = True
+            media_clock[0] += 11
+            grouped.get_by_role("button", name="Browse older artwork").click()
+            expect(grouped.get_by_text("1 of 1 · image", exact=True)).to_be_visible()
+            expect(group_link).to_have_attribute("href", "https://civitai.com/images/100")
+            expect(grouped.get_by_role("button", name="Browse older artwork")).to_be_hidden()
+            assert seen.artwork(OWNER, [100, 104]) == set()
+            group_next_page = False
+            action_clock[0] += 61
+            media_clock[0] += 11
+            page.get_by_role("button", name="Refresh recommendations").click()
+            expect(card).to_be_visible()
+            expect(grouped.get_by_role("button", name="Browse older artwork")).to_be_hidden()
         page.get_by_role("button", name="Next recommendations").click()
         second = page.get_by_role("button", name="Open artwork by Second Page")
         expect(second).to_be_visible()
@@ -530,12 +668,13 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         assert expired.status == 404
         page.get_by_label("Media on this page").select_option("video")
         expect(page.get_by_text("No recommendations match", exact=False)).to_be_visible()
+        before_hidden = list(media)
         page.get_by_label("Civitai artwork URL or ID").fill("https://civitai.com/images/101")
         page.get_by_role("button", name="Review recommendation").click()
         expect(dialog.get_by_text("its preview is hidden", exact=False)).to_be_visible()
         expect(dialog.locator("img,video")).to_have_count(0)
         assert not any(action == "recommend" for action, _ in operations)
-        assert len(media) == 1
+        assert media == before_hidden and not hidden_media_requests
         page.screenshot(path=artifact / f"hidden-review-{width}.png")
         dialog.get_by_role("button", name="Submit recommendation").click()
         expect(page.get_by_text("Recommendation submitted.", exact=False)).to_be_visible()
