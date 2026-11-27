@@ -1,0 +1,126 @@
+import base64
+import json
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from discovery_core.core_release import (
+    MAX_RECEIPT,
+    RELEASE_CONTEXT,
+    CoreReleaseError,
+    select_upgrade,
+    verify_release_document,
+    version_key,
+)
+
+
+def release(version: str, platform: str = "windows-x64") -> dict[str, Any]:
+    return {
+        "product": "civitai-discovery",
+        "version": version,
+        "channel": "preview" if "-" in version else "stable",
+        "tag": f"v{version}",
+        "source_commit": "b" * 40,
+        "assets": [
+            {
+                "platform": platform,
+                "name": f"civitai-discovery-{version}-{platform}.zip",
+                "sha256": "a" * 64,
+                "size": 9_010,
+            }
+        ],
+    }
+
+
+def signed(
+    key: Ed25519PrivateKey, *releases: dict[str, Any], prefix: bytes = RELEASE_CONTEXT
+) -> bytes:
+    payload = json.dumps({"schema": 1, "issued_at": 100, "expires_at": 200, "releases": releases})
+    raw = payload.encode()
+    return json.dumps(
+        {
+            "payload": base64.b64encode(raw).decode(),
+            "signature": base64.b64encode(key.sign(prefix + raw)).decode(),
+        }
+    ).encode()
+
+
+def test_release_selection_keeps_stable_stable_and_allows_preview_graduation() -> None:
+    key = Ed25519PrivateKey.generate()
+    receipt = signed(
+        key,
+        release("4.0.0"),
+        release("4.0.1-beta.2"),
+        release("4.0.1-beta.10"),
+        release("4.0.1"),
+        release("5.0.0-rc.1"),
+        release("5.0.0", "linux-x64"),
+    )
+    document = verify_release_document(receipt, key.public_key(), 150)
+    stable = select_upgrade(document, "4.0.0", "stable", "windows-x64")
+    assert stable and stable[0].version == "4.0.1" and stable[1].size == 9_010
+    assert select_upgrade(document, "4.0.1", "stable", "windows-x64") is None
+    linux = select_upgrade(document, "4.0.0", "stable", "linux-x64")
+    assert linux and linux[0].version == "5.0.0" and linux[1].platform == "linux-x64"
+    preview = select_upgrade(document, "4.0.0-rc.7", "preview", "windows-x64")
+    assert preview and preview[0].version == "5.0.0-rc.1"
+    graduate = select_upgrade(document, "4.0.0-rc.7", "preview", "linux-x64")
+    assert graduate and graduate[0].channel == "stable"
+    assert version_key("4.0.1-beta.10") > version_key("4.0.1-beta.2")
+    with pytest.raises(CoreReleaseError, match="installed-channel-mismatch"):
+        select_upgrade(document, "4.0.1", "preview", "windows-x64")
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [
+        "identity",
+        "tag",
+        "mutable-ref",
+        "asset-path",
+        "dup-release",
+        "dup-platform",
+        "wrong-platform",
+        "size",
+        "digest",
+    ],
+)
+def test_release_rejects_malformed_signed_identity(issue: str) -> None:
+    key = Ed25519PrivateKey.generate()
+    entry = release("4.2.0")
+    asset = entry["assets"][0]
+    changes = {
+        "identity": (entry, "channel", "preview"),
+        "tag": (entry, "tag", "4.2.0"),
+        "mutable-ref": (entry, "source_commit", "main"),
+        "asset-path": (asset, "name", "../" + asset["name"]),
+        "dup-platform": (entry, "assets", [asset, asset]),
+        "wrong-platform": (asset, "platform", "linux-x64"),
+        "size": (asset, "size", 0),
+        "digest": (asset, "sha256", ""),
+    }
+    if issue == "dup-release":
+        receipt = signed(key, entry, entry)
+    else:
+        target, field, value = changes[issue]
+        target[field] = value
+        receipt = signed(key, entry)
+    with pytest.raises(CoreReleaseError, match="unverified-release"):
+        verify_release_document(receipt, key.public_key(), 100)
+
+
+def test_release_checks_key_domain_clock_and_receipt_size() -> None:
+    key = Ed25519PrivateKey.generate()
+    entry = release("4.2.0")
+    receipt = signed(key, entry)
+    valid = verify_release_document(receipt, key.public_key(), 199)
+    assert len(valid.releases) == 1
+    with pytest.raises(CoreReleaseError, match="unverified-release"):
+        verify_release_document(receipt, Ed25519PrivateKey.generate().public_key(), 100)
+    with pytest.raises(CoreReleaseError, match="unverified-release"):
+        verify_release_document(signed(key, entry, prefix=b"module review"), key.public_key(), 100)
+    with pytest.raises(CoreReleaseError, match="release-size"):
+        verify_release_document(receipt.ljust(MAX_RECEIPT + 1), key.public_key(), 100)
+    for now in (99, 200):
+        with pytest.raises(CoreReleaseError, match="release-expired"):
+            verify_release_document(receipt, key.public_key(), now)
