@@ -735,6 +735,10 @@ input[type="date"] {
   align-items: center;
   gap: 0.45rem;
 }
+
+.profile-content-summary {
+  margin-block-start: 0.85rem;
+}
 .profile-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));

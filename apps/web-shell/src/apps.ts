@@ -152,6 +152,7 @@ export function createAppPanel(
   changed: (apps: AppRow[]) => void,
   active: (id?: string) => void,
   onContentChanged: () => void,
+  addContentSummary: (section: HTMLElement) => void,
 ): {
   load: () => void;
   open: (id: string) => Promise<void>;
@@ -589,6 +590,7 @@ export function createAppPanel(
                       throw new Error("Deletion not confirmed.");
                   },
                   refreshWorkspace: onContentChanged,
+                  addContentSummary,
                 }
               : undefined,
           );

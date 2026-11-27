@@ -1,5 +1,6 @@
 """Owner-bound, read-only content controls and conservative artwork tag evidence."""
 
+import math
 import threading
 import time
 import uuid
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .archive import LEVELS
 from .content_policy import (
+    EVIDENCE_TTL,
     ArtworkTags,
     Audience,
     ContentShape,
@@ -30,6 +32,18 @@ MAX_FILE = 16 * 1024 * 1024
 MAX_TAGS = 12_000
 MAX_RATING_OWNERS = 4
 BatchKind = Literal["import", "tags"]
+
+
+def rule_counts(rules: Rules | None) -> dict[str, int] | None:
+    if rules is None:
+        return None
+    return {
+        "creators": len(rules.creators),
+        "tags": len(rules.tags),
+        "artwork": len(
+            rules.images | rules.unknown_images | {image for image, _ in rules.implicit}
+        ),
+    }
 
 
 class TagEntry(BaseModel):
@@ -63,6 +77,7 @@ class ContentMirror:
         self.stop = threading.Event()
         self.required = self.rules_path.exists() or self.rules_path.is_symlink()
         self.rules, self.tag_cache = self._read()
+        self.rule_counts = rule_counts(self.rules)
         try:
             self.rating_cache: RatingCache | None = RatingCache.model_validate_json(
                 self._bytes(self.ratings_path)
@@ -161,11 +176,28 @@ class ContentMirror:
         with self.lock:
             rules = self.rules if self.rules is not None and self.rules.owner == owner else None
             running = self.running_for
+            import_state = (
+                ("stale" if time.time() >= rules.imported_at + EVIDENCE_TTL else "current")
+                if rules is not None
+                else ("unavailable" if self.required or self.rules else "never")
+            )
             return {
                 "imported": rules is not None,
+                "importState": import_state,
                 "running": running[1] if running and running[0] == owner else None,
                 "failed": self.failed_for == owner,
                 "generation": self.serial if rules is not None else None,
+                "counts": self.rule_counts if rules is not None else None,
+                "retryIn": max(
+                    0,
+                    math.ceil(
+                        max(
+                            self.provider_retry_at,
+                            self.retry_at if self.last_kind == "import" else 0,
+                        )
+                        - time.monotonic()
+                    ),
+                ),
             }
 
     def start(
@@ -216,9 +248,11 @@ class ContentMirror:
             rules = normalize_controls(raw, owner, uuid.uuid4().hex, int(time.time()))
             if not self._authorized(owner, allowed):
                 raise ContentShape("owner-changed")
+            counts = rule_counts(rules)
             with self.lock:
                 self._write(self.rules_path, rules)
                 self.rules, self.tag_cache, self.serial = rules, {}, uuid.uuid4().hex
+                self.rule_counts = counts
                 self.required = True
                 self.deferred = {}
         finally:

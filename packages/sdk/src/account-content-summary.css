@@ -1,0 +1,11 @@
+.account-content-summary-actions {
+  align-items: center;
+}
+
+.account-content-summary-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent, currentColor);
+  text-underline-offset: 0.15em;
+}

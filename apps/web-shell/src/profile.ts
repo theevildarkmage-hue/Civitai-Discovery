@@ -64,7 +64,11 @@ export function renderProfile(
   section: HTMLElement,
   app: string,
   request: Request,
-  localReset?: { remove: () => Promise<void>; refreshWorkspace: () => void },
+  platform?: {
+    remove: () => Promise<void>;
+    refreshWorkspace: () => void;
+    addContentSummary: (parent: HTMLElement) => void;
+  },
 ): void {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -73,9 +77,16 @@ export function renderProfile(
   lastReset.hidden = true;
   const actions = node("div");
   actions.className = "actions";
+  const autoHelp = node(
+    "p",
+    "Automatic refresh reads follows and reactions at most once per day after a successful import. It does not change anything on Civitai.",
+  );
+  autoHelp.hidden = true;
   const body = node("div");
   body.className = "profile-body";
-  section.append(status, lastReset, actions, body);
+  section.append(status, lastReset, actions, autoHelp);
+  platform?.addContentSummary(section);
+  section.append(body);
   let generation = 0;
   let timer: number | undefined;
   let lastKey: string | undefined;
@@ -218,7 +229,7 @@ export function renderProfile(
           ),
         );
       }
-      if (localReset) {
+      if (platform) {
         const reset = button("Delete local discovery data", () => {
           confirmAction(section, reset, {
             title: "Delete local discovery data?",
@@ -230,13 +241,13 @@ export function renderProfile(
               "Could not confirm the deletion. Close this dialog and check My Profile before trying again.",
             fallback: () => section.querySelector("[data-profile-reset]"),
             apply: async () => {
-              await localReset.remove();
+              await platform.remove();
               ++generation;
               followScope = {};
               body.replaceChildren();
               lastReset.textContent = "Local discovery data deleted.";
               lastReset.hidden = false;
-              localReset.refreshWorkspace();
+              platform.refreshWorkspace();
             },
           });
         });
@@ -245,6 +256,7 @@ export function renderProfile(
         actions.append(reset);
       }
       if (state.automaticRefresh !== null) {
+        autoHelp.hidden = false;
         const option = node("label");
         option.className = "profile-auto-refresh";
         const checkbox = node("input");
@@ -257,12 +269,8 @@ export function renderProfile(
         );
         option.append(checkbox, " Automatically refresh Civitai activity");
         actions.append(option);
-        body.append(
-          node(
-            "p",
-            "Automatic refresh reads follows and reactions at most once per day after a successful import. It does not change anything on Civitai.",
-          ),
-        );
+      } else {
+        autoHelp.hidden = true;
       }
       if (progress.pages) {
         body.append(

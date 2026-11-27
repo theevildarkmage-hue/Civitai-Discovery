@@ -61,6 +61,19 @@ def test_primary_follow_control_is_shared_by_artwork_and_profile() -> None:
     assert examine("packages/sdk/src/creator-follow.ts", shared, []) == []
 
 
+def test_profile_and_settings_share_account_content_refresh() -> None:
+    prefix = "apps/web-shell/src"
+    main = (ROOT / prefix / "main.ts").read_text(encoding="utf-8")
+    assert main.count('"/api/content-controls"') == 1
+    assert "accountContentSummary(" in main
+    assert "contentSummary.bind(" in main and "contentSummary.addProfilePanel" in main
+    for filename in ("profile.ts", "apps.ts"):
+        adapter = (ROOT / prefix / filename).read_text(encoding="utf-8")
+        assert "addContentSummary" in adapter and '"/api/content-controls"' not in adapter
+    sdk = "packages/sdk/src/account-content-summary.ts"
+    assert examine(sdk, (ROOT / sdk).read_text(encoding="utf-8"), []) == []
+
+
 def test_runtime_video_is_created_by_shared_sdk_only() -> None:
     player = 'document.createElement("video");'
     assert examine("packages/sdk/src/video-playback.ts", player, []) == []

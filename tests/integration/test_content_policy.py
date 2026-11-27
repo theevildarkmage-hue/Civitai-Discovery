@@ -111,6 +111,21 @@ def test_mirror_persists_empty_evidence_and_preserves_rules_on_denial(tmp_path: 
     )
 
 
+def test_account_control_summary_distinguishes_stale_and_unavailable_rules(tmp_path: Path) -> None:
+    wire = SocialGateway(credentials)
+    empty = ContentMirror(tmp_path, wire)
+    assert empty.status(OWNER)["importState"] == "never"
+    assert empty.status(OWNER)["counts"] is None
+    stale = normalize_controls(PAYLOAD, OWNER, "a" * 32, 10)
+    empty.rules_path.write_text(stale.model_dump_json(), encoding="utf-8")
+    saved = ContentMirror(tmp_path, wire)
+    assert saved.status(OWNER)["importState"] == "stale"
+    assert saved.status(OWNER)["counts"] == {"creators": 3, "tags": 1, "artwork": 6}
+    assert saved.status(OWNER + 1)["importState"] == "unavailable"
+    assert saved.status(OWNER + 1)["counts"] is None
+    assert not saved.audience(OWNER, Switches(), 2)[0].allows(21, 130, "Safe")
+
+
 def test_verified_rating_is_exact_owner_bound_and_cannot_be_paused(tmp_path: Path) -> None:
     wire = SocialGateway(credentials)
     mirror = ContentMirror(tmp_path, wire)

@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 31 |
-| Partial | 49 |
+| Passed | 32 |
+| Partial | 48 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -105,6 +105,8 @@ My Profile now confirms and deletes the current owner's local discovery data. Ca
 
 The next browser batch stopped a held profile activity import at its second page, kept the prior summary visible, and resumed from the first page's saved cursor after reload. The isolated scheduler did not read activity before consent or during a simulated unavailable account. Another fixture owner saw neither the partial nor completed activity. The same views also exercised stopping and resuming bounded creative analysis. Process-level replays verify the retry window and saved consent, and show that reset forgets the owner's schedule. Screenshots are under `artifacts/foundation/profile-import`. These provider fixtures do not substitute for live verification of Civitai account activity or hosted enrollment.
 
+My Profile and Settings now use the same account content summary and refresh control. The responsive browser opened the fixed management page through an isolated interceptor, distinguished a never-read mirror from a confirmed empty result and refreshed both changed counts and a Daily Gallery that was already open. When the provider timed out, the view kept its saved exclusions and showed that the refresh failed. Another fixture owner did not see the prior owner's counts. Captures are under `artifacts/foundation/profile-content`.
+
 ## Continuation point
 
-Continue My Profile P06 against the pinned v3 `hidden_preferences_note.py`, existing core content mirror and Settings controls. Reuse a shared SDK control in Settings and My Profile, and keep refresh read-only and bound to the current owner. Verify never imported, real empty rules, changed category counts, failed refresh retaining the saved controls, and behavior in the next Daily view. Then continue P01, P03 and P04. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.
+Continue P01 and P03 with the pinned v3 `static/ui/profile.js` and `discovery/taste.py:summary,recent_work_summary,recent_model_weights`. Reuse core's committed activity and follower observations while restoring exact reaction records, creator summaries, empty and stale states, and creative signal explanations in the built app. A chart alone does not close P01. Preserve the approved positive-affinity decision in ADR-0013 and verify all previously shipped fields with the same isolated account corpus. Continue P04 and the still-partial D07 normalization/backfill separately. Hosted Supabase remains deferred.

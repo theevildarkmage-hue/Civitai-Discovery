@@ -471,21 +471,39 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 status_code=404, detail="Personal gallery is unavailable."
             ) from None
 
+    def control_summary(mirror: ContentMirror, owner: int) -> dict[str, object]:
+        settings = services.settings.read().core
+        return {
+            "available": True,
+            **mirror.status(owner),
+            "switches": {
+                "accounts": settings.apply_account_filters,
+                "tags": settings.apply_tag_filters,
+                "artwork": settings.apply_artwork_filters,
+            },
+        }
+
     @app.get("/api/content-controls")
     def content_controls(request: Request) -> dict[str, object]:
         viewer: SessionState = request.state.discovery_viewer
         if services.content is None or viewer.owner_id is None:
             return {"available": False}
-        return {"available": True, **services.content.status(viewer.owner_id)}
+        return control_summary(services.content, viewer.owner_id)
 
     @app.put("/api/content-controls")
     def import_content_controls(request: Request) -> dict[str, object]:
         viewer: SessionState = request.state.discovery_viewer
         mirror = services.content
-        if mirror is None or viewer.owner_id is None:
+        owner = viewer.owner_id
+        if mirror is None or owner is None:
             raise HTTPException(status_code=404, detail="Content controls are unavailable.")
-        mirror.start(viewer.owner_id, "import", lambda: True)
-        return {"available": True, **mirror.status(viewer.owner_id)}
+
+        def still_signed_in() -> bool:
+            current = validated_session(request)
+            return current.authenticated and current.owner_id == owner
+
+        mirror.start(owner, "import", still_signed_in)
+        return control_summary(mirror, owner)
 
     @app.put("/api/app-gallery-tags")
     def prepare_window_tags(

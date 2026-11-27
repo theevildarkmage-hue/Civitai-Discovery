@@ -3,6 +3,10 @@ import { createDataPanel } from "./data";
 import { createAppPanel } from "./apps";
 import { RequestError } from "./request-error";
 import {
+  accountContentSummary,
+  type AccountContentStatus,
+} from "../../../packages/sdk/src/account-content-summary";
+import {
   configureDetailVideoSound,
   loadArtworkAppearance,
 } from "../../../packages/sdk/src/artwork-appearance";
@@ -105,15 +109,19 @@ const importContent = element<HTMLButtonElement>("import-content-controls");
 const accountFilter = element<HTMLInputElement>("apply-account-filters");
 const artworkFilter = element<HTMLInputElement>("apply-artwork-filters");
 const tagFilter = element<HTMLInputElement>("apply-tag-filters");
-type ContentStatus = {
-  available: boolean;
-  imported?: boolean;
-  running?: "import" | "tags" | null;
-  failed?: boolean;
-  generation?: string | null;
-};
-let controlPoll: number | undefined;
-let controlGeneration: string | null | undefined;
+const contentSummary = accountContentSummary(
+  (refresh) =>
+    request<AccountContentStatus>(
+      "/api/content-controls",
+      refresh ? {} : undefined,
+    ),
+  announceContentChange,
+);
+contentSummary.bind({
+  root: contentPanel,
+  status: contentStatus,
+  refresh: importContent,
+});
 loadArtworkAppearance();
 function announceContentChange(): void {
   window.dispatchEvent(new Event("discovery-content-change"));
@@ -131,55 +139,6 @@ window.addEventListener("storage", (event) => {
     void request<Settings>("/api/settings")
       .then(applyPreferences)
       .catch(() => undefined);
-  }
-});
-function showContent(data: ContentStatus): void {
-  contentPanel.hidden = !data.available;
-  if (!data.available) return;
-  if (
-    controlGeneration !== undefined &&
-    controlGeneration !== data.generation &&
-    data.imported &&
-    !data.running
-  )
-    announceContentChange();
-  controlGeneration = data.generation;
-  importContent.disabled = Boolean(data.running);
-  importContent.textContent = data.imported
-    ? "Refresh Civitai content controls"
-    : "Import Civitai content controls";
-  contentStatus.textContent =
-    data.running === "import"
-      ? "Reading Civitai preferences."
-      : data.running === "tags"
-        ? "Checking artwork tags."
-        : data.failed
-          ? data.imported
-            ? "Refresh failed. Using the saved controls."
-            : "Civitai controls could not be imported."
-          : data.imported
-            ? "Saved controls are active according to the switches above. Check artwork tags in Daily Gallery when needed."
-            : "Read your account controls into this installation without changing anything on Civitai.";
-  window.clearTimeout(controlPoll);
-  if (data.running) {
-    controlPoll = window.setTimeout(() => void loadContent(), 1000);
-  }
-}
-async function loadContent(): Promise<void> {
-  try {
-    showContent(await request<ContentStatus>("/api/content-controls"));
-  } catch {
-    if (!contentPanel.hidden)
-      contentStatus.textContent = "Content controls are unavailable.";
-  }
-}
-importContent.addEventListener("click", async () => {
-  importContent.disabled = true;
-  try {
-    showContent(await request<ContentStatus>("/api/content-controls", {}));
-  } catch {
-    importContent.disabled = false;
-    contentStatus.textContent = "Civitai controls could not be imported.";
   }
 });
 const levelInputs = [
@@ -216,7 +175,7 @@ async function loadSettings(): Promise<void> {
     accountFilter.checked = settings.values.apply_account_filters;
     artworkFilter.checked = settings.values.apply_artwork_filters;
     tagFilter.checked = settings.values.apply_tag_filters;
-    void loadContent();
+    void contentSummary.load();
     applyPreferences(settings);
     settingsMessage.textContent = "";
     save.disabled = false;
@@ -259,6 +218,7 @@ async function saveSettings(snapshot: Settings): Promise<void> {
     });
     applyPreferences(settings);
     settingsMessage.textContent = "Settings saved.";
+    void contentSummary.load();
     const { values } = settings;
     if (
       values.preview_ratings.join() !==
@@ -599,6 +559,7 @@ function mountWorkspace(): void {
       else sessionStorage.removeItem("discovery-app");
     },
     announceContentChange,
+    contentSummary.addProfilePanel,
   );
   function open(active: PageId, focus: boolean, app?: string): void {
     apps.capture();
