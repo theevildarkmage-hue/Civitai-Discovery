@@ -73,7 +73,11 @@ def test_all_exit_modes_close_owned_descendants(
         with socket.socket() as server:
             server.bind(('127.0.0.1', 0))
             server.listen()
-            Path(sys.argv[1]).write_text(str(server.getsockname()[1]), encoding='ascii')
+            ready = Path(sys.argv[1])
+            pending = ready.with_suffix('.pending')
+            pending.write_text(str(server.getsockname()[1]), encoding='ascii')
+            # Publish readiness only after the listener port is fully written.
+            pending.replace(ready)
             time.sleep(60)
         """)
     launcher = textwrap.dedent("""
