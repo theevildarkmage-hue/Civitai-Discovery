@@ -120,6 +120,8 @@ def _table_columns(
         "fixture_archive_images",
         "block_feeds",
         "legacy_block_coverage_audits",
+        "seen_creators",
+        "sync_state",
     ],
 ) -> frozenset[str]:
     row = db.execute(
