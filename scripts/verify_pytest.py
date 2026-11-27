@@ -11,7 +11,7 @@ from typing import BinaryIO
 
 import pytest
 
-from scripts.verification_process import TEST_END, TEST_START, TIMEOUT
+from scripts.verification_process import TEST_END, TEST_FAILURE, TEST_START, TIMEOUT
 
 TEST_SECONDS = 180
 LIMIT_ENV = "DISCOVERY_VERIFY_TEST_SECONDS"
@@ -42,6 +42,21 @@ def timeout_case(node: str, seconds: int, done: threading.Event, trace: BinaryIO
             )
             stream.flush()
     os._exit(TIMEOUT)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(
+    item: pytest.Item,
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    report = yield
+    if report.failed and (reporter := item.config.pluginmanager.get_plugin("terminalreporter")):
+        reporter.write_line(f"{TEST_FAILURE}{item.nodeid} ({report.when})")
+        crash = getattr(report.longrepr, "reprcrash", None)
+        message = getattr(crash, "message", "")
+        if isinstance(message, str) and message:
+            summary = message.splitlines()[0][:400]
+            reporter.write_line(f"[verify:test] {summary}")
+    return report
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)

@@ -21,6 +21,7 @@ SUPERVISOR_ERROR = 125
 HEARTBEAT = 15.0
 TEST_START = "[verify:test] START "
 TEST_END = "[verify:test] END "
+TEST_FAILURE = "[verify:test] FAIL "
 RELEASE = b"G"
 
 if sys.platform == "win32":
@@ -154,6 +155,7 @@ class StageResult:
     seconds: float
     reason: str
     last_test: str | None
+    failed_tests: tuple[str, ...]
 
 
 def run_stage(
@@ -176,6 +178,7 @@ def run_stage(
     output: queue.Queue[bytes | None] = queue.Queue(maxsize=256)
     active_test: str | None = None
     last_test: str | None = None
+    failed_tests: list[str] = []
     test_started = started
     reason = "completed"
     status = SUPERVISOR_ERROR
@@ -190,6 +193,10 @@ def run_stage(
             test_started = time.monotonic()
         elif progress.startswith(TEST_END):
             active_test = None
+        elif progress.startswith(TEST_FAILURE) and len(failed_tests) < 64:
+            case = progress.removeprefix(TEST_FAILURE)
+            if case not in failed_tests:
+                failed_tests.append(case)
 
     try:
         if os.name == "nt":
@@ -286,7 +293,7 @@ def run_stage(
         f"[verify] {outcome} {name} ({elapsed:g}s): {reason}, exit {status}"
         + (f"; last test: {last_test}" if status and last_test else "")
     )
-    return StageResult(name, status, elapsed, reason, last_test)
+    return StageResult(name, status, elapsed, reason, last_test, tuple(failed_tests))
 
 
 if __name__ == "__main__":

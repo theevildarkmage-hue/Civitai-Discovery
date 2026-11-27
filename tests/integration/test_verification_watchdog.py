@@ -133,3 +133,39 @@ def test_all_exit_modes_close_owned_descendants(tmp_path: Path, exit_mode: str) 
             break
         assert time.monotonic() < deadline, "The verifier left its owned listener running."
         time.sleep(0.05)
+
+
+def test_failure_is_reported_before_the_next_case_and_persisted(tmp_path: Path) -> None:
+    case = tmp_path / "test_synthetic_failure.py"
+    case.write_text(
+        "def test_first():\n    assert False, 'synthetic verification failure'\n\n"
+        "def test_later():\n    assert True\n",
+        encoding="utf-8",
+    )
+    lines: list[str] = []
+    result = run_stage(
+        "synthetic failure",
+        (
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-c",
+            str(ROOT / "pyproject.toml"),
+            "--rootdir",
+            str(tmp_path),
+            str(case),
+        ),
+        ROOT,
+        os.environ,
+        lines.append,
+        timeout=15,
+    )
+    assert result.status == 1 and result.reason == "command failed"
+    assert len(result.failed_tests) == 1
+    assert result.failed_tests[0].endswith("test_synthetic_failure.py::test_first (call)")
+    failure = next(i for i, line in enumerate(lines) if "[verify:test] FAIL" in line)
+    later = next(
+        i for i, line in enumerate(lines) if "[verify:test] START" in line and "test_later" in line
+    )
+    assert failure < later and "synthetic verification failure" in lines[failure + 1]
