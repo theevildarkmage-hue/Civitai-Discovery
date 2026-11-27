@@ -6,6 +6,7 @@ import secrets
 import socket
 import time
 from collections.abc import Callable
+from html import escape
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -81,10 +82,12 @@ def serve_consent(
         def log_message(self, _format: str, *_args: object) -> None:
             pass  # The redirect query may contain a short-lived authorization code.
 
-        def _reply(self, status: int, body: bytes = b"", **headers: str) -> None:
+        def _reply(
+            self, status: int, body: bytes = b"", *, referrer: str = "no-referrer", **headers: str
+        ) -> None:
             self.send_response(status)
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Referrer-Policy", referrer)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header(
                 "Content-Security-Policy",
@@ -109,9 +112,17 @@ def serve_consent(
                 self._reply(403)
                 return
             begun = True
+            # A link starts a normal navigation. Chromium can otherwise apply
+            # form-action 'self' to the redirected cross-site form submission.
+            target = escape(authorization(provider, state, verifier), quote=True)
+            onward = (
+                '<!doctype html><meta charset="utf-8"><title>Continue to Civitai</title>'
+                "<h1>Authorize read-only access</h1>"
+                f'<a href="{target}" rel="noreferrer">Open Civitai authorization</a>'
+            )
             self._reply(
-                303,
-                Location=authorization(provider, state, verifier),
+                200,
+                onward.encode(),
                 Set_Cookie=f"verification={cookie}; Path=/oauth/callback; HttpOnly; SameSite=Lax; Max-Age={wait_seconds}",
             )
 
@@ -121,7 +132,9 @@ def serve_consent(
                 self._reply(403)
                 return
             if self.path == "/":
-                self._reply(200, PROMPT)
+                # Keep the Origin of the same-origin form POST available to
+                # its CSRF check, while suppressing cross-site referrers.
+                self._reply(200, PROMPT, referrer="same-origin")
                 return
             target = urlsplit(self.path)
             if (
