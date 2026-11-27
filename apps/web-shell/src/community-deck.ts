@@ -1,4 +1,5 @@
 import type { MediaSelection } from "../../../packages/sdk/src/content-controls";
+import type { ArtworkAttribution } from "../../../packages/sdk/src/artwork-attribution";
 
 export type CommunityCard = {
   artwork: number;
@@ -30,12 +31,9 @@ export function communityGroups(
   return groups;
 }
 
-const creditDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-export function communityCredit(item?: CommunityCard): string | undefined {
+export function communityCredit(
+  item?: CommunityCard,
+): ArtworkAttribution | undefined {
   if (!item?.recommender) return;
-  const date = item.submittedAt && new Date(item.submittedAt);
-  const stamp =
-    date && Number.isFinite(date.getTime()) ? creditDate.format(date) : "";
-  return `Recommended by ${item.recommender}${stamp ? ` · ${stamp}` : ""}`;
+  return { name: item.recommender, timestamp: item.submittedAt };
 }

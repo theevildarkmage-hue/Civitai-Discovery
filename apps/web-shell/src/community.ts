@@ -26,6 +26,7 @@ import {
 } from "../../../packages/sdk/src/artwork-detail";
 import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
 import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
+import { renderArtworkAttribution } from "../../../packages/sdk/src/artwork-attribution";
 import {
   captureViewport,
   layoutKey,
@@ -48,9 +49,11 @@ type State = {
   canAppend?: boolean;
   submissions?: boolean;
   reporting?: boolean;
+  alreadyRecorded?: boolean;
   item?: Card;
   intent?: string;
   previewHidden?: boolean;
+  reviewRating?: string;
   resumeKey?: string;
   requestedPages?: number;
 };
@@ -89,6 +92,8 @@ const messages: Record<string, string> = {
   "own-artwork": "Recommend another creator’s work, not your own.",
   "artwork-unavailable":
     "This artwork is unavailable or excluded by your content controls.",
+  "recommendation-unconfirmed":
+    "Community could not confirm the result. You can check and submit this same review again.",
 };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -112,7 +117,12 @@ function artworkId(value: string): number | null {
       const url = new URL(raw);
       if (
         url.protocol !== "https:" ||
-        !["civitai.com", "www.civitai.com", "civitai.red"].includes(url.host) ||
+        ![
+          "civitai.com",
+          "www.civitai.com",
+          "civitai.red",
+          "www.civitai.red",
+        ].includes(url.host) ||
         url.username ||
         url.password
       )
@@ -157,6 +167,7 @@ export function renderCommunity(
   let noticeTimer = 0;
   let noticeRead: AbortController | undefined;
   let readyToProbe = false;
+  const reported = new Set<number>();
   const menu = cardMenu(
     app,
     (query) => query.set("surface", "community"),
@@ -296,6 +307,7 @@ export function renderCommunity(
     frame: HTMLElement,
     card: Card,
     intent?: string,
+    state?: { ready: () => void; failed: () => void },
   ): HTMLElement {
     const preview = node("div");
     frame.append(preview);
@@ -304,6 +316,7 @@ export function renderCommunity(
       creator: card.creator ?? "Community creator",
       media: mediaSource(card, intent),
       autoVideo: !intent,
+      preview: state,
       poster:
         !intent && card.media === "video"
           ? mediaSource(card, undefined, true)
@@ -360,7 +373,9 @@ export function renderCommunity(
       const note = node("p");
       note.setAttribute("role", "status");
       const send = button("Send report", async () => {
+        if (reported.has(current.artwork)) return;
         send.disabled = true;
+        picker.disabled = true;
         const result = await execute(endpoint, {
           action: "report",
           artwork: current.artwork,
@@ -372,11 +387,27 @@ export function renderCommunity(
           ownedArtwork !== current.artwork
         )
           return;
-        if (result.state === "reported") note.textContent = "Report recorded.";
-        else show(note, result);
+        if (result.state === "reported") {
+          reported.add(current.artwork);
+          send.textContent = "Send report";
+          note.textContent = result.alreadyRecorded
+            ? "This report was already recorded."
+            : "Report recorded.";
+        } else {
+          show(note, result);
+          if (result.state === "unavailable" || result.state === "busy") {
+            send.textContent = "Try report again";
+            send.disabled = false;
+          }
+        }
       });
       const moderation = node("div");
       moderation.className = "community-controls";
+      if (reported.has(current.artwork)) {
+        picker.disabled = true;
+        send.disabled = true;
+        note.textContent = "Report recorded.";
+      }
       moderation.append(label, send, note);
       return moderation;
     }
@@ -386,7 +417,11 @@ export function renderCommunity(
       ownedArtwork = current.artwork;
       panel.replaceChildren();
       const credit = communityCredit(current);
-      if (credit) panel.append(node("small", credit));
+      const attribution = credit ? node("small") : undefined;
+      if (attribution) {
+        renderArtworkAttribution(attribution, credit);
+        panel.append(attribution);
+      }
       preview = media ? previewFor(panel, current) : undefined;
       const moderation = report ? reportFor(current) : undefined;
       if (facts) {
@@ -406,6 +441,7 @@ export function renderCommunity(
               releaseArtworkMedia(preview);
               preview.remove();
             }
+            attribution?.remove();
             moderation?.remove();
             stopNav?.();
             navigation.replaceChildren();
@@ -442,32 +478,87 @@ export function renderCommunity(
     input.maxLength = 240;
     const label = node("label", "Civitai artwork URL or ID");
     label.append(input);
+    const fields = node("div");
+    fields.className = "community-review-fields";
     const feedback = node("p");
     feedback.setAttribute("role", "status");
-    const verify = button("Review recommendation", async () => {
+    let surface: ReturnType<typeof openArtworkDialog> | undefined;
+    const painting = node("div");
+    let checking: AbortController | undefined;
+    let timer = 0;
+    let cleanup: (() => void) | undefined;
+    const verify = button("Review recommendation", () => void checkArtwork());
+    fields.append(label, verify, feedback);
+
+    function clearPreview() {
+      window.clearTimeout(timer);
+      checking?.abort();
+      checking = undefined;
+      cleanup?.();
+      cleanup = undefined;
+      painting.replaceChildren();
+      verify.disabled = false;
+    }
+
+    async function checkArtwork() {
+      clearPreview();
       const artwork = artworkId(input.value);
       if (artwork === null) {
         feedback.textContent =
           "Enter a Civitai artwork link or its numeric ID.";
         return;
       }
+      if (!surface) {
+        surface = openArtworkDialog(section, "Review recommendation", verify);
+        surface.frame.append(fields, painting);
+        surface.onDispose(() => {
+          clearPreview();
+          input.readOnly = false;
+          feedback.textContent = "";
+          panel.append(fields);
+          surface = undefined;
+          if (panel.isConnected) input.focus();
+        });
+        input.focus();
+      }
+      const candidate = input.value.trim();
+      const controller = new AbortController();
+      checking = controller;
+      const scope = AbortSignal.any([controller.signal, lifetime.signal]);
       verify.disabled = true;
       feedback.textContent = "Checking artwork and eligibility…";
-      const result = await execute(endpoint, { action: "verify", artwork });
-      if (!panel.isConnected) return;
+      const result = await execute(
+        endpoint,
+        { action: "verify", artwork },
+        scope,
+      );
+      if (
+        !panel.isConnected ||
+        !surface?.dialog.open ||
+        scope.aborted ||
+        checking !== controller ||
+        input.value.trim() !== candidate
+      )
+        return;
+      checking = undefined;
       verify.disabled = false;
       if (!result.item || !result.intent || result.state !== "review") {
         show(feedback, result);
         return;
       }
       const review = result.item;
-      const { dialog, frame, onDispose } = openArtworkDialog(
-        section,
-        "Review recommendation",
-        verify,
-      );
+      const { dialog } = surface;
       feedback.textContent = "";
-      frame.append(
+      if (!result.previewHidden) {
+        const kind = review.media === "video" ? "video" : "image";
+        painting.append(
+          node(
+            "h5",
+            `Civitai ${kind} ${review.artwork}${result.reviewRating ? ` · ${result.reviewRating}` : ""}`,
+          ),
+        );
+      }
+      painting.append(
         node(
           "p",
           result.previewHidden
@@ -475,27 +566,100 @@ export function renderCommunity(
             : `Recommend this ${review.media} by ${review.creator}?`,
         ),
       );
-      if (media && !result.previewHidden) {
-        const preview = previewFor(frame, review, result.intent);
-        onDispose(() => releaseArtworkMedia(preview));
-      }
       const note = node("p");
       note.setAttribute("role", "status");
+      const publicPreview = media && !result.previewHidden;
+      let approvedPreview = !publicPreview;
+      let verifiedIntent = true;
+      let submitting = false;
       const confirm = button("Submit recommendation", async () => {
+        if (
+          !approvedPreview ||
+          !verifiedIntent ||
+          submitting ||
+          !dialog.open ||
+          input.value.trim() !== candidate
+        )
+          return;
+        submitting = true;
+        input.readOnly = true;
+        verify.disabled = true;
         confirm.disabled = true;
         const submitted = await execute(endpoint, {
           action: "recommend",
           intent: result.intent,
         });
-        if (!dialog.isConnected) return;
+        if (!dialog.isConnected || !confirm.isConnected || !dialog.open) return;
+        submitting = false;
+        input.readOnly = false;
+        verify.disabled = false;
         if (submitted.state === "submitted") {
           dialog.close();
           void load(null, "Recommendation submitted.");
-        } else show(note, submitted);
+        } else {
+          show(note, submitted);
+          if (
+            submitted.state === "recommendation-unconfirmed" ||
+            submitted.state === "busy"
+          ) {
+            confirm.textContent = "Retry this recommendation";
+            confirm.disabled = !approvedPreview;
+          } else verifiedIntent = false;
+        }
       });
-      frame.append(confirm, note);
+      confirm.disabled = publicPreview;
+      if (publicPreview) {
+        let preview: HTMLElement | undefined;
+        const retry = button("Reload artwork preview", () => mountPreview());
+        retry.hidden = true;
+        function mountPreview() {
+          if (!dialog.open) return;
+          approvedPreview = false;
+          confirm.disabled = true;
+          retry.hidden = true;
+          note.textContent = "Loading artwork preview…";
+          if (preview) {
+            releaseArtworkMedia(preview);
+            preview.remove();
+          }
+          preview = previewFor(painting, review, result.intent, {
+            ready: () => {
+              if (!dialog.open || !preview?.isConnected) return;
+              approvedPreview = true;
+              confirm.disabled = submitting || !verifiedIntent;
+              retry.hidden = true;
+              note.textContent = "Review the artwork before submitting.";
+            },
+            failed: () => {
+              if (!dialog.open || !preview?.isConnected) return;
+              approvedPreview = false;
+              confirm.disabled = true;
+              retry.hidden = false;
+              note.textContent = "This preview did not load.";
+            },
+          });
+          painting.insertBefore(preview, confirm);
+        }
+        painting.append(confirm, retry, note);
+        cleanup = () => {
+          if (preview) releaseArtworkMedia(preview);
+        };
+        mountPreview();
+      } else painting.append(confirm, note);
+    }
+    input.addEventListener("input", () => {
+      clearPreview();
+      feedback.textContent = "";
+      if (!surface?.dialog.open || !input.value.trim()) return;
+      if (artworkId(input.value) === null) {
+        feedback.textContent =
+          "Enter a Civitai artwork link or its numeric ID.";
+        return;
+      }
+      feedback.textContent = "Preparing artwork preview…";
+      timer = window.setTimeout(() => void checkArtwork(), 500);
     });
-    panel.append(node("h5", "Recommend artwork"), label, verify, feedback);
+    panel.append(node("h5", "Recommend artwork"), fields);
     return panel;
   }
 
@@ -717,7 +881,7 @@ export function renderCommunity(
                     : "No artwork on this page can be previewed.";
               }
             },
-            subtitle: (artwork) => communityCredit(items.get(artwork.id)),
+            attribution: (artwork) => communityCredit(items.get(artwork.id)),
             open: (
               artwork,
               trigger,

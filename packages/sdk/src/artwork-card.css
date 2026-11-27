@@ -8,6 +8,17 @@
   box-shadow: 0 0.5rem 1.4rem #07070d46;
 }
 
+.artist-attribution:not([hidden]) {
+  display: block;
+  padding: 0.2rem 0.65rem 0.35rem;
+  font-size: 0.72rem;
+  color: #e0d7ed;
+  overflow-wrap: anywhere;
+}
+.artist-attribution a {
+  color: #efc4ff;
+}
+
 .artist-stage {
   position: relative;
   isolation: isolate;

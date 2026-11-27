@@ -113,6 +113,7 @@ type DetailMedia = {
   autoVideo?: boolean;
   poster?: string;
   unavailable?: () => void;
+  preview?: { ready: () => void; failed: () => void };
 };
 
 export function renderArtworkDetailMedia(
@@ -129,15 +130,59 @@ export function renderArtworkDetailMedia(
   const requestedAt = performance.now();
   const media = createArtworkMedia(detail.kind, detail.creator, source);
   if (!media) return;
+  const preview = detail.preview;
+  if (preview) {
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => {
+      if (media.isConnected) preview.failed();
+    }, 12_000);
+    onArtworkMediaRelease(target, () => {
+      window.clearTimeout(deadline);
+      controller.abort();
+    });
+    const ready = () => {
+      if (!media.isConnected || controller.signal.aborted) return;
+      window.clearTimeout(deadline);
+      preview.ready();
+    };
+    if (media instanceof HTMLImageElement) {
+      media.addEventListener(
+        "load",
+        () => {
+          void media
+            .decode()
+            .then(() => {
+              if (media.naturalWidth) ready();
+            })
+            .catch(() => {
+              if (media.isConnected) preview.failed();
+            });
+        },
+        { once: true, signal: controller.signal },
+      );
+    } else {
+      media.preload = "auto";
+      media.addEventListener(
+        "loadeddata",
+        () => {
+          if (media.videoWidth) ready();
+        },
+        { once: true, signal: controller.signal },
+      );
+    }
+  }
   media.addEventListener(
     "error",
     () => {
       if (!media.isConnected) return;
       const missing = mediaWasConfirmedMissing(source, requestedAt);
       releaseArtworkMedia(target);
-      const message = document.createElement("p");
-      message.textContent = "This preview is not available.";
-      target.append(message);
+      if (preview) preview.failed();
+      else {
+        const message = document.createElement("p");
+        message.textContent = "This preview is not available.";
+        target.append(message);
+      }
       if (missing) detail.unavailable?.();
     },
     { once: true },

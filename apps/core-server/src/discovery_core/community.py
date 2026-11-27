@@ -481,7 +481,10 @@ class Community:
                 )
                 if response.get("reported") is not True:
                     raise CommunityError("unavailable")
-                return {"state": "reported"}
+                return {
+                    "state": "reported",
+                    **({"alreadyRecorded": True} if response.get("duplicate") is True else {}),
+                }
             if not submit:
                 raise CommunityError("read-only")
             deadline = time.monotonic() + 15
@@ -514,10 +517,19 @@ class Community:
                     "intent": intent,
                     "previewHidden": not display,
                     "item": self._card(art) if display else {"artwork": art.id, "media": art.media},
+                    **(
+                        {
+                            "reviewRating": next(
+                                label for label, level in LEVELS.items() if level == art.rating
+                            )
+                        }
+                        if display
+                        else {}
+                    ),
                 }
             assert command.intent is not None
             with self.lock:
-                pending = self.intents.pop(command.intent, None)
+                pending = self.intents.get(command.intent)
             if pending is None or pending.scope != scope or pending.expires < time.monotonic():
                 raise CommunityError("expired")
             current = self._lookup(scope, pending.artwork.id, allowed, deadline)
@@ -525,17 +537,32 @@ class Community:
                 current is None
                 or current != pending.artwork
                 or not _permitted(scope, current, display=False)
+                or time.monotonic() >= pending.expires
                 or not allowed()
             ):
+                with self.lock:
+                    self.intents.pop(command.intent, None)
                 raise CommunityError("expired")
-            response = self.backend.request(
-                scope.owner,
-                "recommend",
-                {"artwork": current.id, "idempotencyKey": pending.key},
-            )
-            if bounded_int(response.get("imageId")) != current.id:
-                raise CommunityError("unavailable")
-            return {"state": "submitted", "quota": _quota(response.get("quota"))}
+            try:
+                response = self.backend.request(
+                    scope.owner,
+                    "recommend",
+                    {"artwork": current.id, "idempotencyKey": pending.key},
+                )
+                if bounded_int(response.get("imageId")) != current.id:
+                    raise CommunityError("unavailable")
+                quota = _quota(response.get("quota"))
+            except CommunityError as error:
+                if error.code in {"unavailable", "busy"}:
+                    # Do not retry here. If the reader explicitly tries the
+                    # same review again, retain its original idempotency key.
+                    raise CommunityError("recommendation-unconfirmed") from None
+                with self.lock:
+                    self.intents.pop(command.intent, None)
+                raise
+            with self.lock:
+                self.intents.pop(command.intent, None)
+            return {"state": "submitted", "quota": quota}
         finally:
             self.operations.release()
 

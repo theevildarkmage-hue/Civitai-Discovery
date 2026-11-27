@@ -10,6 +10,10 @@ import {
   type FollowProjection,
 } from "./creator-follow";
 import { retryAccountRead } from "./action-recovery";
+import {
+  renderArtworkAttribution,
+  type ArtworkAttribution,
+} from "./artwork-attribution";
 export { ArtworkDeck };
 import {
   generatedCoverWasServed,
@@ -84,6 +88,7 @@ type CardOptions = {
   presentation?: "auto";
   autoPlay?: boolean;
   subtitle?: string | ((artwork: ArtistArtwork) => string | undefined);
+  attribution?: (artwork: ArtistArtwork) => ArtworkAttribution | undefined;
   archiveDay?: string;
   avatar?: string;
   readDecoration?: (id: number) => Promise<CardDecoration | undefined>;
@@ -372,6 +377,9 @@ export function renderArtworkCard(
   progress.setAttribute("aria-label", "Artwork carousel positions");
   const footer = element("div");
   footer.className = "artist-footer";
+  const attribution = element("small");
+  attribution.className = "artist-attribution";
+  attribution.hidden = true;
   const position = element("span");
   const external = element("a", "Open on Civitai ↗");
   external.target = "_blank";
@@ -750,6 +758,8 @@ export function renderArtworkCard(
         ? options.subtitle(displayed)
         : options.subtitle) ?? "",
     );
+    if (options.attribution)
+      renderArtworkAttribution(attribution, options.attribution(displayed));
     paintEvidence();
     play.hidden =
       displayed.media_type !== "video" || !displayed.hasMedia || !options.media;
@@ -997,7 +1007,9 @@ export function renderArtworkCard(
   action.addEventListener("click", openCurrent);
   stage.append(action, older, newer, play, follow, error, retryPreview);
   if (primaryFollow) stage.append(primaryFollow.button);
-  cell.append(stage, progress, positionPicker, stats, inlineActions, footer);
+  cell.append(stage, progress, positionPicker, stats, inlineActions);
+  if (options.attribution) cell.append(attribution);
+  cell.append(footer);
   if (options.menu?.length) {
     cell.setAttribute("data-artwork-menu", "");
     const menu = element("details");
