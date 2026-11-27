@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 66 |
-| Partial | 15 |
+| Passed | 68 |
+| Partial | 13 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -165,4 +165,6 @@ M02 passed the local gate. The nine-stage production-bundle run `artifacts/verif
 
 A08 passed the local gate. The production bundle passed all nine stages and 380 tests in `artifacts/verification/run-f04577o3`. Eight browser checks cover shared details, inline follow, inline reaction and Profile follow on desktop and tablet. The synthetic OAuth access grant expires before the click, a status read fails, a refresh confirms the same account, and only a fresh action GET re-enables the controls. There is no replayed PUT or navigation. The detail browser additionally checks terminal identity mismatch and departure during recovery. The two pinned v3 auth recovery regressions and existing manual uncertain-write regressions passed, and the responsive captures were inspected. The known 141-pixel desktop raster variant recurred even with software drawing. After waiting for decoded covers and isolating the remaining light desktop capture, the strict check `run-wj1h3mre` matched all eight unchanged references. See ADR-0042 and `artifacts/foundation/session-write-recovery/NEXT.md`.
 
-Next stage M01 from the isolated built candidate documented in `artifacts/foundation/community-reentry/NEXT.md`. A03 has separate built browser proof of permitted local Gallery use through a simulated enrollment service outage, not a hosted gate result. P7, broader P8 migration, physical LAN and distribution remain open.
+M01 and the A03 local-outage matrix passed. The complete `artifacts/verification/run-eh0vxq4t` passed all nine stages and 385 tests, and strict `run-pwkbhova` matched all eight unchanged visual references directly from that run. Isolated M01 `run-taag8dss` passed 11 checks for re-entry, scope, restored carousel and scroll, expired receipt, capped/aborted notice and foreground refresh. Both pinned Community browser cases passed, and desktop/tablet captures were inspected. Isolated A03 `run-akj4pt5y` passed 16 cases, including the actual Gallery with eligible media through simulated enrollment-service outage, restored service without a reload and explicit verified denial. This does not pass required hosted M07 verification. See ADR-0043, `artifacts/foundation/community-reentry/NEXT.md` and `artifacts/foundation/enrolled-gallery-outage`. P7, broader P8 migration, physical LAN and distribution remain open.
+
+M04 through M06 are being investigated and exercised in the isolated built candidate at `artifacts/foundation/community-review/NEXT.md`. Do not promote them without retesting contribution, attribution, permissions and ordinary Community workflows through the tracked bundle.

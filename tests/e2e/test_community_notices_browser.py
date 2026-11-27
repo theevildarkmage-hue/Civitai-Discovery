@@ -173,10 +173,19 @@ def test_only_new_visible_items_get_a_notice_without_replacing_the_deck(
         page.clock.fast_forward(120_500)
         assert len(backend.calls) == count
         page.get_by_role("navigation").get_by_role("button", name="Community", exact=True).click()
+        # Re-entry preserves the last authorized page and its filter. The new
+        # feed cannot appear until the owner asks for a foreground refresh.
+        expect(deck).to_have_count(6)
+        expect(page.get_by_label("Media on this page")).to_have_value("image")
+        expect(page.get_by_role("button", name="Open artwork by Creator 9")).to_be_visible()
+        expect(page.get_by_role("button", name="Open artwork by Creator 1000")).to_have_count(0)
+        assert len(backend.calls) == count
+        page.get_by_role("button", name="Refresh recommendations").click()
         expect(deck).to_have_count(8)
+        expect(page.get_by_role("button", name="Open artwork by Creator 1000")).to_be_visible()
         page.context.set_extra_http_headers({})
         count = len(backend.calls)
-        with page.expect_response(lambda response: "&notice=all" in response.url) as revoked:
+        with page.expect_response(lambda response: "&notice=image" in response.url) as revoked:
             page.clock.fast_forward(60_500)
         assert revoked.value.status == 401
         expect(page.get_by_text("Community needs a fresh sign-in.", exact=False)).to_be_visible()

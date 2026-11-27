@@ -37,6 +37,7 @@ import { renderHistory, type HistoryCard } from "./history";
 import {
   readGalleryPosition,
   readHistoryPosition,
+  readingScope,
   rememberReading,
 } from "./reading-session";
 import {
@@ -45,7 +46,7 @@ import {
   reactToArtwork,
 } from "./gallery-actions";
 import { renderProfile } from "./profile";
-import { renderCommunity } from "./community";
+import { renderCommunity, type CommunityPosition } from "./community";
 import { createPackagePanel } from "./packages";
 
 export type Registry = {
@@ -188,6 +189,23 @@ export function createAppPanel(
   const installNote = document.getElementById("app-install-note")!;
   const feedback = document.getElementById("app-feedback")!;
   let generation = 0;
+  const communityBookmarks = new Map<
+    string,
+    { owner: string; bookmark: CommunityPosition }
+  >();
+  let activeCommunity:
+    | (ReturnType<typeof renderCommunity> & { id: string; owner?: string })
+    | undefined;
+  function saveCommunity() {
+    if (!activeCommunity) return;
+    const owner = readingScope();
+    const bookmark = activeCommunity.capture();
+    if (owner && owner === activeCommunity.owner && bookmark)
+      communityBookmarks.set(activeCommunity.id, { owner, bookmark });
+    else communityBookmarks.delete(activeCommunity.id);
+    activeCommunity.dispose();
+    activeCommunity = undefined;
+  }
   const histories = new Map<string, ReturnType<typeof renderHistory>>();
   function saveHistory(retire = true) {
     for (const [key, view] of histories) {
@@ -414,6 +432,7 @@ export function createAppPanel(
   async function load(): Promise<void> {
     saveGallery();
     saveHistory();
+    saveCommunity();
     const current = ++generation;
     active();
     list.hidden = false;
@@ -500,6 +519,7 @@ export function createAppPanel(
   async function open(id: string, focus = true): Promise<void> {
     saveGallery();
     saveHistory();
+    saveCommunity();
     const current = ++generation;
     try {
       const state = await request<Screen>(
@@ -633,7 +653,8 @@ export function createAppPanel(
               : undefined,
           );
         } else if (block.kind === "community") {
-          renderCommunity(
+          const saved = communityBookmarks.get(id);
+          const view = renderCommunity(
             section,
             id,
             block.media,
@@ -659,7 +680,10 @@ export function createAppPanel(
                     desired,
                   )
               : undefined,
+            saved?.owner === readingScope() ? saved?.bookmark : undefined,
           );
+          communityBookmarks.delete(id);
+          activeCommunity = { id, owner: readingScope(), ...view };
         } else if (block.kind === "history") {
           const key = `history:${id}:${index}`;
           histories.set(
@@ -776,6 +800,7 @@ export function createAppPanel(
     leave: () => {
       saveGallery();
       saveHistory();
+      saveCommunity();
       ++generation;
       surface.replaceChildren();
       surface.hidden = true;
@@ -785,6 +810,7 @@ export function createAppPanel(
     capture: () => {
       saveGallery();
       saveHistory();
+      saveCommunity();
     },
   };
 }

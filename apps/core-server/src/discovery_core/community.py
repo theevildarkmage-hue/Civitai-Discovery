@@ -88,8 +88,10 @@ class Presentation:
     expires: float
     cards: dict[int, CommunityArt]
     next_cursor: str | None
-    requested_pages: int = 1
-    dates: dict[int, datetime] = field(default_factory=dict)
+    requested_pages: int
+    dates: dict[int, datetime]
+    credits: dict[int, str]
+    resume_key: str
 
 
 @dataclass(frozen=True)
@@ -302,6 +304,11 @@ class Community:
                 for ident, stamp in (retained.dates.items() if retained else ())
                 if ident in cards
             }
+            credits = {
+                ident: credit
+                for ident, credit in (retained.credits.items() if retained else ())
+                if ident in cards
+            }
             requested = 1 if retained is None else retained.requested_pages + 1
             visible = []
             for row in items:
@@ -313,6 +320,7 @@ class Community:
                 if art is not None:
                     cards[ident] = art
                     dates[ident] = row.stamp
+                    credits[ident] = row.recommender
                     visible.append(
                         {
                             **self._card(art),
@@ -322,9 +330,17 @@ class Community:
                     )
             if not allowed():
                 raise CommunityError("expired")
+            key = secrets.token_urlsafe(24)
             with self.lock:
                 self.pages[scope.app] = Presentation(
-                    scope, time.monotonic() + PRESENTATION_TTL, cards, next_cursor, requested, dates
+                    scope,
+                    time.monotonic() + PRESENTATION_TTL,
+                    cards,
+                    next_cursor,
+                    requested,
+                    dates,
+                    credits,
+                    key,
                 )
             return {
                 "state": "ready",
@@ -334,9 +350,53 @@ class Community:
                 "quota": quota,
                 "submissions": scope.writes and submit,
                 "reporting": scope.writes and report,
+                "resumeKey": key,
+                "requestedPages": requested,
             }
         finally:
             self.operations.release()
+
+    def resume(
+        self, scope: CommunityScope, key: str, allowed: Callable[[], bool]
+    ) -> dict[str, object]:
+        with self.lock:
+            existing = self.pages.get(scope.app)
+        if (
+            existing is None
+            or existing.scope != scope
+            or existing.resume_key != key
+            or existing.expires <= time.monotonic()
+            or not allowed()
+        ):
+            raise CommunityError("expired")
+        quota, submit, report = self._status(scope.owner)
+        if not allowed():
+            raise CommunityError("expired")
+        with self.lock:
+            if self.pages.get(scope.app) is not existing or existing.expires <= time.monotonic():
+                raise CommunityError("expired")
+            items = [
+                {
+                    **self._card(art),
+                    "recommender": existing.credits[ident],
+                    "submittedAt": existing.dates[ident].isoformat(),
+                }
+                for ident, art in existing.cards.items()
+                if _permitted(scope, art, display=True)
+            ]
+        return {
+            "state": "ready",
+            "items": items,
+            "more": existing.next_cursor,
+            "canAppend": bool(
+                existing.next_cursor and existing.requested_pages < PRESENTATION_PAGES
+            ),
+            "quota": quota,
+            "submissions": scope.writes and submit,
+            "reporting": scope.writes and report,
+            "resumeKey": existing.resume_key,
+            "requestedPages": existing.requested_pages,
+        }
 
     def notice(
         self, scope: CommunityScope, media: NoticeMedia, allowed: Callable[[], bool]

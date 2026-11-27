@@ -340,6 +340,7 @@ class ModuleRegistry:
         *,
         append: bool,
         notice: NoticeMedia | None = None,
+        resume: str | None = None,
         fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
         scope = self._community_scope(app, viewer)
@@ -353,6 +354,8 @@ class ModuleRegistry:
 
         if notice is not None:
             return self.community.notice(scope, notice, allowed)
+        if resume is not None:
+            return self.community.resume(scope, resume, allowed)
         if command is None:
             return self.community.page(scope, cursor, allowed, append=append)
         return self.community.command(scope, command, allowed)

@@ -1452,13 +1452,19 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         cursor: str | None = Query(default=None, pattern=r"^[1-9][0-9]{0,15}$"),
         append: bool = False,
         notice: NoticeMedia | None = None,
+        resume: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{32}$")] = None,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Community is unavailable.")
         command = None
-        if (append and cursor is None) or (
-            notice is not None and (request.method != "GET" or cursor is not None or append)
+        if (
+            (append and cursor is None)
+            or (notice is not None and (request.method != "GET" or cursor is not None or append))
+            or (
+                resume is not None
+                and (request.method != "GET" or cursor is not None or notice is not None or append)
+            )
         ):
             raise HTTPException(status_code=422, detail="Invalid Community operation.")
         if request.method == "PUT":
@@ -1479,6 +1485,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 command,
                 append=append,
                 notice=notice,
+                resume=resume,
                 fresh=lambda: validated_session(request),
             )
         except ModuleUnavailable:

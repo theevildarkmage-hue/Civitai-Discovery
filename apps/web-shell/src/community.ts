@@ -26,6 +26,12 @@ import {
 } from "../../../packages/sdk/src/artwork-detail";
 import { renderArtworkFacts } from "../../../packages/sdk/src/artwork-facts";
 import { releaseArtworkMedia } from "../../../packages/sdk/src/artwork-media";
+import {
+  captureViewport,
+  layoutKey,
+  restoreViewport,
+  type ViewportPosition,
+} from "../../../packages/sdk/src/viewport-position";
 import { readArtworkFacts } from "./artwork-facts-request";
 import { RequestError } from "./request-error";
 import {
@@ -45,6 +51,16 @@ type State = {
   item?: Card;
   intent?: string;
   previewHidden?: boolean;
+  resumeKey?: string;
+  requestedPages?: number;
+};
+export type CommunityPosition = {
+  key: string;
+  pages: number;
+  media: MediaSelection;
+  layout: string;
+  selection: ReadonlyArray<readonly [string, number]>;
+  viewport: ViewportPosition;
 };
 type Notice = {
   state: string;
@@ -120,6 +136,7 @@ export function renderCommunity(
   facts: boolean,
   react?: ArtworkReactionAction,
   follow?: CreatorFollowAction,
+  reading?: CommunityPosition,
 ) {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -133,7 +150,9 @@ export function renderCommunity(
   section.append(status, controls, browse, contribution, updates);
   const endpoint = `/api/app-community?app_id=${encodeURIComponent(app)}`;
   let generation = 0;
-  let localFilter: MediaSelection = "all";
+  let localFilter: MediaSelection = reading?.media ?? "all";
+  let capture: (() => CommunityPosition | undefined) | undefined;
+  let pageRead: AbortController | undefined;
   let disposeCards: (() => void) | undefined;
   let noticeTimer = 0;
   let noticeRead: AbortController | undefined;
@@ -172,6 +191,7 @@ export function renderCommunity(
     readyToProbe = false;
     disposeCards?.();
     browse.replaceChildren();
+    capture = undefined;
     contribution.replaceChildren();
     controls.replaceChildren(button("Try again", () => void load(null)));
     updates.hidden = true;
@@ -236,10 +256,16 @@ export function renderCommunity(
     }
   }
 
-  async function execute(path: string, body?: unknown): Promise<State> {
+  async function execute(
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<State> {
     try {
-      return await request<State>(path, body);
-    } catch {
+      return await request<State>(path, body, signal ? { signal } : undefined);
+    } catch (error) {
+      if (error instanceof RequestError && error.httpStatus === 401)
+        return { state: "reconnect" };
       return { state: "unavailable" };
     }
   }
@@ -473,8 +499,21 @@ export function renderCommunity(
     return panel;
   }
 
-  async function load(cursor: string | null, notice = "") {
+  async function load(
+    cursor: string | null,
+    notice = "",
+    saved?: CommunityPosition,
+  ) {
     const version = ++generation;
+    pageRead?.abort();
+    const controller = new AbortController();
+    pageRead = controller;
+    const active = () =>
+      !controller.signal.aborted &&
+      section.isConnected &&
+      generation === version;
+    const read = (path: string) => execute(path, undefined, controller.signal);
+    capture = undefined;
     readyToProbe = false;
     cancelNotice(true);
     status.textContent = "Loading Community…";
@@ -482,13 +521,49 @@ export function renderCommunity(
     controls.replaceChildren();
     browse.replaceChildren();
     contribution.replaceChildren();
-    const state = await execute(
-      cursor ? `${endpoint}&cursor=${encodeURIComponent(cursor)}` : endpoint,
+    let state = await read(
+      saved
+        ? `${endpoint}&resume=${encodeURIComponent(saved.key)}`
+        : cursor
+          ? `${endpoint}&cursor=${encodeURIComponent(cursor)}`
+          : endpoint,
     );
-    if (!section.isConnected || version !== generation) return;
+    if (!active()) return;
+    if (saved && state.state === "expired") {
+      // The old receipt never resurrects artwork. Rebuild only from permissions
+      // and next cursors verified by the ordinary foreground page broker.
+      state = await read(endpoint);
+      if (!active()) return;
+      if (state.state === "ready" && state.items) {
+        const confirmed = new Map(
+          state.items.map((item) => [item.artwork, item]),
+        );
+        for (
+          let count = 1;
+          count < Math.min(saved.pages, 6) && state.canAppend && state.more;
+          count++
+        ) {
+          const next = await read(
+            `${endpoint}&append=true&cursor=${encodeURIComponent(state.more)}`,
+          );
+          if (!active()) return;
+          if (next.state !== "ready" || !next.items) {
+            if (next.state === "denied" || next.state === "reconnect") {
+              state = next;
+              break;
+            }
+            notice = "Could not recheck every previous page.";
+            break;
+          }
+          for (const item of next.items)
+            if (!confirmed.has(item.artwork)) confirmed.set(item.artwork, item);
+          state = { ...next, items: [...confirmed.values()] };
+        }
+      }
+    }
     if (state.state !== "ready" || !state.items || !state.quota) {
       show(status, state);
-      controls.append(button("Try again", () => void load(null)));
+      controls.append(button("Try again", () => void load(null, "", saved)));
       return;
     }
     let current = state;
@@ -549,9 +624,12 @@ export function renderCommunity(
       return request<ArtworkSelection>(`/api/app-community-artwork?${query}`);
     }
 
-    function paint(append = false) {
+    function paint(append = false, selection?: CommunityPosition["selection"]) {
       const prior = new Map(
-        [...mounted].map(([key, rendered]) => [key, rendered.artwork()]),
+        selection ??
+          [...mounted].map(
+            ([key, rendered]) => [key, rendered.artwork()] as const,
+          ),
       );
       if (!append) {
         ++revision;
@@ -702,7 +780,23 @@ export function renderCommunity(
       scheduleNotice();
       paint();
     });
-    paint();
+    const match = Boolean(
+      saved && saved.layout === layoutKey([...items.keys()]),
+    );
+    paint(false, match ? saved?.selection : undefined);
+    capture = () => {
+      if (!current.resumeKey || !current.requestedPages || !active()) return;
+      return {
+        key: current.resumeKey,
+        pages: current.requestedPages,
+        media: localFilter,
+        layout: layoutKey([...items.keys()]),
+        selection: [...mounted].map(
+          ([key, rendered]) => [key, rendered.artwork()] as const,
+        ),
+        viewport: captureViewport(),
+      };
+    };
     function pagination() {
       paging.replaceChildren();
       const next = current.more;
@@ -712,10 +806,10 @@ export function renderCommunity(
         const addPage = button("Load more recommendations", async () => {
           cancelNotice(true);
           addPage.disabled = replacePage.disabled = true;
-          const result = await execute(
+          const result = await read(
             `${endpoint}&append=true&cursor=${encodeURIComponent(next)}`,
           );
-          if (version !== generation || !paging.isConnected) return;
+          if (!active() || !paging.isConnected) return;
           if (result.state !== "ready" || !result.items || !result.quota) {
             show(status, result);
             addPage.disabled = replacePage.disabled = false;
@@ -741,6 +835,9 @@ export function renderCommunity(
     }
     pagination();
     if (state.submissions) contribution.append(form());
+    // Restore only after controls and contribution content contribute to the
+    // document height. A pre-form scroll silently clamps short desktop decks.
+    if (saved) restoreViewport(saved.viewport, match);
     readyToProbe = true;
     scheduleNotice();
   }
@@ -762,13 +859,20 @@ export function renderCommunity(
     { signal: lifetime.signal },
   );
   const watch = new MutationObserver(() => {
-    if (section.isConnected) return;
+    if (!section.isConnected) dispose();
+  });
+  function dispose() {
+    if (lifetime.signal.aborted) return;
+    ++generation;
+    section.inert = true;
     cancelNotice();
+    pageRead?.abort();
     lifetime.abort();
     disposeCards?.();
     watch.disconnect();
-  });
+  }
   if (section.parentElement)
     watch.observe(section.parentElement, { childList: true });
-  void load(null);
+  void load(null, "", reading);
+  return { capture: () => capture?.(), dispose };
 }
