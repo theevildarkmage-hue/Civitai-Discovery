@@ -52,9 +52,19 @@ class TimeMachineJobs:
 
     def stop(self, owner: int, app: str) -> None:
         with self.lock:
-            if self.active == (owner, app) and self.job_cancel is not None:
-                self.stopped = self.active
-                self.job_cancel.set()
+            if self.active == (owner, app):
+                self._stop_job()
+
+    def stop_for_owner(self, owner: int) -> None:
+        """The trusted profile reset retires active imports without deleting the walk."""
+        with self.lock:
+            if self.active is not None and self.active[0] == owner:
+                self._stop_job()
+
+    def _stop_job(self) -> None:
+        if self.job_cancel is not None:
+            self.stopped = self.active
+            self.job_cancel.set()
 
     def begin(
         self,

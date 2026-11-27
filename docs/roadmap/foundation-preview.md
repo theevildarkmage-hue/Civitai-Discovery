@@ -27,11 +27,11 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 29 |
+| Passed | 30 |
 | Partial | 50 |
 | Failed | 0 |
 | Blocked | 1 |
-| Not implemented | 2 |
+| Not implemented | 1 |
 | **Total** | **82** |
 <!-- parity-progress:end -->
 
@@ -103,4 +103,4 @@ Within a creator's history, a real downward scroll now appends saved artwork and
 
 ## Continuation point
 
-Continue with My Profile (P05 first, then P01–P04). The pinned v3 `taste.py:reset` and the `/api/discovery/reset` handler distinguish a local purge of derived profile analysis from sign-out, shared archive deletion or Civitai account changes. Design the owner-bound reset around real confirmation and cancelled publication of in-flight analysis, and verify another owner's state and the archive stay untouched. Drive cancellation, confirmation, stale worker responses and reimport through the built shell before passing the row. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.
+Continue with My Profile P02. The pinned v3 `profile_auto_refresh.py` and `taste.py:_run_sync` establish 24-hour freshness, the recent-attempt guard, progress, stopping and resuming. Preserve a completed snapshot while handling interrupted reads, bind ongoing authority to the current owner and package, and prevent scheduled provider reads until the user has permitted them. Verify across reload, Stop, a held response, resumable data and an owner transition. Continue P01, P03 and P04 separately. D07 normalization and backfill remain tracked. Hosted Supabase remains deferred.

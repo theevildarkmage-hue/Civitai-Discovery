@@ -574,7 +574,24 @@ export function createAppPanel(
           );
           if (remembersPosition) captureGallery = { id, position };
         } else if (block.kind === "profile") {
-          renderProfile(section, id, request);
+          renderProfile(
+            section,
+            id,
+            request,
+            id === "my-profile"
+              ? {
+                  remove: async () => {
+                    const result = await request<{ deleted: boolean }>(
+                      "/api/local-discovery-reset",
+                      { confirmation: "delete-local-discovery" },
+                    );
+                    if (!result.deleted)
+                      throw new Error("Deletion not confirmed.");
+                  },
+                  refreshWorkspace: onContentChanged,
+                }
+              : undefined,
+          );
         } else if (block.kind === "community") {
           renderCommunity(
             section,

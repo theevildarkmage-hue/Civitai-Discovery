@@ -25,6 +25,7 @@ class ProfileFeatures:
         self.gateway = gateway
         self.lock = threading.Lock()
         self.stop = threading.Event()
+        self.job_cancel: threading.Event | None = None
         self.current: Evidence | None = None
         self.running: int | None = None
         self.failed: int | None = None
@@ -35,7 +36,8 @@ class ProfileFeatures:
         with self.lock:
             existing = self.current
             return {
-                "running": self.running == owner,
+                "running": self.running == owner
+                and not (self.job_cancel and self.job_cancel.is_set()),
                 "failed": self.failed == owner,
                 "data": existing.data
                 if existing and existing.owner == owner and existing.scope == scope
@@ -55,13 +57,24 @@ class ProfileFeatures:
                 return
             self.running = owner
             self.failed = None
+            cancel = threading.Event()
+            self.job_cancel = cancel
             self.worker = threading.Thread(
                 target=self._analyze,
-                args=(owner, scope, ratings, omitted_tags, allowed),
+                args=(owner, scope, ratings, omitted_tags, allowed, cancel),
                 daemon=True,
                 name="profile-insights",
             )
             self.worker.start()
+
+    def erase(self, owner: int) -> None:
+        with self.lock:
+            if self.running == owner and self.job_cancel is not None:
+                self.job_cancel.set()
+            if self.current is not None and self.current.owner == owner:
+                self.current = None
+            if self.failed == owner:
+                self.failed = None
 
     def _analyze(
         self,
@@ -70,10 +83,11 @@ class ProfileFeatures:
         ratings: tuple[str, ...],
         omitted_tags: frozenset[str],
         allowed: Callable[[], bool],
+        cancel: threading.Event,
     ) -> None:
         delay = 0.0
         try:
-            context = Context(self.gateway, owner, self.stop, allowed)
+            context = Context(self.gateway, owner, cancel, allowed)
             mask = sum(LEVELS[level] for level in ratings)
             reacted = context.sample(reactions=REACTIONS, browsingLevel=mask)
             recent = context.sample(
@@ -161,18 +175,21 @@ class ProfileFeatures:
                 ],
             }
             grant = self.gateway.credential()
-            if not allowed() or self.stop.is_set() or grant is None or grant[0] != owner:
+            if not allowed() or cancel.is_set() or grant is None or grant[0] != owner:
                 raise SocialError("account-unavailable")
             with self.lock:
-                self.current = Evidence(owner, scope, int(time.time()), data)
+                if not cancel.is_set():
+                    self.current = Evidence(owner, scope, int(time.time()), data)
         except (SocialError, OSError, ValueError) as error:
             delay = max(3.0, error.retry) if isinstance(error, SocialError) else 3.0
             with self.lock:
-                self.failed = owner
+                if not cancel.is_set():
+                    self.failed = owner
         finally:
             with self.lock:
                 self.running = None
-                self.retry_at = time.monotonic() + delay
+                self.retry_at = time.monotonic() + (0 if cancel.is_set() else delay)
+                self.job_cancel = None
 
     @contextmanager
     def lifecycle(self) -> Iterator[None]:
@@ -181,6 +198,8 @@ class ProfileFeatures:
         finally:
             with self.lock:
                 self.stop.set()
+                if self.job_cancel is not None:
+                    self.job_cancel.set()
                 worker = self.worker
             if worker is not None:
                 worker.join(timeout=8)

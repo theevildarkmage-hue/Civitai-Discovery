@@ -1,6 +1,7 @@
 """Trusted local server composition and command-line entry point."""
 
 import argparse
+import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
@@ -91,6 +92,7 @@ PRIVATE_ROUTES = (
     "/api/app-gallery-seen",
     "/api/app-history",
     "/api/app-profile",
+    "/api/local-discovery-reset",
     "/api/app-community",
     "/api/app-community-artwork",
     "/api/content-controls",
@@ -137,6 +139,11 @@ class ProfileUpdate(BaseModel):
     action: Literal["import", "analyze", "follow"]
     creator: int | None = Field(default=None, gt=0, le=2**53 - 1)
     desired: bool | None = None
+
+
+class LocalDiscoveryReset(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    confirmation: Literal["delete-local-discovery"]
 
 
 def signed_out(_: Request) -> bool:
@@ -855,6 +862,33 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             ) from None
         except HistoryConflict, SocialError:
             raise HTTPException(status_code=409, detail="Time Machine data changed.") from None
+
+    @app.put("/api/local-discovery-reset")
+    async def local_discovery_reset(request: Request) -> dict[str, bool]:
+        registry = services.modules
+        if registry is None:
+            raise HTTPException(status_code=404, detail="Local discovery data is unavailable.")
+        try:
+            LocalDiscoveryReset.model_validate_json(await bounded_json(request))
+        except ValidationError:
+            raise HTTPException(
+                status_code=422, detail="Confirm the local data deletion."
+            ) from None
+        try:
+            await run_in_threadpool(
+                registry.erase_private_discovery,
+                request.state.discovery_viewer,
+                fresh=lambda: validated_session(request),
+            )
+        except ModuleUnavailable:
+            raise HTTPException(
+                status_code=404, detail="Local discovery data is unavailable."
+            ) from None
+        except OSError, sqlite3.Error, SocialError, ValueError:
+            raise HTTPException(
+                status_code=503, detail="Could not confirm the local data deletion."
+            ) from None
+        return {"deleted": True}
 
     @app.api_route("/api/app-profile", methods=["GET", "PUT"])
     async def app_profile(

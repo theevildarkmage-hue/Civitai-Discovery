@@ -1,0 +1,69 @@
+import time
+from pathlib import Path
+from threading import Event
+
+import httpx
+from discovery_core.follower_counts import FollowerCounts
+from discovery_core.social_gateway import SocialGateway
+from discovery_core.social_snapshots import SocialSnapshot, SocialSnapshots
+from social_fixture import OWNER, credentials, envelope
+
+
+def test_account_reset_does_not_publish_a_held_import(tmp_path: Path) -> None:
+    reached, release = Event(), Event()
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("user.getFollowingUsers"):
+            return envelope([451])
+        assert request.url.path.endswith("image.getInfinite")
+        reached.set()
+        assert release.wait(4)
+        return envelope({"items": [], "nextCursor": None})
+
+    source = tmp_path / "social.json"
+    prior = SocialSnapshot(
+        owner=OWNER,
+        generation="a" * 32,
+        completed=int(time.time()),
+        followed=frozenset({452}),
+        reacted=frozenset(),
+        names=frozenset(),
+        works=0,
+    )
+    source.write_text(prior.model_dump_json(), encoding="utf-8")
+    snapshots = SocialSnapshots(source, SocialGateway(credentials, httpx.MockTransport(provider)))
+    with snapshots.running():
+        snapshots.begin(OWNER, lambda: True)
+        assert reached.wait(3)
+        try:
+            snapshots.erase(OWNER + 1)
+            assert source.is_file() and snapshots.read(OWNER)[0] == prior
+            assert snapshots.read(OWNER)[1]["refreshing"] is True
+            snapshots.erase(OWNER)
+            assert not source.exists() and snapshots.read(OWNER)[0] is None
+        finally:
+            release.set()
+        assert snapshots.worker is not None
+        snapshots.worker.join(3)
+        assert not snapshots.worker.is_alive()
+        assert not source.exists() and snapshots.read(OWNER)[1]["failed"] is False
+        snapshots.begin(OWNER, lambda: True)
+        snapshots.worker.join(3)
+        latest = snapshots.read(OWNER)[0]
+        assert latest is not None and latest.followed == frozenset({451})
+        assert source.is_file()
+
+
+def test_cleared_followers_cannot_be_restored_by_an_earlier_observation(tmp_path: Path) -> None:
+    now = [100.0]
+    counts = FollowerCounts(tmp_path / "followers.sqlite", lambda: now[0])
+    counts.record(OWNER, [(451, "Aster", 19)], 98)
+    counts.record(OWNER + 1, [(451, "Aster", 28)], 99)
+    counts.erase(OWNER)
+    counts.record(OWNER, [(451, "Aster", 21)], 99.5)
+    assert not counts.lookup(OWNER, [451]) and not counts.resolve(OWNER, ["Aster"])
+    assert counts.lookup(OWNER + 1, [451])[451].count == 28
+    now[0] = 101
+    counts.record(OWNER, [(451, "Aster", 25)], 101)
+    assert counts.resolve(OWNER, ["Aster"]) == {"aster": 451}
+    assert counts.lookup(OWNER, [451])[451].count == 25

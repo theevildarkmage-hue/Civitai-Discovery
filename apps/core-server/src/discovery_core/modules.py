@@ -586,6 +586,36 @@ class ModuleRegistry:
                     return row["thumbnail"], row["media"]
             raise ModuleUnavailable("History media is unavailable.")
 
+    def erase_private_discovery(
+        self, viewer: SessionState, *, fresh: Callable[[], SessionState]
+    ) -> None:
+        """Retire this owner's local analysis without touching credentials or gallery data."""
+        with self.lock:
+            checked = fresh()
+            owner = checked.owner_id
+            if (
+                not viewer.authenticated
+                or not checked.authenticated
+                or owner is None
+                or owner != viewer.owner_id
+                or self.social is None
+            ):
+                raise ModuleUnavailable("Local discovery data is unavailable.")
+            if self.profile_features is not None:
+                self.profile_features.erase(owner)
+            if self.recommendations is not None:
+                self.recommendations.erase(owner)
+            if self.time_machine is not None:
+                self.time_machine.stop_for_owner(owner)
+            self.social.erase(owner)
+            counts = set()
+            if self.card_metadata is not None:
+                counts.add(self.card_metadata.counts)
+            if self.recommendations is not None:
+                counts.add(self.recommendations.counts)
+            for store in counts:
+                store.erase(owner)
+
     def _profile_for(
         self, app: str, viewer: SessionState
     ) -> tuple[int, SocialSnapshots, ProfileFeatures, bool]:

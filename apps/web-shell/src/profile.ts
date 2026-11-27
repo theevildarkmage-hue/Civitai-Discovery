@@ -1,3 +1,4 @@
+import { confirmAction } from "../../../packages/sdk/src/action-confirmation";
 import { creatorFollowControl } from "../../../packages/sdk/src/creator-follow";
 
 type Reaction = { reaction: string; count: number; percent: number };
@@ -45,14 +46,18 @@ export function renderProfile(
   section: HTMLElement,
   app: string,
   request: Request,
+  localReset?: { remove: () => Promise<void>; refreshWorkspace: () => void },
 ): void {
   const status = node("p");
   status.setAttribute("role", "status");
+  const lastReset = node("p");
+  lastReset.setAttribute("role", "status");
+  lastReset.hidden = true;
   const actions = node("div");
   actions.className = "actions";
   const body = node("div");
   body.className = "profile-body";
-  section.append(status, actions, body);
+  section.append(status, lastReset, actions, body);
   let generation = 0;
   let timer: number | undefined;
   const endpoint = `/api/app-profile?app_id=${encodeURIComponent(app)}`;
@@ -148,10 +153,36 @@ export function renderProfile(
               : "Import Civitai activity",
             () => {
               followScope = {};
+              lastReset.hidden = true;
               void load("import");
             },
           ),
         );
+      }
+      if (localReset) {
+        const reset = button("Delete local discovery data", () => {
+          confirmAction(section, reset, {
+            title: "Delete local discovery data?",
+            description:
+              "This deletes your imported follows and reactions and saved discovery analysis on this installation. Your archived galleries, viewing progress, sign-in, and data on Civitai will stay as they are.",
+            confirm: "Delete local discovery data",
+            pending: "Deleting local discovery data…",
+            failure:
+              "Could not confirm the deletion. Close this dialog and check My Profile before trying again.",
+            fallback: () => section.querySelector("[data-profile-reset]"),
+            apply: async () => {
+              await localReset.remove();
+              ++generation;
+              followScope = {};
+              body.replaceChildren();
+              lastReset.textContent = "Local discovery data deleted.";
+              lastReset.hidden = false;
+              localReset.refreshWorkspace();
+            },
+          });
+        });
+        reset.setAttribute("data-profile-reset", "");
+        actions.append(reset);
       }
       if (state.available) {
         const stats = node("dl");

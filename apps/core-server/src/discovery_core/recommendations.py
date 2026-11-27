@@ -379,6 +379,7 @@ class Recommendations:
         self.clock = clock
         self.lock = threading.Lock()
         self.stop = threading.Event()
+        self.job_cancel: threading.Event | None = None
         self.in_progress: Scope | None = None
         self.failed: Scope | None = None
         self.plan: Plan | None = None
@@ -398,13 +399,24 @@ class Recommendations:
                 return
             self.in_progress = scope
             self.failed = None
+            cancel = threading.Event()
+            self.job_cancel = cancel
             self.worker = threading.Thread(
                 target=self._prepare,
-                args=(scope, signals, owner_name, allowed, seen),
+                args=(scope, signals, owner_name, allowed, seen, cancel),
                 daemon=True,
                 name="gallery-recommendations",
             )
             self.worker.start()
+
+    def erase(self, owner: int) -> None:
+        with self.lock:
+            if self.in_progress and self.in_progress.owner == owner and self.job_cancel is not None:
+                self.job_cancel.set()
+            if self.plan is not None and self.plan.scope.owner == owner:
+                self.plan = None
+            if self.failed is not None and self.failed.owner == owner:
+                self.failed = None
 
     def _prepare(
         self,
@@ -413,10 +425,11 @@ class Recommendations:
         owner_name: str | None,
         allowed: Callable[[], bool],
         seen: frozenset[str],
+        cancel: threading.Event,
     ) -> None:
         delay = 15.0
         try:
-            if not allowed() or self.stop.is_set():
+            if not allowed() or cancel.is_set():
                 raise SocialError("account-unavailable")
             rows = self.archive.covers(scope.window, scope.ratings)
             lookup = {row.artwork: row for row in rows}
@@ -424,7 +437,7 @@ class Recommendations:
                 prepare_candidates(
                     rows,
                     self.archive,
-                    Context(self.gateway, scope.owner, self.stop, allowed),
+                    Context(self.gateway, scope.owner, cancel, allowed),
                     self.counts,
                     scope,
                     signals,
@@ -450,21 +463,24 @@ class Recommendations:
             credentials = self.gateway.credential() if rows else None
             if (
                 not allowed()
-                or self.stop.is_set()
+                or cancel.is_set()
                 or (rows and (credentials is None or credentials[0] != scope.owner))
             ):
                 raise SocialError("account-unavailable")
             with self.lock:
-                self.plan = draft
+                if not cancel.is_set():
+                    self.plan = draft
         except (SocialError, OSError, ValueError, sqlite3.Error) as error:
             if isinstance(error, SocialError):
                 delay = max(delay, error.retry)
             with self.lock:
-                self.failed = scope
+                if not cancel.is_set():
+                    self.failed = scope
         finally:
             with self.lock:
-                self.retry_at = self.clock() + delay
+                self.retry_at = self.clock() + (0 if cancel.is_set() else delay)
                 self.in_progress = None
+                self.job_cancel = None
 
     def read(
         self, scope: Scope, view: PlanView, offset: int, generation: str | None, media: bool
@@ -513,6 +529,8 @@ class Recommendations:
         finally:
             with self.lock:
                 self.stop.set()
+                if self.job_cancel is not None:
+                    self.job_cancel.set()
                 worker = self.worker
             if worker is not None:
                 worker.join(timeout=8)

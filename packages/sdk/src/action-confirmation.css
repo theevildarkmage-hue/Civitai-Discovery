@@ -1,0 +1,27 @@
+dialog.sdk-action-confirmation {
+  inline-size: min(calc(100% - 2rem), 35rem);
+  max-block-size: calc(100dvh - 2rem);
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  overflow-y: auto;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.sdk-action-confirmation::backdrop {
+  background: #0a1022b6;
+}
+
+.sdk-action-confirmation h3 {
+  margin: 0;
+}
+
+.sdk-action-confirmation [role="status"]:empty {
+  display: none;
+}
+
+.sdk-action-confirmation .sdk-confirm-destructive {
+  color: var(--error);
+  border-color: var(--error);
+}

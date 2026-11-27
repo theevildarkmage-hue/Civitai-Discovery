@@ -46,6 +46,7 @@ class FollowerCounts:
         self.path, self.clock = path, clock
         self.lock = Lock()
         self.attempted: OrderedDict[tuple[int, int], float] = OrderedDict()
+        self.erased_before: OrderedDict[int, float] = OrderedDict()
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -133,7 +134,10 @@ class FollowerCounts:
             return
         if len(rows) > MAX_IDS or not math.isfinite(observed_at):
             raise ValueError("Creator follower write exceeds its budget.")
-        with self._connect() as db:
+        with self.lock, self._connect() as db:
+            cutoff = self.erased_before.get(owner)
+            if cutoff is not None and observed_at <= cutoff:
+                return
             db.executemany(
                 "INSERT INTO followers VALUES (?,?,?,?) ON CONFLICT(owner,id) DO UPDATE "
                 "SET count=excluded.count,at=excluded.at WHERE excluded.at>followers.at",
@@ -143,6 +147,7 @@ class FollowerCounts:
                     if bounded_int(ident) is not None and bounded_int(count, zero=True) is not None
                 ),
             )
+
             db.executemany(
                 "INSERT INTO aliases VALUES (?,?,?,?) ON CONFLICT(owner,name) DO UPDATE "
                 "SET id=excluded.id,at=excluded.at WHERE excluded.at>aliases.at",
@@ -155,3 +160,17 @@ class FollowerCounts:
                     and bounded_int(ident) is not None
                 ),
             )
+
+    def erase(self, owner: int) -> None:
+        with self.lock:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("DELETE FROM aliases WHERE owner=?", (owner,))
+                db.execute("DELETE FROM followers WHERE owner=?", (owner,))
+            self.erased_before[owner] = self.clock()
+            self.erased_before.move_to_end(owner)
+            if len(self.erased_before) > MAX_RESERVATIONS:
+                self.erased_before.popitem(last=False)
+            for key in tuple(self.attempted):
+                if key[0] == owner:
+                    self.attempted.pop(key)

@@ -50,6 +50,7 @@ class SocialSnapshots:
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.worker: threading.Thread | None = None
+        self.job_cancel: threading.Event | None = None
         self.in_progress: int | None = None
         self.failed: int | None = None
         self.retry_at = 0.0
@@ -80,7 +81,8 @@ class SocialSnapshots:
                 else "stale"
                 if snap
                 else "missing",
-                "refreshing": self.in_progress == owner,
+                "refreshing": self.in_progress == owner
+                and not (self.job_cancel and self.job_cancel.is_set()),
                 "failed": self.failed == owner,
                 "retryAfter": max(0, int(self.retry_at - now)) if self.retry_owner == owner else 0,
                 "generation": snap.generation if snap else None,
@@ -94,12 +96,29 @@ class SocialSnapshots:
                 return
             self.in_progress = owner
             self.failed = None
+            cancel = threading.Event()
+            self.job_cancel = cancel
             self.worker = threading.Thread(
-                target=self._refresh, args=(owner, allowed), daemon=True, name="social-refresh"
+                target=self._refresh,
+                args=(owner, allowed, cancel),
+                daemon=True,
+                name="social-refresh",
             )
             self.worker.start()
 
-    def _refresh(self, owner: int, allowed: Callable[[], bool]) -> None:
+    def erase(self, owner: int) -> None:
+        with self.lock:
+            if self.in_progress == owner and self.job_cancel is not None:
+                self.job_cancel.set()
+            if self.current is not None and self.current.owner == owner:
+                if self.path.is_symlink():
+                    raise SocialError("snapshot-path")
+                self.path.unlink(missing_ok=True)
+                self.current = None
+            if self.failed == owner:
+                self.failed = None
+
+    def _refresh(self, owner: int, allowed: Callable[[], bool], cancel: threading.Event) -> None:
         delay: float = MANUAL_COOLDOWN
         try:
             if not allowed():
@@ -114,7 +133,7 @@ class SocialSnapshots:
 
             followed, reacted, names, works = self.gateway.collect(
                 owner,
-                self.stop,
+                cancel,
                 allowed,
                 reaction_counts.update,
                 capture,
@@ -134,12 +153,14 @@ class SocialSnapshots:
             payload = snap.model_dump_json()
             if len(payload.encode()) + 1 > MAX_SNAPSHOT:
                 raise SocialError("request-budget")
-            if not allowed() or self.stop.is_set():
+            if not allowed() or cancel.is_set():
                 raise SocialError("account-unavailable")
             credentials = self.gateway.credential()
             if credentials is None or credentials[0] != owner:
                 raise SocialError("account-unavailable")
             with self.lock:
+                if cancel.is_set():
+                    return
                 old = self.current
                 if (
                     old is not None
@@ -161,12 +182,14 @@ class SocialSnapshots:
             if isinstance(error, SocialError):
                 delay = max(delay, error.retry)
             with self.lock:
-                self.failed = owner
+                if not cancel.is_set():
+                    self.failed = owner
         finally:
             with self.lock:
-                self.retry_at = self.clock() + delay
+                self.retry_at = self.clock() + (0 if cancel.is_set() else delay)
                 self.retry_owner = owner
                 self.in_progress = None
+                self.job_cancel = None
 
     @contextmanager
     def running(self) -> Iterator[None]:
@@ -175,6 +198,8 @@ class SocialSnapshots:
         finally:
             with self.lock:
                 self.stop.set()
+                if self.job_cancel is not None:
+                    self.job_cancel.set()
                 worker = self.worker
             if worker is not None:
                 worker.join(timeout=8)
