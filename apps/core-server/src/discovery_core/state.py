@@ -180,6 +180,7 @@ class SettingsStore:
                 for field in (
                     "collection_auto",
                     "collection_minute",
+                    "check_for_updates",
                     "hide_high_volume_creators",
                     "high_volume_threshold",
                 )

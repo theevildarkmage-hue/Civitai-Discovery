@@ -6,7 +6,13 @@ import pytest
 from conftest import Harness, serve
 from discovery_core.diagnostics import Diagnostics
 from discovery_core.network import NetworkPolicy
-from discovery_core.state import Recovery, SettingsConflict, SettingsStore, installation_lock
+from discovery_core.state import (
+    CoreSettingsUpdate,
+    Recovery,
+    SettingsConflict,
+    SettingsStore,
+    installation_lock,
+)
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 
@@ -37,6 +43,7 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
                 "collection_auto": True,
                 "collection_minute": None,
                 "detail_video_sound": True,
+                "check_for_updates": True,
                 "hide_high_volume_creators": True,
                 "high_volume_threshold": 50,
                 "apply_account_filters": True,
@@ -66,6 +73,7 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
         for invalid in (
             {"collection_coverage": "unlimited"},
             {"detail_video_sound": "false"},
+            {"check_for_updates": "false"},
             {"high_volume_threshold": 55},
             {"hide_high_volume_creators": 0},
         ):
@@ -98,6 +106,18 @@ class ExampleModuleSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     limit: int
+
+
+def test_partial_settings_client_cannot_reenable_automatic_updates(tmp_path: Path) -> None:
+    target = SettingsStore(tmp_path / "settings.json")
+    target.update_core(
+        CoreSettingsUpdate.model_validate({"revision": 0, "values": {"check_for_updates": False}})
+    )
+    saved = target.update_core(
+        CoreSettingsUpdate.model_validate({"revision": 1, "values": {"theme": "light"}})
+    )
+    assert saved.core.theme == "light" and saved.core.check_for_updates is False
+    assert SettingsStore(target.path).read().core.check_for_updates is False
 
 
 def test_module_validation_retains_other_namespaces(tmp_path: Path) -> None:
@@ -185,6 +205,7 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
                     "collection_auto": False,
                     "collection_minute": 905,
                     "detail_video_sound": False,
+                    "check_for_updates": False,
                     "hide_high_volume_creators": False,
                     "high_volume_threshold": 150,
                 },
@@ -205,6 +226,7 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
                 "collection_auto": False,
                 "collection_minute": 905,
                 "detail_video_sound": False,
+                "check_for_updates": False,
                 "hide_high_volume_creators": False,
                 "high_volume_threshold": 150,
                 "apply_account_filters": True,
