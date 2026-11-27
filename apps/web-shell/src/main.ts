@@ -2,6 +2,7 @@ import { buildNavigation, isPageId, pages, type PageId } from "./navigation";
 import { createDataPanel } from "./data";
 import { createAppPanel } from "./apps";
 import { RequestError } from "./request-error";
+import { clearGallerySelections } from "./gallery-session";
 import {
   accountContentSummary,
   type AccountContentStatus,
@@ -434,6 +435,7 @@ async function logout(source: HTMLButtonElement): Promise<void> {
       signal: AbortSignal.timeout(12_000),
     });
     if (!result.ok) throw new Error("Sign-out failed.");
+    clearGallerySelections();
     sessionStorage.removeItem("discovery-page");
     location.replace("/");
   } catch {

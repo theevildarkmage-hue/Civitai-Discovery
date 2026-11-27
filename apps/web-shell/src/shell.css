@@ -571,6 +571,41 @@ input[type="date"] {
   gap: 0.35rem;
 }
 
+.gallery-date-pair {
+  position: relative;
+  min-width: 0;
+  inline-size: 9rem;
+}
+
+.gallery-date-pair label {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gallery-date-pair input {
+  min-inline-size: 0;
+  padding-inline: 0.65rem 2.65rem;
+}
+
+.gallery-date-pair input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.gallery-date-pair .archive-calendar {
+  display: contents;
+}
+
+.gallery-date-pair .archive-calendar > button {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  background: transparent;
+  border-color: transparent;
+}
+
+.gallery-date-pair .archive-calendar > button[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
 .gallery-filter-panel {
   display: flex;
   flex-wrap: wrap;

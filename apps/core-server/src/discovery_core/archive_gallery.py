@@ -4,7 +4,7 @@ import json
 import math
 import sqlite3
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -45,6 +45,7 @@ class GalleryWindow:
     audience: Audience | None = field(default=None, compare=False, repr=False)
     policy_key: str = ""
     media_type: GalleryMediaType = "all"
+    prefer_available: bool = field(default=False, compare=False, repr=False)
 
     @property
     def selected_models(self) -> tuple[str, ...]:
@@ -52,8 +53,17 @@ class GalleryWindow:
             return (self.model,)
         return tuple(sorted(set(self.model or ())))
 
-    def resolved(self, day: date) -> GalleryWindow:
-        return replace(self, day=day, model=self.selected_models)
+    def resolved(self, page: Mapping[str, object]) -> GalleryWindow:
+        segment = page["segment"]
+        if segment not in ("all", "morning", "evening"):
+            raise ValueError("Invalid resolved gallery period.")
+        return replace(
+            self,
+            day=date.fromisoformat(str(page["day"])),
+            segment=segment,
+            model=self.selected_models,
+            prefer_available=False,
+        )
 
     def bind_filters(self, db: sqlite3.Connection) -> None:
         audience, model = self.audience, self.selected_models
@@ -152,30 +162,59 @@ class ArchiveGallery:
         with self.archive.connection() as db:
             db.execute("BEGIN")
             day = window.day
-            segments = ("morning", "evening") if window.segment == "all" else (window.segment,)
-            segment_holes = ",".join("?" for _ in segments)
+            segment = window.segment
             if day is None and levels:
-                # Prefer complete coverage for the currently allowed ratings.
+                # Prefer the newest finished day with at least one complete requested
+                # period. A standalone half may open instead of an incomplete union.
                 result = db.execute(
-                    f"""SELECT day FROM feeds WHERE day BETWEEN ? AND ?
-                        AND rating IN ({placeholders}) AND segment IN ({segment_holes})
-                        GROUP BY day ORDER BY COUNT(*) FILTER (WHERE status='complete')=? DESC,
-                        day DESC LIMIT 1""",  # noqa: S608 - placeholders only
+                    f"""SELECT day,
+                        COUNT(*) FILTER (WHERE status='complete' AND segment='morning') AS morning,
+                        COUNT(*) FILTER (WHERE status='complete' AND segment='evening') AS evening
+                        FROM feeds WHERE day BETWEEN ? AND ? AND rating IN ({placeholders})
+                        AND (?='all' OR segment=?) GROUP BY day
+                        ORDER BY (morning=? OR evening=?) DESC, day DESC LIMIT 1""",  # noqa: S608
                     (
                         earliest.isoformat(),
-                        today.isoformat(),
+                        (today - timedelta(days=1)).isoformat(),
                         *levels,
-                        *segments,
-                        len(segments) * len(levels),
+                        segment,
+                        segment,
+                        len(levels),
+                        len(levels),
                     ),
                 ).fetchone()
-                day = date.fromisoformat(result["day"]) if result else None
+                if result is not None:
+                    day = date.fromisoformat(result["day"])
+                    if segment == "all":
+                        morning, evening = (
+                            result["morning"] == len(levels),
+                            result["evening"] == len(levels),
+                        )
+                        if morning != evening:
+                            segment = "morning" if morning else "evening"
+            elif day is not None and window.prefer_available and earliest <= day < today and levels:
+                known = {
+                    period
+                    for (period,) in db.execute(
+                        f"""SELECT segment FROM feeds WHERE day=? AND rating IN ({placeholders})
+                            AND status='complete' GROUP BY segment HAVING COUNT(*)=?""",  # noqa: S608
+                        (day.isoformat(), *levels, len(levels)),
+                    )
+                }
+                if known == {"morning", "evening"}:
+                    segment = "all"
+                elif "evening" in known:
+                    segment = "evening"
+                elif "morning" in known:
+                    segment = "morning"
+            segments = ("morning", "evening") if segment == "all" else (segment,)
+            segment_holes = ",".join("?" for _ in segments)
             day = day or today - timedelta(days=1)
             if not earliest <= day <= today:
                 raise ValueError("Gallery date is out of range.")
             response: dict[str, object] = {
                 "day": day.isoformat(),
-                "segment": window.segment,
+                "segment": segment,
                 "mediaFilter": window.media_type,
                 "model": window.selected_models[0] if len(window.selected_models) == 1 else None,
                 "selectedModels": list(window.selected_models),
@@ -198,7 +237,7 @@ class ArchiveGallery:
                 response["coverage"] = "complete"
             elif known:
                 response["coverage"] = "partial"
-            start, end = visible_window(day, window.segment)
+            start, end = visible_window(day, segment)
             window.bind_filters(db)
             raws = db.execute(
                 f"""SELECT base_model, count(*) AS uses FROM metadata

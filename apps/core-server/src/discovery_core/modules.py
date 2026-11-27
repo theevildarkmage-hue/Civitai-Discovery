@@ -25,6 +25,7 @@ from .community_wire import CommunityError
 from .content_mirror import ContentMirror
 from .content_policy import Audience, ContentShape, Switches
 from .gallery_actions import ActionCommand, GalleryActions, Target
+from .gallery_calendar import gallery_calendar
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
 from .media_availability import MissingArtwork
@@ -350,7 +351,7 @@ class ModuleRegistry:
             window = self._scoped_window(window, viewer)
             ratings = self.settings.read().core.preview_ratings
             overview = gallery.popular(window, ratings, 0, False, metadata_only=True)
-            resolved = window.resolved(date.fromisoformat(str(overview["day"])))
+            resolved = window.resolved(overview)
             ids = gallery.unchecked_tags(resolved, ratings)
             expected = self._approval(self.packages[app])
 
@@ -877,6 +878,26 @@ class ModuleRegistry:
             raise ModuleUnavailable("App gallery is unavailable.")
         return self.archive_gallery, any(block.media for block in blocks)
 
+    def calendar(
+        self, app: str, month: date, viewer: SessionState, *, fresh: Callable[[], SessionState]
+    ) -> dict[str, object]:
+        with self.lock:
+            gallery, _ = self._gallery_for(app)
+            levels = self.settings.read().core.preview_ratings
+            approval = self._approval(self.packages[app])
+        result = gallery_calendar(gallery.archive, month, levels)
+        with self.lock:
+            live = fresh()
+            if (
+                not live.authenticated
+                or live.owner_id != viewer.owner_id
+                or not self._enabled(app)
+                or self._approval(self.packages[app]) != approval
+                or self.settings.read().core.preview_ratings != levels
+            ):
+                raise ModuleUnavailable("Saved-day coverage is unavailable.")
+        return result
+
     def _personal_for(self, app: str, view: PersonalView | None) -> SocialSnapshots:
         self._gallery_for(app)
         package = self.packages[app]
@@ -944,7 +965,7 @@ class ModuleRegistry:
                 self._approval(self.packages[app]),
                 owner,
                 snap.generation,
-                window.resolved(date.fromisoformat(str(resolved["day"]))),
+                window.resolved(resolved),
                 tuple(ratings),
             )
 
@@ -1017,7 +1038,7 @@ class ModuleRegistry:
                     self._approval(self.packages[app]),
                     viewer.owner_id,
                     snap.generation,
-                    window.resolved(date.fromisoformat(str(result["day"]))),
+                    window.resolved(result),
                     tuple(ratings),
                 )
                 try:

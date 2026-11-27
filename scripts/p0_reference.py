@@ -109,6 +109,7 @@ def capture(
     *,
     include_fingerprint: bool = False,
     include_reacted_history: bool = False,
+    include_calendar: bool = False,
 ) -> None:
     if source.resolve() != (Path.cwd() / "artifacts/p0/reference/source").resolve():
         raise ValueError("Run from repository root using the isolated reference export")
@@ -119,6 +120,35 @@ def capture(
     os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     harness = importlib.import_module("community_harness")
     fixtures = importlib.import_module("v2_visual_baseline")
+    calendar: list[dict[str, object]] | None = None
+    if include_calendar:
+        # The two written halves and the partial evening mirror the v4 browser replay.
+        with tempfile.TemporaryDirectory(prefix="discovery-v3-calendar-") as scratch:
+            previous = os.environ.get("CIVITAI_HISTORY_DATA_DIR")
+            os.environ["CIVITAI_HISTORY_DATA_DIR"] = scratch
+            sys.path.insert(0, str(source))
+            try:
+                history = importlib.import_module("discovery.history")
+                archive = history.HistoryArchive(Path(scratch) / "history", "Soft")
+                with archive.connect() as db:
+                    db.executemany(
+                        "INSERT INTO days(day,complete) VALUES(?,?)",
+                        [
+                            (f"{day}#{period}", int(day != "2024-10-28" or period == "evening"))
+                            for day in ("2024-10-12", "2024-10-28", "2024-11-03")
+                            for period in ("morning", "evening")
+                        ],
+                    )
+                calendar = archive.calendar_days()
+            finally:
+                sys.path.remove(str(source))
+                if previous is None:
+                    os.environ.pop("CIVITAI_HISTORY_DATA_DIR", None)
+                else:
+                    os.environ["CIVITAI_HISTORY_DATA_DIR"] = previous
+        (output / "calendar-coverage.json").write_text(
+            json.dumps(calendar, indent=2), encoding="utf-8"
+        )
     profile = (
         profile_fingerprint(source, reacted_history=include_reacted_history)
         if include_fingerprint or include_reacted_history
@@ -168,6 +198,11 @@ def capture(
                 expect(page.locator("#welcomeConnect")).to_be_visible()
                 page.screenshot(path=output / f"welcome-{width}.png")
                 fixtures.install_fixture(page, server.base)
+                if calendar is not None:
+                    page.route(
+                        f"{server.base}/api/history/calendar",
+                        lambda route: route.fulfill(json={"days": calendar}),
+                    )
                 if profile is not None:
                     page.route(
                         f"{server.base}/api/discovery/summary",
@@ -175,6 +210,10 @@ def capture(
                     )
                 page.reload(wait_until="domcontentloaded")
                 expect(page.locator(".creator-card .image-button img[src]").first).to_be_visible()
+                if include_calendar:
+                    notice = page.get_by_role("button", name="Dismiss this notice", exact=True)
+                    if notice.is_visible():
+                        notice.click()
                 for tab, scene in TABS.items():
                     page.locator(f"#{tab}").click()
                     expect(page.locator(f"#{tab}")).to_have_attribute("aria-pressed", "true")
@@ -185,6 +224,26 @@ def capture(
                         page.keyboard.press("Escape")
                         expect(page.locator("#filterPanel")).to_be_hidden()
                     page.screenshot(path=output / f"{scene}-{width}.png")
+                    if scene == "gallery" and include_calendar:
+                        page.locator("#calendarToggle").click()
+                        calendar_panel = page.locator("#calendarPanel")
+                        expect(calendar_panel).to_have_attribute("aria-busy", "false")
+                        calendar_panel.get_by_role("button", name="Latest saved").click()
+                        expect(page.locator("#calendarToggle")).to_contain_text("Nov 3")
+                        page.locator("#calendarToggle").click()
+                        expect(calendar_panel.locator('[data-date="2024-11-03"]')).to_have_class(
+                            re.compile(r"\bsaved\b")
+                        )
+                        calendar_panel.get_by_role("button", name="Previous month").click()
+                        expect(calendar_panel.locator('[data-date="2024-10-12"]')).to_have_class(
+                            re.compile(r"\bsaved\b")
+                        )
+                        expect(calendar_panel.locator('[data-date="2024-10-28"]')).to_have_class(
+                            re.compile(r"\bpartial\b")
+                        )
+                        page.screenshot(path=output / f"calendar-{width}.png")
+                        page.keyboard.press("Escape")
+                        expect(calendar_panel).to_be_hidden()
                     if scene == "profile" and include_fingerprint:
                         fingerprint = page.locator("#creativeFingerprint")
                         expect(fingerprint).to_contain_text("Built from 15 images")
@@ -248,6 +307,7 @@ if __name__ == "__main__":
     profile_modes = parser.add_mutually_exclusive_group()
     profile_modes.add_argument("--profile-fingerprint", action="store_true")
     profile_modes.add_argument("--profile-reacted-tags", action="store_true")
+    profile_modes.add_argument("--gallery-calendar", action="store_true")
     args = parser.parse_args()
     inventory(args.source.resolve(), args.output.resolve())
     capture(
@@ -255,4 +315,5 @@ if __name__ == "__main__":
         args.output.resolve(),
         include_fingerprint=args.profile_fingerprint,
         include_reacted_history=args.profile_reacted_tags,
+        include_calendar=args.gallery_calendar,
     )

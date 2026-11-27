@@ -99,6 +99,15 @@ def test_runtime_video_is_created_by_shared_sdk_only() -> None:
     ]
 
 
+def test_archive_calendar_is_brokered_by_core_and_drawn_by_sdk() -> None:
+    shell = (ROOT / "apps/web-shell/src/gallery.ts").read_text(encoding="utf-8")
+    path = "packages/sdk/src/archive-calendar.ts"
+    shared = (ROOT / path).read_text(encoding="utf-8")
+    assert "archiveCalendar(" in shell and shell.count("/api/app-gallery-calendar") == 1
+    assert "api/" not in shared and examine(path, shared, []) == []
+    assert "archive-calendar-grid" not in shell
+
+
 def test_every_requirement_has_exactly_one_primary_layer() -> None:
     boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
     approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)

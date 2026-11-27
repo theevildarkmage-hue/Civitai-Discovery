@@ -17,6 +17,13 @@ import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-foll
 import { artworkAppearanceMenu } from "../../../packages/sdk/src/artwork-appearance";
 import { holdArtworkLayout } from "../../../packages/sdk/src/artwork-layout";
 import {
+  archiveCalendar,
+  coveredPeriod,
+  latestChicagoDay,
+  type ArchiveSegment,
+  type CalendarData,
+} from "../../../packages/sdk/src/archive-calendar";
+import {
   viewingPreference,
   watchSeen,
 } from "../../../packages/sdk/src/viewing-observer";
@@ -26,6 +33,7 @@ import {
   readCardDecorations,
 } from "./card-decorations";
 import { cardMenu } from "./card-menu";
+import { readGallerySelection, saveGallerySelection } from "./gallery-session";
 
 export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
@@ -67,7 +75,7 @@ const viewLabels: Record<View, string> = {
   emerging: "Emerging",
 };
 
-type Segment = "all" | "morning" | "evening";
+type Segment = ArchiveSegment;
 
 export type GalleryWindow = {
   day: string;
@@ -139,7 +147,7 @@ export function renderGallery(
   request: <T>(
     path: string,
     body?: unknown,
-    options?: { keepalive: boolean },
+    options?: { keepalive?: boolean; signal?: AbortSignal },
   ) => Promise<T>,
   social: boolean,
   decorations: boolean,
@@ -191,6 +199,7 @@ export function renderGallery(
   const date = element("input");
   date.type = "date";
   date.min = "2000-01-01";
+  date.max = latestChicagoDay();
   const dateLabel = element("label", "Archive date");
   dateLabel.append(date);
   const segment = element("select");
@@ -205,6 +214,39 @@ export function renderGallery(
   }
   const segmentLabel = element("label", "Chicago time");
   segmentLabel.append(segment);
+  const calendar = archiveCalendar(
+    () => ({ day: date.value, segment: segment.value as Segment }),
+    (selected, exact) => {
+      date.value = selected.day;
+      segment.value = selected.segment;
+      calendar.update();
+      void load(
+        selected.day,
+        selected.segment,
+        0,
+        undefined,
+        undefined,
+        undefined,
+        !exact,
+      );
+    },
+    monthCoverage,
+  );
+  const datePair = element("div");
+  datePair.className = "gallery-date-pair";
+  datePair.append(dateLabel, calendar.root);
+  date.addEventListener("input", calendar.update);
+  date.addEventListener("focus", () => {
+    date.max = latestChicagoDay();
+  });
+  function monthCoverage(month: string, signal: AbortSignal) {
+    const params = new URLSearchParams({ app_id: app, month });
+    return request<CalendarData>(
+      `/api/app-gallery-calendar?${params}`,
+      undefined,
+      { signal },
+    );
+  }
   const submit = element("button", "Show artists");
   submit.type = "submit";
   const modelChoice = element("select");
@@ -236,7 +278,7 @@ export function renderGallery(
     filterToggle.setAttribute("aria-expanded", String(modelPanelOpen));
   });
   filterToggle.setAttribute("aria-expanded", "false");
-  controls.append(dateLabel, segmentLabel, filterToggle, submit, filterPanel);
+  controls.append(datePair, segmentLabel, filterToggle, submit, filterPanel);
 
   function currentModels(): string[] {
     return [...modelChoice.selectedOptions]
@@ -310,6 +352,7 @@ export function renderGallery(
   let recommendationPoll: number | undefined;
   let tagPoll: number | undefined;
   let activeWindow: GalleryWindow | undefined;
+  let restoringSelection: AbortController | undefined;
   const personalEndpoint = `/api/app-gallery-personal?app_id=${encodeURIComponent(app)}`;
 
   function openView(): View {
@@ -438,6 +481,7 @@ export function renderGallery(
 
   const refreshForPolicy = () => {
     if (section.isConnected && !section.closest("[hidden]")) {
+      calendar.clearCoverage();
       const last = painted && { ...painted, scroll: window.scrollY };
       void load(
         last?.window.day ?? date.value,
@@ -453,6 +497,8 @@ export function renderGallery(
   const policyLifecycle = new MutationObserver(() => {
     if (!section.isConnected) {
       window.removeEventListener("discovery-content-change", refreshForPolicy);
+      calendar.dispose();
+      restoringSelection?.abort();
       stopSeen?.();
       releaseLayout?.();
       releaseLayout = undefined;
@@ -547,7 +593,9 @@ export function renderGallery(
     snapshot?: string,
     selectedModels: string[] = currentModels(),
     restore?: GalleryPosition,
+    preferAvailable = false,
   ) {
+    restoringSelection?.abort();
     const view = openView();
     const previousWindow = activeWindow;
     window.clearTimeout(poll);
@@ -582,6 +630,7 @@ export function renderGallery(
       offset: String(offset),
     });
     if (day) params.set("day", day);
+    if (preferAvailable) params.set("prefer_available", "true");
     if (mediaChoice.value() !== "all")
       params.set("media_filter", mediaChoice.value());
     selectedModels.forEach((model) => params.append("model", model));
@@ -605,7 +654,16 @@ export function renderGallery(
       updateModels(data.selectedModels, data.models);
       activeWindow = selected;
       date.value = data.day;
+      date.max = latestChicagoDay();
       segment.value = data.segment;
+      calendar.update();
+      if (data.coverage === "complete")
+        saveGallerySelection(app, {
+          day: data.day,
+          segment: data.segment,
+          view,
+          models: data.selectedModels,
+        });
       if (data.personal) {
         displayedSignals = data.personal.generation;
         updatePersonal(data.personal);
@@ -847,10 +905,10 @@ export function renderGallery(
     event.preventDefault();
     void load(date.value, segment.value, 0);
   });
-  // Append the block before dispatching the initial read.
-  queueMicrotask(() => {
+  async function initialRead(): Promise<void> {
+    if (!section.isConnected || generation) return;
     if (resume && resume.window.mediaFilter === mediaChoice.value())
-      void load(
+      return load(
         resume.window.day,
         resume.window.segment,
         resume.offset,
@@ -858,8 +916,36 @@ export function renderGallery(
         resume.window.selectedModels,
         resume,
       );
-    else void load("", "all", 0);
-  });
+    const saved = readGallerySelection(app);
+    if (!saved) return load("", "all", 0);
+    const controller = new AbortController();
+    restoringSelection = controller;
+    status.textContent = "Checking your last saved gallery window.";
+    const supported =
+      saved.view === "popular" || views.some((view) => view === saved.view);
+    let covered: Segment | undefined;
+    try {
+      const data = await monthCoverage(
+        saved.day.slice(0, 7),
+        controller.signal,
+      );
+      covered = coveredPeriod(
+        data.days.find((entry) => entry.day === saved.day),
+        saved.segment,
+      );
+    } catch {
+      // Fall back to the core's current choice if the saved window can't be confirmed.
+    } finally {
+      if (restoringSelection === controller) restoringSelection = undefined;
+    }
+    if (controller.signal.aborted || !section.isConnected) return;
+    if (supported) viewChoice.value = saved.view;
+    return covered
+      ? load(saved.day, covered, 0, undefined, saved.models)
+      : load("", "all", 0);
+  }
+  // Append the block before dispatching the initial read.
+  queueMicrotask(() => void initialRead());
   mediaChoice.select.addEventListener("change", () => {
     try {
       localStorage.setItem(mediaPreferenceKey, mediaChoice.value());

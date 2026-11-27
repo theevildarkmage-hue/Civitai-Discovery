@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 36 |
-| Partial | 44 |
+| Passed | 37 |
+| Partial | 43 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 1 |
@@ -107,7 +107,7 @@ The next browser batch stopped a held profile activity import at its second page
 
 My Profile and Settings now use the same account content summary and refresh control. The responsive browser opened the fixed management page through an isolated interceptor, distinguished a never-read mirror from a confirmed empty result and refreshed both changed counts and a Daily Gallery that was already open. When the provider timed out, the view kept its saved exclusions and showed that the refresh failed. Another fixture owner did not see the prior owner's counts. Captures are under `artifacts/foundation/profile-content`.
 
-My Profile now shows exact saved reaction records with an accessible legend, a separate recent sample, four owner metrics, creator links and cached follower data. The UI distinguishes stale activity from a verified zero-reaction result that still has follows. Dark desktop and light tablet screenshots under `artifacts/foundation/profile-dashboard` cover those states. The chart is based on reaction records rather than artwork count. Dislike-only creators count as activity and do not become positive recommendations. Full historical tag coverage remains open.
+My Profile now shows exact saved reaction records with an accessible legend, a separate recent sample, four owner metrics, creator links and cached follower data. The UI distinguishes stale activity from a verified zero-reaction result that still has follows. Dark desktop and light tablet screenshots under `artifacts/foundation/profile-dashboard` cover those states. The chart is based on reaction records rather than artwork count. Dislike-only creators count as activity and do not become positive recommendations. The historical tag follow-up is recorded below.
 
 The creative fingerprint now saves normalized public upload history in core and resumes at its committed cursor. The built app replay used the pinned v3 fixture's 15 uploads and 100-work comparison sample. It matched the 6.7× tag signal and both model shares and fetched only one page when two new uploads arrived. A real browser reload over a new profile-service instance displayed the saved partial report without another provider read. The fixed public model-label request does not carry the Civitai grant. A missing label leaves the model version visible. Confirmed follow changes update both metrics immediately and survive an overlapping import. See `artifacts/foundation/profile-fingerprint` and ADR-0020.
 
@@ -115,6 +115,8 @@ My Profile's reacted tag summary now matches the pinned v3 205-work corpus. Five
 
 My Profile and Settings share archive capture fields. The built browser changed the Chicago time and independent coverage, disabled automatic capture, ran an explicit collection, observed a provider retry and opened its local Diagnostics report. The retry succeeded while the unrelated queued period stayed untouched. The configured spread, defaults and DST boundaries are verified separately. Desktop and tablet captures are in `artifacts/foundation/profile-capture`.
 
+Daily Gallery now renders the SDK calendar in the existing date field and reads only core receipts on open, month change and focus. The built desktop, tablet and phone repeat the pinned v3 coverage matrix. They demonstrate the latest finished Chicago day, latest saved period, exact half selection, an out-of-order month response, authorization failures, preserved outage markers and covered tab restoration without provider reads. The comparison captures under `artifacts/foundation/gallery-calendar` use identical dates and coverage but different synthetic background artwork. D01 remains partial until the startup/reload comparison has also been exercised on migrated D16 data.
+
 ## Continuation point
 
-Continue D01 and D02 using pinned `app.js`, `static/ui/calendar.js` and `archive_calendar.py`. Add a coverage-aware calendar through the SDK using indexed core dates, restore a valid selected window, and compare fresh, covered, partial and missing starts. Build the D04 collection and rebuild workflow on top without dropping the last served archive. Keep D07 normalization/backfill and D16 migration tracked separately. Hosted Supabase remains deferred.
+Continue D04 using pinned `app.js` setup/build state, `discovery/history.py` estimate and rebuild handling, plus the pinned half-day, full-day and recovery replays. Add precise range and rating selection, owner-confirmed rebuild, checkpointed Stop/resume and read-only estimate/progress without dropping the last served archive. Continue D07 normalization/backfill and D16 read-only migration separately. Replay D01 against the migrated archive. Hosted Supabase remains deferred.

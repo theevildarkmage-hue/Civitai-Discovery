@@ -21,7 +21,7 @@ from .account_avatar import AccountAvatar
 from .action_transport import ActionWire
 from .app_catalog import AppCatalog
 from .app_packages import PackageAction, PackageManager
-from .archive import LEVELS
+from .archive import LEVELS, ArchiveError
 from .archive_gallery import MAX_OFFSET, ArchiveGallery, GalleryMediaType, GalleryWindow, Segment
 from .artist_hiding import ArtistGrantRequired, ArtistHiding
 from .artwork_collections import ArtworkCollections, CollectionGrantRequired, CollectionSelection
@@ -80,6 +80,7 @@ PRIVATE_ROUTES = (
     "/api/apps",
     "/api/app-screen",
     "/api/app-gallery",
+    "/api/app-gallery-calendar",
     "/api/app-gallery-artwork",
     "/api/app-gallery-creator",
     "/api/app-gallery-decorations",
@@ -433,6 +434,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
         view: PersonalView | None = None,
         generation: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
+        prefer_available: bool = False,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -440,7 +442,13 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         try:
             return registry.gallery(
                 app_id,
-                GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
+                GalleryWindow(
+                    day,
+                    segment,
+                    tuple(model or ()),
+                    media_type=media_filter,
+                    prefer_available=prefer_available and offset == 0 and generation is None,
+                ),
                 offset,
                 view,
                 request.state.discovery_viewer,
@@ -454,6 +462,33 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             ) from None
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid gallery window.") from None
+
+    @app.get("/api/app-gallery-calendar")
+    def gallery_coverages(
+        request: Request,
+        app_id: Annotated[str, Query(max_length=40)],
+        month: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
+    ) -> dict[str, object]:
+        registry = services.modules
+        if registry is None:
+            raise HTTPException(status_code=404, detail="App gallery is unavailable.")
+        try:
+            return registry.calendar(
+                app_id,
+                date.fromisoformat(month + "-01"),
+                request.state.discovery_viewer,
+                fresh=lambda: validated_session(request),
+            )
+        except ModuleUnavailable:
+            raise HTTPException(status_code=404, detail="App gallery is unavailable.") from None
+        except ValueError:
+            raise HTTPException(
+                status_code=422, detail="Choose an available calendar month."
+            ) from None
+        except ArchiveError, sqlite3.Error, OSError:
+            raise HTTPException(
+                status_code=503, detail="Saved-day coverage is unavailable."
+            ) from None
 
     @app.get("/api/app-gallery-personal")
     def personal_gallery_status(request: Request, app_id: str) -> dict[str, object]:
