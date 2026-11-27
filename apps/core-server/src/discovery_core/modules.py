@@ -589,6 +589,8 @@ class ModuleRegistry:
         action: str = "",
         creator: int | None = None,
         desired: bool | None = None,
+        *,
+        fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
         with self.lock:
             owner, social, features, write = self._profile_for(app, viewer)
@@ -629,16 +631,16 @@ class ModuleRegistry:
                 )
                 features.begin(owner, scope, ratings, omitted, current)
 
-            def is_visible(ident: int, name: str) -> bool:
-                current, _ = self._audience(viewer)
+            def is_visible(ident: int, name: str, checked: SessionState = viewer) -> bool:
+                current, _ = self._audience(checked)
                 return current is None or current.allows(0, ident, name, skip_tags=True)
 
-            summary = profile_summary(snap)
-            for key in ("worthFollowing", "topCreators"):
-                rows = summary.get(key)
-                if isinstance(rows, list):
-                    summary[key] = [row for row in rows if is_visible(row["id"], row["name"])]
-            if action != "follow":
+            if action not in {"follow", "follow-status"}:
+                summary = profile_summary(snap)
+                for key in ("worthFollowing", "topCreators"):
+                    rows = summary.get(key)
+                    if isinstance(rows, list):
+                        summary[key] = [row for row in rows if is_visible(row["id"], row["name"])]
                 return {
                     **summary,
                     "personal": personal,
@@ -646,7 +648,13 @@ class ModuleRegistry:
                     "canFollow": write,
                 }
             actions = self.actions
-            if actions is None or not write or snap is None or creator is None or desired is None:
+            if (
+                actions is None
+                or not write
+                or snap is None
+                or creator is None
+                or (action == "follow" and desired is None)
+            ):
                 raise ModuleUnavailable("Follow action is unavailable.")
             name = snap.creator_names.get(creator)
             if (
@@ -659,20 +667,36 @@ class ModuleRegistry:
 
         def still_allowed() -> bool:
             with self.lock:
+                checked = fresh()
+                try:
+                    checked_owner, _, _, checked_write = self._profile_for(app, checked)
+                except ModuleUnavailable:
+                    return False
                 current, state = social.read(owner)
                 return (
-                    approved()
+                    checked_owner == owner
+                    and checked_write
+                    and self._approval(self.packages[app]) == approval
                     and state["generation"] == personal["generation"]
                     and bool(
                         current
                         and current.reaction_counts.get(creator, 0) >= WORTH_FOLLOWING
-                        and is_visible(creator, name)
+                        and current.creator_names.get(creator) == name
+                        and is_visible(creator, name, checked)
                     )
                 )
 
-        return actions.apply(
-            owner, Target(0, creator), ActionCommand(kind="follow", desired=desired), still_allowed
+        target = Target(0, creator)
+        result = (
+            actions.status(owner, target, still_allowed)
+            if desired is None
+            else actions.apply(
+                owner, target, ActionCommand(kind="follow", desired=desired), still_allowed
+            )
         )
+        if not still_allowed():
+            raise ModuleUnavailable("Follow action is unavailable.")
+        return result
 
     def _gallery_for(self, app: str) -> tuple[ArchiveGallery, bool]:
         if not self._enabled(app) or self.archive_gallery is None:
@@ -876,10 +900,24 @@ class ModuleRegistry:
         *,
         fresh: Callable[[], SessionState],
         confirm_totals: bool = False,
+        follow_control: bool = False,
     ) -> dict[str, object]:
         owner, actions = viewer.owner_id, self.actions
         if not viewer.authenticated or not viewer.social_write or owner is None or actions is None:
             raise ModuleUnavailable("Account actions are unavailable.")
+        if follow_control and (
+            confirm_totals or (command is not None and command.kind != "follow")
+        ):
+            raise ModuleUnavailable("Follow controls are unavailable.")
+
+        def scoped_target(ident: int, creator: int | None, may_follow: bool = True) -> Target:
+            if not follow_control:
+                return Target(ident, creator, follow_allowed=may_follow)
+            if not may_follow or creator is None or creator == owner:
+                raise ModuleUnavailable("Follow controls are unavailable.")
+            # The caller's exact artwork is still revalidated. The provider
+            # read is following-only and cannot expose its reactions.
+            return Target(0, creator)
 
         def target(current: SessionState) -> Target:
             if not current.authenticated or not current.social_write or current.owner_id != owner:
@@ -888,14 +926,18 @@ class ModuleRegistry:
                 try:
                     scope = self._community_scope(app, current)
                     package = self.packages[app]
-                    if "artwork.reactions.write" not in package.permissions or not any(
-                        block.kind == "community" and block.reaction_writes
+                    permission = (
+                        "artwork.follow.write" if follow_control else "artwork.reactions.write"
+                    )
+                    if permission not in package.permissions or not any(
+                        block.kind == "community"
+                        and (block.follow_writes if follow_control else block.reaction_writes)
                         for block in package.screen
                     ):
                         raise ModuleUnavailable("Account actions are unavailable.")
                     assert self.community is not None
                     card = self.community.card_action_target(scope, artwork)
-                    return Target(card.id, card.creator, follow_allowed=False)
+                    return scoped_target(card.id, card.creator, may_follow=follow_control)
                 except CommunityError:
                     raise ModuleUnavailable("Account actions are unavailable.") from None
             if window is None:
@@ -920,7 +962,7 @@ class ModuleRegistry:
                 )
                 if historical is None:
                     raise ModuleUnavailable("Account actions are unavailable.")
-                return Target(historical["id"], historical["creator"])
+                return scoped_target(historical["id"], historical["creator"])
             gallery, _ = self._gallery_for(app)
             package = self.packages[app]
             if "gallery.actions" not in package.permissions or not any(
@@ -934,7 +976,7 @@ class ModuleRegistry:
             )
             if row is None:
                 raise ModuleUnavailable("Account actions are unavailable.")
-            return Target(*row)
+            return scoped_target(*row)
 
         with self.lock:
             located = target(viewer)
@@ -1184,15 +1226,31 @@ class ModuleRegistry:
         window: CardDecorationView,
         artworks: tuple[int, ...],
         viewer: SessionState,
+        fresh: Callable[[], SessionState],
     ) -> tuple[dict[int, dict[str, object]], Callable[[SessionState], bool]]:
         owner, service = viewer.owner_id, self.card_metadata
         if not viewer.authenticated or owner is None or service is None:
             raise ModuleUnavailable("Card metadata is unavailable.")
         with self.lock:
             scope = self._gallery_decorations_scope(app, window, artworks, viewer)
+            package = self.packages[app]
+            follow_enabled = viewer.social_write and (
+                (
+                    "artwork.follow.read" in package.permissions
+                    and any(
+                        block.kind == "community" and block.follow_state for block in package.screen
+                    )
+                )
+                if window == "community"
+                else scope[2]
+            )
 
         def allowed(current: SessionState) -> bool:
-            if not current.authenticated or current.owner_id != owner:
+            if (
+                not current.authenticated
+                or current.owner_id != owner
+                or (follow_enabled and not current.social_write)
+            ):
                 return False
             with self.lock:
                 try:
@@ -1201,7 +1259,23 @@ class ModuleRegistry:
                     return False
 
         targets, media, reactions, _ = scope
-        rows = service.read(owner, targets, reactions, media, lambda: allowed(viewer))
+
+        def current_allowed() -> bool:
+            return allowed(fresh())
+
+        rows = service.read(owner, targets, reactions, media, current_allowed)
+        if follow_enabled and self.actions is not None:
+            followed = self.actions.follow_projection(
+                owner,
+                frozenset(creator for _, _, creator in targets if creator is not None),
+                current_allowed,
+            )
+            for ident, _, creator in targets:
+                if creator is not None and creator in followed:
+                    rows.setdefault(ident, {})["follow"] = {
+                        "creator": creator,
+                        "following": followed[creator],
+                    }
         return rows, allowed
 
     def gallery_creator_avatar(
@@ -1441,6 +1515,14 @@ class ModuleRegistry:
                 if block.kind == "community":
                     rendered["reaction_writes"] = (
                         block.reaction_writes
+                        and self.actions is not None
+                        and viewer is not None
+                        and viewer.authenticated
+                        and viewer.social_write
+                        and viewer.cloud == "online"
+                    )
+                    rendered["follow_writes"] = (
+                        block.follow_writes
                         and self.actions is not None
                         and viewer is not None
                         and viewer.authenticated

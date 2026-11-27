@@ -12,6 +12,17 @@ from .social_gateway import REACTIONS, SocialError, SocialGateway, following
 
 
 class ActionWire(SocialGateway):
+    def followed_creators(
+        self,
+        owner: int,
+        allowed: Callable[[], bool],
+    ) -> frozenset[int]:
+        return following(
+            self._read(
+                "user.getFollowingUsers", None, owner, Event(), time.monotonic() + 4, allowed
+            )
+        )
+
     def action_totals(
         self,
         owner: int,

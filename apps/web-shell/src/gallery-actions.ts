@@ -37,6 +37,21 @@ export function reactToArtwork(
   );
 }
 
+export function followArtworkCreator(
+  app: string,
+  artwork: number,
+  window: GalleryWindow | "community" | undefined,
+  request: Request,
+  desired?: boolean,
+): Promise<AccountActionState> {
+  const params = target(app, artwork, window);
+  params.set("follow_control", "true");
+  return request<AccountActionState>(
+    `/api/app-gallery-actions?${params}`,
+    desired === undefined ? undefined : { kind: "follow", desired },
+  );
+}
+
 export function accountActions(
   parent: HTMLElement,
   app: string,

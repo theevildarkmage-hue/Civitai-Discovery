@@ -57,6 +57,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_text())
     account_reactions = ActionProvider(creator=21, artwork=100)
     account_reactions.reactions.add("Heart")
+    action_clock = [1.0]
     avatars: list[str] = []
     decorated: list[tuple[str, ...]] = []
     reaction_batches: list[tuple[int, ...]] = []
@@ -270,7 +271,9 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     )
     features = Community(wire, CommunityArtwork(lambda: (OWNER, PROVIDER), transport))
     mirror = ContentMirror(tmp_path, SocialGateway(lambda: (OWNER, PROVIDER), transport))
-    decoration = CardMetadata(mirror.gateway, FollowerCounts(tmp_path / "followers.sqlite"))
+    decoration = CardMetadata(
+        mirror.gateway, FollowerCounts(tmp_path / "followers.sqlite"), lambda: action_clock[0]
+    )
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as bundle:
         bundle.writestr("app.json", Path("modules/community/app.json").read_bytes())
@@ -286,7 +289,8 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             actions=GalleryActions(
                 ActionWire(
                     lambda: (OWNER, credentials()[1]), httpx.MockTransport(account_reactions)
-                )
+                ),
+                lambda: action_clock[0],
             ),
             content=mirror,
             card_metadata=decoration,
@@ -359,18 +363,29 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         reaction_route = (
             f"{app.url}/api/app-gallery-actions?app_id=community&community=true&artwork=100"
         )
+        follow_route = reaction_route + "&follow_control=true"
+        primary_follow = rendered.get_by_role("button", name="Follow Aster", exact=True)
+        expect(primary_follow).to_have_attribute("aria-pressed", "false")
+        initial_actions = list(account_reactions.calls)
+        assert initial_actions == ["user.getFollowingUsers"]
         refused = page.request.put(
             reaction_route,
             headers={"Origin": app.url},
             data={"kind": "follow", "desired": True},
         )
-        assert refused.status == 409 and not account_reactions.calls
+        assert refused.status == 409 and account_reactions.calls == initial_actions
+        wrong_scope = page.request.put(
+            follow_route,
+            headers={"Origin": app.url},
+            data={"kind": "reaction", "reaction": "Heart", "desired": False},
+        )
+        assert wrong_scope.status == 404 and account_reactions.calls == initial_actions
         rendered.get_by_role("button", name="Hearts: 18, reacted", exact=True).click()
         expect(rendered.get_by_role("button", name="Hearts: 22", exact=True)).to_have_attribute(
             "aria-pressed", "false"
         )
         assert account_reactions.writes == ["reaction.toggle"]
-        assert account_reactions.calls == [
+        assert account_reactions.calls[len(initial_actions) :] == [
             "reaction.getMyImageReactions",
             "reaction.toggle",
             "reaction.getMyImageReactions",
@@ -389,6 +404,46 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                 rendered.get_by_role("button", name="Hearts: 22, reacted", exact=True)
             ).to_have_attribute("aria-pressed", "true")
             assert account_reactions.writes == ["reaction.toggle"] * 2
+        before_follow = len(account_reactions.calls)
+        primary_follow.click()
+        expect(rendered.get_by_role("button", name="Unfollow Aster", exact=True)).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        assert account_reactions.calls[before_follow:] == [
+            "user.getFollowingUsers",
+            "user.toggleFollow",
+            "user.getFollowingUsers",
+        ]
+        assert (
+            rendered.evaluate("""(card) => {
+            const at = (select) => card.querySelector(select).getBoundingClientRect();
+            return at('.artist-identity').top - at('.artist-kind').bottom;
+        }""")
+            >= 6
+        )
+        page.screenshot(path=artifact / f"confirmed-follow-{width}.png")
+        if width == 768:
+            action_clock[0] += 61
+            account_reactions.following_unavailable = True
+            mutations = list(account_reactions.writes)
+            with page.expect_response(
+                lambda response: "/api/app-gallery-decorations?" in response.url
+            ) as response:
+                page.get_by_role("button", name="Refresh recommendations").click()
+            assert response.value.ok
+            assert "follow" not in response.value.json()["cards"]["100"]
+            expect(rendered.get_by_text("777 followers", exact=True)).to_be_visible()
+            expect(rendered.get_by_label("Hearts: 18, reacted", exact=True)).to_be_visible()
+            expect(rendered.locator(".artist-follow")).to_be_hidden()
+            assert account_reactions.calls[-1] == "user.getFollowingUsers"
+            assert account_reactions.writes == mutations
+            page.screenshot(path=artifact / "follow-state-unavailable-768.png")
+            action_clock[0] += 61
+            account_reactions.following_unavailable = False
+            page.get_by_role("button", name="Refresh recommendations").click()
+            expect(
+                rendered.get_by_role("button", name="Unfollow Aster", exact=True)
+            ).to_be_visible()
         other = page.locator(
             ".artist-card", has=page.get_by_role("button", name="Open artwork by Juniper")
         )
@@ -448,6 +503,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         expect(second).to_be_visible()
         before_old_reaction = list(account_reactions.calls)
         assert page.request.get(reaction_route).status == 404
+        assert page.request.get(follow_route).status == 404
         assert account_reactions.calls == before_old_reaction
         retired_video = page.request.get(
             f"{app.url}/api/app-media?app_id=community&community=true&artwork=103&poster=true"

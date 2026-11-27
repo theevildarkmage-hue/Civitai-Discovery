@@ -110,7 +110,9 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
             services.recovery,
             lambda _: [],
             ArchiveGallery(archive),
-            actions=GalleryActions(ActionWire(credentials, httpx.MockTransport(actions))),
+            actions=GalleryActions(
+                ActionWire(credentials, httpx.MockTransport(actions)), lambda: now[0]
+            ),
             collections=ArtworkCollections(lambda *_: read_credentials(), wire),
             card_metadata=CardMetadata(
                 SocialGateway(read_credentials, wire),
@@ -170,6 +172,9 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         assert account_bounds["y"] >= menu_bounds["y"] + menu_bounds["height"]
         expect(card.locator(".reaction-active")).to_have_attribute(
             "aria-label", "Hearts: 16, reacted"
+        )
+        expect(card.get_by_role("button", name="Follow DailyTotal", exact=True)).to_have_attribute(
+            "aria-pressed", "false"
         )
         avatar = card.locator(".artist-initial img")
         expect(avatar).to_have_attribute("src", re.compile(r"^/api/app-gallery-avatar\?"))
@@ -254,6 +259,40 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         expect(card.get_by_text("1,234 followers (cached)", exact=True)).to_be_visible()
         assert sum(method == "user.getCreator" for method, _ in batches) == attempted
         assert actions.writes == ["reaction.toggle"] * 3
+        follow_read = re.compile(r"/api/app-gallery-decorations\?.*artwork=1$")
+        held_follow: list[Route] = []
+        page.route(follow_read, lambda route: held_follow.append(route))
+        with page.expect_request(follow_read):
+            card.get_by_role("button", name="Browse older artwork").click()
+        expect(card.get_by_text("2 of 2", exact=False)).to_be_visible()
+        assert len(held_follow) == 1
+        old_follow = held_follow.pop()
+        before_follow = old_follow.fetch()
+        card.get_by_role("button", name="Follow DailyTotal", exact=True).click()
+        following = card.get_by_role("button", name="Unfollow DailyTotal", exact=True)
+        expect(following).to_have_attribute("aria-pressed", "true")
+        old_follow.fulfill(response=before_follow)
+        expect(following).to_have_attribute("aria-pressed", "true")
+        page.unroute(follow_read)
+        page.screenshot(path=shots / f"confirmed-follow-{width}.png")
+        actions.interrupt = True
+        following.click()
+        check_follow = card.get_by_role("button", name="Check follow status for DailyTotal")
+        expect(check_follow).to_be_visible()
+        assert actions.writes == ["reaction.toggle"] * 3 + ["user.toggleFollow"] * 2
+        actions.interrupt = False
+        check_follow.click()
+        expect(card.get_by_role("button", name="Follow DailyTotal", exact=True)).to_have_attribute(
+            "aria-pressed", "false"
+        )
+        assert actions.writes == ["reaction.toggle"] * 3 + ["user.toggleFollow"] * 2
+        actions.following_unavailable = True
+        now[0] += 61
+        page.reload()
+        expect(card.get_by_label("Hearts: 16, reacted", exact=True)).to_be_visible()
+        expect(card.get_by_role("button", name="Follow DailyTotal", exact=True)).to_have_count(0)
+        assert actions.writes == ["reaction.toggle"] * 3 + ["user.toggleFollow"] * 2
+        actions.following_unavailable = False
         # Simulate the old browser session being replaced while the provider
         # has already admitted its grouped response. The real core route must
         # revalidate the browser session before returning that earlier result.

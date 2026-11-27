@@ -80,6 +80,16 @@
           "default": false,
           "title": "Reaction Writes",
           "type": "boolean"
+        },
+        "follow_state": {
+          "default": false,
+          "title": "Follow State",
+          "type": "boolean"
+        },
+        "follow_writes": {
+          "default": false,
+          "title": "Follow Writes",
+          "type": "boolean"
         }
       },
       "required": [
@@ -382,6 +392,8 @@
           "artwork.hide-creator",
           "artwork.reactions.read",
           "artwork.reactions.write",
+          "artwork.follow.read",
+          "artwork.follow.write",
           "gallery.history",
           "history.walk",
           "profile.insights",

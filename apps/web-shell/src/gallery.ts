@@ -13,6 +13,7 @@ import {
   type ArtworkSelection,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
+import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
 import {
   viewingPreference,
   watchSeen,
@@ -159,6 +160,10 @@ export function renderGallery(
     window: GalleryWindow,
     ...command: Parameters<ArtworkReactionAction>
   ) => ReturnType<ArtworkReactionAction>,
+  follow?: (
+    window: GalleryWindow,
+    ...command: Parameters<CreatorFollowAction>
+  ) => ReturnType<CreatorFollowAction>,
 ): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
@@ -639,6 +644,9 @@ export function renderGallery(
             archiveDay: data.day,
             react: react
               ? (...command) => react(selected, ...command)
+              : undefined,
+            follow: follow
+              ? (...command) => follow(selected, ...command)
               : undefined,
             readDecoration: decorations
               ? async (id) => (await readDecorations([id]))[String(id)]

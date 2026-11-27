@@ -4,6 +4,11 @@ import {
   type ArtworkReaction,
   type ArtworkReactionCommand,
 } from "./artwork-reactions";
+import {
+  creatorFollowControl,
+  type CreatorFollowAction,
+  type FollowProjection,
+} from "./creator-follow";
 export { ArtworkDeck };
 import {
   generatedCoverWasServed,
@@ -48,6 +53,7 @@ export type CardDecoration = {
   avatar?: boolean;
   reactions?: string[];
   stats?: Record<string, number>;
+  follow?: FollowProjection;
 };
 export type ReactionUpdate = (
   artwork: number,
@@ -74,6 +80,7 @@ type CardOptions = {
   avatar?: string;
   readDecoration?: (id: number) => Promise<CardDecoration | undefined>;
   react?: ArtworkReactionAction;
+  follow?: CreatorFollowAction;
   openLabel?: string;
   accountActions?: (
     mount: HTMLElement,
@@ -320,6 +327,18 @@ export function renderArtworkCard(
   external.rel = "noopener noreferrer";
   footer.append(position, external);
   let displayed = card;
+  const askFollow = options.follow;
+  const primaryFollow = askFollow
+    ? creatorFollowControl(
+        deck,
+        card.creator,
+        (desired) => askFollow(displayed.id, desired),
+        (message) => {
+          reactionStatus.hidden = false;
+          reactionStatus.textContent = message;
+        },
+      )
+    : undefined;
   let whenMissing: (() => void) | undefined;
   const carousel: ArtworkCarousel = {
     move,
@@ -757,7 +776,10 @@ export function renderArtworkCard(
           .then((input) => {
             if (!input || !cell.isConnected || direct.has(id)) return;
             observed.set(id, input);
-            if (displayed.id === id) paintReactions();
+            if (displayed.id === id) {
+              paintReactions();
+              if (input.follow) primaryFollow?.bind(input.follow);
+            }
           })
           .catch(() => undefined);
       }
@@ -780,6 +802,7 @@ export function renderArtworkCard(
   }
   action.addEventListener("click", openCurrent);
   stage.append(action, older, newer, play, follow, error, retryPreview);
+  if (primaryFollow) stage.append(primaryFollow.button);
   cell.append(stage, progress, positionPicker, stats, inlineActions, footer);
   if (options.menu?.length) {
     cell.setAttribute("data-artwork-menu", "");
@@ -816,6 +839,7 @@ export function renderArtworkCard(
       followers.hidden = false;
     }
     if (id === displayed.id) paintReactions();
+    if (input.follow) primaryFollow?.bind(input.follow);
     const source = localMedia(avatarPath);
     return source ? { frame: avatar, source } : undefined;
   }

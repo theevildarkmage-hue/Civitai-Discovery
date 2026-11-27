@@ -134,6 +134,28 @@
   font-size: 0.72rem;
 }
 
+.artist-stage > .artist-follow {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0.55rem;
+  bottom: 0.5rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid #ac6ced;
+  border-radius: 0.8rem;
+  background: #511980;
+  color: #fff6ff;
+  font-size: 0.73rem;
+  white-space: nowrap;
+}
+.artist-stage > .artist-follow[aria-pressed="true"] {
+  border-color: #d4a9f3;
+  background: #2d2044;
+}
+.artist-stage:has(> .artist-follow:not([hidden])) .artist-identity {
+  bottom: 2.8rem;
+}
+
 .artist-stage > :is(.artist-prev, .artist-next, .artist-play, .artist-account) {
   position: absolute;
   z-index: 2;
@@ -455,9 +477,19 @@
 
 .artist-card[data-density="compact"] .artist-stage {
   aspect-ratio: auto;
-  min-height: 8.25rem;
+  min-height: var(--compact-stage-height, 8.25rem);
 }
 .artist-card[data-density="compact"]
   .artist-stage:has(> .artist-play:not([hidden])) {
-  min-height: 9.5rem;
+  --compact-stage-height: 9.5rem;
+}
+.artist-card[data-density="compact"]
+  .artist-stage:has(> .artist-follow:not([hidden])) {
+  --compact-stage-height: 10.75rem;
+}
+.artist-card[data-density="compact"]
+  .artist-stage:has(> .artist-play:not([hidden])):has(
+    > .artist-follow:not([hidden])
+  ) {
+  --compact-stage-height: 11.25rem;
 }

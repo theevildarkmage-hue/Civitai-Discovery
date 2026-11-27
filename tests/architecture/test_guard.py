@@ -48,6 +48,15 @@ def test_all_artwork_blocks_render_the_same_sdk_component() -> None:
         assert examine(f"apps/web-shell/src/{adapter}", source, []) == []
 
 
+def test_primary_follow_control_is_shared_by_artwork_and_profile() -> None:
+    for adapter in ("packages/sdk/src/artwork-card.ts", "apps/web-shell/src/profile.ts"):
+        source = (ROOT / adapter).read_text(encoding="utf-8")
+        assert "creatorFollowControl(" in source
+        assert "Check follow status for" not in source
+    shared = (ROOT / "packages/sdk/src/creator-follow.ts").read_text(encoding="utf-8")
+    assert examine("packages/sdk/src/creator-follow.ts", shared, []) == []
+
+
 def test_runtime_video_is_created_by_shared_sdk_only() -> None:
     player = 'document.createElement("video");'
     assert examine("packages/sdk/src/video-playback.ts", player, []) == []

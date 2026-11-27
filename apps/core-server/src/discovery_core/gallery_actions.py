@@ -38,6 +38,8 @@ class Target:
 
 
 class ActionTransport(Protocol):
+    def followed_creators(self, owner: int, allowed: Callable[[], bool]) -> frozenset[int]: ...
+
     def action_totals(
         self,
         owner: int,
@@ -72,6 +74,42 @@ class GalleryActions:
         self.rate = Lock()
         self.reads: deque[float] = deque()
         self.changes: deque[float] = deque()
+        self.follow_cache: dict[int, tuple[float, frozenset[int] | None]] = {}
+
+    def follow_projection(
+        self,
+        owner: int,
+        creators: frozenset[int],
+        allowed: Callable[[], bool],
+    ) -> dict[int, bool]:
+        scoped = creators - {owner}
+        if not scoped or len(scoped) > 12 or not allowed() or not self.lock.acquire(blocking=False):
+            return {}
+        try:
+            now = self.clock()
+            cached = self.follow_cache.get(owner)
+            if cached is not None and now < cached[0]:
+                members = cached[1]
+            else:
+                try:
+                    self._reserve(self.reads, 14)
+                    members = self.wire.followed_creators(owner, allowed)
+                except ActionRejected, SocialError:
+                    members = None
+                self.follow_cache.pop(owner, None)
+                self.follow_cache[owner] = (
+                    self.clock() + (60 if members is not None else 5),
+                    members,
+                )
+                if len(self.follow_cache) > 4:
+                    self.follow_cache.pop(next(iter(self.follow_cache)))
+            return (
+                {creator: creator in members for creator in scoped}
+                if members is not None and allowed()
+                else {}
+            )
+        finally:
+            self.lock.release()
 
     def _reserve(self, events: deque[float], cap: int) -> None:
         with self.rate:
@@ -164,6 +202,8 @@ class GalleryActions:
             if current == request.desired:
                 return self._confirmed(owner, target, state, allowed, totals=totals)
             try:
+                if request.kind == "follow":
+                    self.follow_cache.pop(owner, None)
                 self.wire.action_toggle(owner, target.artwork, target.creator, request, allowed)
                 result = self.wire.action_read(owner, target.artwork, read_creator, allowed)
             except SocialError as error:

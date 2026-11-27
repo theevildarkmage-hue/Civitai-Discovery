@@ -29,7 +29,11 @@ import {
   type PersonalView,
 } from "./gallery";
 import { renderHistory, type HistoryCard } from "./history";
-import { accountActions, reactToArtwork } from "./gallery-actions";
+import {
+  accountActions,
+  followArtworkCreator,
+  reactToArtwork,
+} from "./gallery-actions";
 import { renderProfile } from "./profile";
 import { renderCommunity } from "./community";
 import { createPackagePanel } from "./packages";
@@ -65,6 +69,7 @@ type ScreenBlock =
       title: string;
       media: boolean;
       reaction_writes?: boolean;
+      follow_writes?: boolean;
       card_metadata?: boolean;
       artwork_details?: boolean;
       collection_actions?: boolean;
@@ -537,6 +542,10 @@ export function createAppPanel(
                   ...command: ArtworkReactionCommand
                 ) => reactToArtwork(id, artwork, window, request, ...command)
               : undefined,
+            block.social_actions
+              ? (window, artwork, desired) =>
+                  followArtworkCreator(id, artwork, window, request, desired)
+              : undefined,
           );
           if (remembersPosition) captureGallery = { id, position };
         } else if (block.kind === "profile") {
@@ -557,6 +566,16 @@ export function createAppPanel(
             block.reaction_writes === true
               ? (artwork, ...command) =>
                   reactToArtwork(id, artwork, "community", request, ...command)
+              : undefined,
+            block.follow_writes === true
+              ? (artwork, desired) =>
+                  followArtworkCreator(
+                    id,
+                    artwork,
+                    "community",
+                    request,
+                    desired,
+                  )
               : undefined,
           );
         } else if (block.kind === "history") {
@@ -583,6 +602,10 @@ export function createAppPanel(
             block.social_actions
               ? (artwork, ...command) =>
                   reactToArtwork(id, artwork, undefined, request, ...command)
+              : undefined,
+            block.social_actions
+              ? (artwork, desired) =>
+                  followArtworkCreator(id, artwork, undefined, request, desired)
               : undefined,
           );
         } else if (block.kind === "archive") {

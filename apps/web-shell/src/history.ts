@@ -5,6 +5,7 @@ import {
   type ArtworkReactionAction,
   type ReactionUpdate,
 } from "../../../packages/sdk/src/artwork-card";
+import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
 import {
   viewingPreference,
   watchSeen,
@@ -84,6 +85,7 @@ export function renderHistory(
   ) => void,
   actions: CardMenuCapabilities,
   react?: ArtworkReactionAction,
+  follow?: CreatorFollowAction,
 ): void {
   const menu = cardMenu(
     app,
@@ -251,6 +253,7 @@ export function renderHistory(
                   : `Open artwork ${card.id} by ${card.creator}`,
               autoPlay: true,
               react,
+              follow,
               media: (id, cover) =>
                 `/api/app-media?${new URLSearchParams({ app_id: app, artwork: String(id), history: "true", cover: String(cover) })}`,
               poster: (id) =>

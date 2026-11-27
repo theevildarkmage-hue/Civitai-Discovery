@@ -4,6 +4,7 @@ import {
   watchArtworkCovers,
   type ArtworkReactionAction,
 } from "../../../packages/sdk/src/artwork-card";
+import type { CreatorFollowAction } from "../../../packages/sdk/src/creator-follow";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
 import { decorateCardPage, readCardDecorations } from "./card-decorations";
 import {
@@ -106,6 +107,7 @@ export function renderCommunity(
   decorations: boolean,
   facts: boolean,
   react?: ArtworkReactionAction,
+  follow?: CreatorFollowAction,
 ) {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -371,6 +373,7 @@ export function renderCommunity(
             density: "compact",
             autoPlay: inlineVideo,
             react,
+            follow,
             media: inlineVideo ? () => mediaSource(card) : undefined,
             poster: inlineVideo
               ? () => mediaSource(card, undefined, true)

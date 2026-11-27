@@ -539,6 +539,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
         confirm_totals: bool = False,
+        follow_control: bool = False,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40 or not 0 < artwork <= 2**53 - 1:
@@ -559,6 +560,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 command,
                 fresh=lambda: validated_session(request),
                 confirm_totals=confirm_totals,
+                follow_control=follow_control,
             )
         except ModuleUnavailable:
             raise HTTPException(
@@ -682,7 +684,12 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         try:
             window = card_decoration_view(day, segment, model, media_filter, history, community)
             rows, allowed = await run_in_threadpool(
-                registry.gallery_decorations, app_id, window, tuple(dict.fromkeys(artwork)), first
+                registry.gallery_decorations,
+                app_id,
+                window,
+                tuple(dict.fromkeys(artwork)),
+                first,
+                lambda: validated_session(request),
             )
             viewer = await session(request)
             if not await run_in_threadpool(allowed, viewer):
@@ -838,12 +845,18 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             raise HTTPException(status_code=409, detail="Time Machine data changed.") from None
 
     @app.api_route("/api/app-profile", methods=["GET", "PUT"])
-    async def app_profile(request: Request, app_id: str) -> dict[str, object]:
+    async def app_profile(
+        request: Request,
+        app_id: str,
+        follow_creator: int | None = Query(default=None, gt=0, le=2**53 - 1),
+    ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="My Profile is unavailable.")
         command = None
         if request.method == "PUT":
+            if follow_creator is not None:
+                raise HTTPException(status_code=422, detail="Invalid profile operation.")
             try:
                 command = ProfileUpdate.model_validate_json(await bounded_json(request))
             except ValidationError:
@@ -853,9 +866,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 registry.profile,
                 app_id,
                 request.state.discovery_viewer,
-                command.action if command else "",
-                command.creator if command else None,
+                command.action if command else "follow-status" if follow_creator else "",
+                command.creator if command else follow_creator,
                 command.desired if command else None,
+                fresh=lambda: validated_session(request),
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="My Profile is unavailable.") from None

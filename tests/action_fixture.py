@@ -12,6 +12,7 @@ class ActionProvider:
         self.writes: list[str] = []
         self.calls: list[str] = []
         self.interrupt = False
+        self.following_unavailable = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.url.host == "civitai.red"
@@ -47,6 +48,8 @@ class ActionProvider:
                 }
                 return envelope({str(self.artwork): sorted(self.reactions)})
             assert operation == "user.getFollowingUsers"
+            if self.following_unavailable:
+                return httpx.Response(503)
             return envelope([self.creator] if self.following else [])
         assert request.method == "POST" and not request.url.params
         body = json.loads(request.content)["json"]

@@ -70,6 +70,7 @@ def test_time_machine_primes_independently_and_reloads_progress(
     menus = width != 390 and not confirmed_missing
     account_reactions = ActionProvider(creator=451, artwork=1)
     account_reactions.reactions.add("Heart")
+    account_reactions.following = True
     video = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_bytes())
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -407,14 +408,32 @@ def test_time_machine_primes_independently_and_reloads_progress(
         assert invalid.status == 404
         if menus:
             scoped = f"{app.url}/api/app-gallery-actions?app_id=time-machine&history=true"
+            expect(
+                shared_card.get_by_role("button", name="Unfollow Aster", exact=True)
+            ).to_have_attribute("aria-pressed", "true")
+            preflight = list(account_reactions.calls)
             assert page.request.get(f"{scoped}&artwork=3").status == 404
-            assert not account_reactions.calls
+            assert account_reactions.calls == preflight
             shared_card.get_by_role("button", name="Hearts: 16, reacted", exact=True).click()
             expect(
                 shared_card.get_by_role("button", name="Hearts: 22", exact=True)
             ).to_have_attribute("aria-pressed", "false")
             assert account_reactions.writes == ["reaction.toggle"]
             page.screenshot(path=target / f"direct-reaction-{width}.png")
+            following = shared_card.get_by_role("button", name="Unfollow Aster", exact=True)
+            following.press("Enter")
+            unfollowed = shared_card.get_by_role("button", name="Follow Aster", exact=True)
+            expect(unfollowed).to_be_focused()
+            expect(unfollowed).to_have_attribute("aria-pressed", "false")
+            assert account_reactions.writes == ["reaction.toggle", "user.toggleFollow"]
+            unfollowed.click()
+            expect(following).to_have_attribute("aria-pressed", "true")
+            assert account_reactions.writes == [
+                "reaction.toggle",
+                "user.toggleFollow",
+                "user.toggleFollow",
+            ]
+            page.screenshot(path=target / f"confirmed-follow-{width}.png")
         if width != 390:
             shared_card.locator(".artist-preview img").evaluate("(img) => img.decode()")
             expect(aster).to_have_accessible_name("Open oldest unseen work by Aster, seen")

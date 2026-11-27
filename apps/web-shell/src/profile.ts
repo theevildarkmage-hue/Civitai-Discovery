@@ -1,3 +1,5 @@
+import { creatorFollowControl } from "../../../packages/sdk/src/creator-follow";
+
 type Reaction = { reaction: string; count: number; percent: number };
 type Creator = { id: number; name: string; images: number; following: boolean };
 type Insights = {
@@ -54,7 +56,7 @@ export function renderProfile(
   let generation = 0;
   let timer: number | undefined;
   const endpoint = `/api/app-profile?app_id=${encodeURIComponent(app)}`;
-  const changed = new Map<number, boolean>();
+  let followScope = {};
 
   function list(
     heading: string,
@@ -90,30 +92,21 @@ export function renderProfile(
       row.className = "profile-creator";
       row.append(node("span", `${creator.name} · ${creator.images} works`));
       if (state.canFollow) {
-        const current = changed.get(creator.id) ?? creator.following;
-        const control = button(
-          current ? `Unfollow ${creator.name}` : `Follow ${creator.name}`,
-          () => {
-            control.disabled = true;
-            void request<{ following: boolean }>(endpoint, {
-              action: "follow",
-              creator: creator.id,
-              desired: !current,
-            })
-              .then((response) => {
-                if (!section.isConnected) return;
-                changed.set(creator.id, response.following);
-                panel.replaceWith(suggestions(state));
-                status.textContent = "Follow state checked with Civitai.";
-              })
-              .catch(() => {
-                if (!section.isConnected) return;
-                status.textContent =
-                  "Could not confirm the change. Refresh your activity before trying again.";
-              });
-          },
+        const control = creatorFollowControl(
+          followScope,
+          creator.name,
+          (desired) =>
+            desired === undefined
+              ? request(`${endpoint}&follow_creator=${creator.id}`)
+              : request(endpoint, {
+                  action: "follow",
+                  creator: creator.id,
+                  desired,
+                }),
+          (message) => (status.textContent = message),
         );
-        row.append(control);
+        control.bind({ creator: creator.id, following: creator.following });
+        row.append(control.button);
       }
       panel.append(row);
     }
@@ -154,7 +147,7 @@ export function renderProfile(
               ? "Refresh Civitai activity"
               : "Import Civitai activity",
             () => {
-              changed.clear();
+              followScope = {};
               void load("import");
             },
           ),

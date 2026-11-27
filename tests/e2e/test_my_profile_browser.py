@@ -30,8 +30,10 @@ def test_my_profile_imports_independently_and_analyzes_activity(
 ) -> None:
     following: set[int] = {452}
     changed: list[int] = []
+    fail_confirmation = False
 
     def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal fail_confirmation
         action = request.url.path.rsplit("/", 1)[-1]
         assert request.url.host == "civitai.red" and "cookie" not in request.headers
         if request.method == "POST":
@@ -40,8 +42,12 @@ def test_my_profile_imports_independently_and_analyzes_activity(
             assert ident == CREATOR
             following.symmetric_difference_update({ident})
             changed.append(ident)
+            fail_confirmation = len(changed) == 2
             return envelope(None)
         if action == "user.getFollowingUsers":
+            if fail_confirmation:
+                fail_confirmation = False
+                return httpx.Response(503)
             return envelope(sorted(following))
         assert action == "image.getInfinite" and request.method == "GET"
         query = json.loads(request.url.params["input"])["json"]
@@ -155,6 +161,22 @@ def test_my_profile_imports_independently_and_analyzes_activity(
         page.get_by_role("button", name="Follow Aster", exact=True).click()
         expect(page.get_by_role("button", name="Unfollow Aster", exact=True)).to_be_visible()
         assert changed == [CREATOR]
+        follow_write = page.get_by_role("button", name="Unfollow Aster", exact=True)
+        with page.expect_request(
+            lambda r: "/api/app-profile?" in r.url and r.method == "PUT"
+        ) as hit:
+            follow_write.press("Enter")
+        endpoint = hit.value.url
+        check = page.get_by_role("button", name="Check follow status for Aster")
+        expect(check).to_be_focused()
+        expect(page.get_by_text("Could not confirm follow status", exact=False)).to_be_visible()
+        assert changed == [CREATOR, CREATOR]
+        assert page.request.get(f"{endpoint}&follow_creator=452").status == 404
+        with page.expect_request(f"{endpoint}&follow_creator={CREATOR}") as recovery:
+            check.press("Enter")
+        assert recovery.value.method == "GET"
+        expect(page.get_by_role("button", name="Follow Aster", exact=True)).to_be_focused()
+        assert changed == [CREATOR, CREATOR]
         assert not errors
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
         artifacts = Path("artifacts/p7/my-profile")

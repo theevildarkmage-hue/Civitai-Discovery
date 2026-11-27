@@ -27,11 +27,11 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 16 |
-| Partial | 61 |
+| Passed | 18 |
+| Partial | 60 |
 | Failed | 0 |
 | Blocked | 1 |
-| Not implemented | 4 |
+| Not implemented | 3 |
 | **Total** | **82** |
 <!-- parity-progress:end -->
 
@@ -47,7 +47,7 @@ The screenshot test uses Chromium's software compositor for stable capture. The 
 
 The account-actions batch mounts the same reaction/follow component inside the Daily Gallery card and the detail viewer. Opening the card panel reads fresh state without initiating a write. Follow and reaction updates remain explicit, and the uncertainty path offers a fresh read without replay. A drawer closes when the artwork changes. Browser evidence under `artifacts/p7/gallery-actions` covers the same confirmed state in both locations. Provider calls remain synthetic in this verification.
 
-Daily Gallery now groups the initial creator and reaction reads for each page. Core validates each target, binds the request to the viewer and installed app, and uses fixed, bounded provider calls. The SDK renders the follower count and protected avatar with initials fallback. It preserves a newer explicit reaction state over an older grouped reply and requests the selected work's state when the carousel moves. The count unit cases include both TTL boundaries, a Unicode alias, stale fallback and a valid decrease to zero. Browser screenshots under `artifacts/foundation/card-metadata` compare the pinned v3 and v4 shells using the same 12 displayed representatives, preview and avatar bytes, follower count, and selected Heart. The comparison still shows legacy direct action buttons and per-work totals that v4 has not equaled. This is fixture evidence, not a live Civitai account check.
+Daily Gallery now groups the initial creator and reaction reads for each page. Core validates each target, binds the request to the viewer and installed app, and uses fixed, bounded provider calls. The SDK renders the follower count and protected avatar with initials fallback. It preserves a newer explicit reaction state over an older grouped reply and requests the selected work's state when the carousel moves. The count unit cases include both TTL boundaries, a Unicode alias, stale fallback and a valid decrease to zero. Browser screenshots under `artifacts/foundation/card-metadata` compare the pinned v3 and v4 shells using the same 12 displayed representatives, preview and avatar bytes, follower count, and selected Heart. The initial comparison predates the direct reactions and follow controls described below. This is fixture evidence, not a live Civitai account check.
 
 Core now persists one owner-scoped follower observation per verified creator. Daily Gallery, Time Machine, and recommendation preparation reuse it. Name-only observations cannot renew counts, older responses cannot replace newer counts, and a stale display is explicitly labeled cached. Newly prepared Emerging results still require a fresh count under R07. Recommendation preparation stays pinned after publication. Browser captures compare the same authorized artwork, avatar, follower count, and reaction selection across Daily and Time Machine.
 
@@ -81,6 +81,8 @@ Inline and detail playback now use one recovery controller. The browser advances
 
 Direct Like, Heart, Laugh and Cry controls now act on the current authorized artwork in Daily Gallery, Time Machine and Community. The same SDK strip paints grouped initial state and current-work totals. A provider-confirmed change preserves its totals and selection even when older hydration arrives later. If the write result is uncertain, a fresh state read is required and the app does not repeat the write. Community 0.4.0 requires its new explicit reaction-write grant and still has no follow grant. Desktop and tablet captures are under `artifacts/foundation/card-metadata`, `artifacts/p7/time-machine` and `artifacts/p7/community`.
 
+Daily Gallery, Time Machine and Community now display a primary follow control only after core has confirmed the current creator's follow status. Community 0.5.0 asks for distinct follow read and write grants. Its reaction control cannot use either grant implicitly. The same SDK control in My Profile validates the creator against that module's own eligible snapshot. The browser verified delayed group state, unavailable status without losing reactions, fresh confirmation, and uncertainty recovery with an explicit read that cannot replay a mutation. Review the responsive `confirmed-follow-*.png` captures in the card-metadata, Time Machine and Community directories, and `artifacts/p7/my-profile/profile-*.png`. All writes in these replays use isolated test transports.
+
 ## Continuation point
 
-Continue C06 and M09 with the primary follow control and owner-scoped first-paint following state. Use pinned `creator-actions.js` and keep Community follow authority independent of reaction writes. C08 still needs reprojection behind an open viewer after a verified exclusion. Reuse the policy mirror and never treat a denied former artwork as an authorized carousel anchor. Keep the status explanation visible while eligible neighboring artwork or cards are recomputed, and verify stale media, exact scope, focus and retained scroll with Playwright. Use pinned `static/app.js:showDetails` and `static/ui/artwork.js` for the remaining tag-chip and navigation behaviors. Persisted detail-video sound remains D12 and listing-provided thumbnail hints remain D07. Hosted Supabase remains deferred.
+Continue C08 with reprojection behind an open viewer after a verified exclusion. Reuse the policy mirror and never treat a denied former artwork as an authorized carousel anchor. Keep the status explanation visible while eligible neighboring artwork or cards are recomputed, and verify stale media, exact scope, focus and retained scroll with Playwright. Use pinned `static/app.js:showDetails`, `static/ui/cards.js:removeHiddenImage`, and `static/ui/artwork.js` for the remaining tag-chip and navigation behaviors. In v3 the rejected work is removed in place so the rest of the loaded feed and its scroll position stay intact. Persisted detail-video sound remains D12 and listing-provided thumbnail hints remain D07. Hosted Supabase remains deferred.

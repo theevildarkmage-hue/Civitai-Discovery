@@ -18,6 +18,8 @@ Permission = Literal[
     "artwork.hide-creator",
     "artwork.reactions.read",
     "artwork.reactions.write",
+    "artwork.follow.read",
+    "artwork.follow.write",
     "gallery.history",
     "history.walk",
     "profile.insights",
@@ -86,6 +88,8 @@ class CommunityBlock(Spec):
     hide_artist: bool = False
     reaction_state: bool = False
     reaction_writes: bool = False
+    follow_state: bool = False
+    follow_writes: bool = False
 
 
 class LinkBlock(Spec):
@@ -193,6 +197,18 @@ class ModulePackage(Spec):
                 and (not block.reaction_state or "artwork.reactions.write" not in self.permissions)
             ):
                 raise ValueError("Reaction controls require explicit read and write permission.")
+            if (
+                block.kind == "community"
+                and block.follow_state
+                and "artwork.follow.read" not in self.permissions
+            ):
+                raise ValueError("Following state requires explicit read permission.")
+            if (
+                block.kind == "community"
+                and block.follow_writes
+                and (not block.follow_state or "artwork.follow.write" not in self.permissions)
+            ):
+                raise ValueError("Follow controls require explicit read and write permission.")
             if (
                 block.kind == "gallery"
                 and block.seen_tracking

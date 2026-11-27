@@ -50,6 +50,11 @@ def test_community_reaction_state_cannot_claim_ambient_social_authority() -> Non
     document["permissions"].append("gallery.actions")
     with pytest.raises(ValidationError, match="Reaction controls require explicit read and write"):
         ModulePackage.model_validate_json(json.dumps(document))
+    document = spec.model_dump(mode="json")
+    document["permissions"].remove("artwork.follow.write")
+    document["permissions"].append("gallery.actions")
+    with pytest.raises(ValidationError, match="Follow controls require explicit read and write"):
+        ModulePackage.model_validate_json(json.dumps(document))
 
 
 def test_apps_scope_activation_events_and_settings(tmp_path: Path) -> None:

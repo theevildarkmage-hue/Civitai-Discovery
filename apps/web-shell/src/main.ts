@@ -34,9 +34,11 @@ async function request<T>(
   const timeout = AbortSignal.timeout(
     path.startsWith("/api/app-gallery-actions?") ||
       path.startsWith("/api/app-artwork-collections?") ||
-      path.startsWith("/api/app-hide-artist?")
+      path.startsWith("/api/app-hide-artist?") ||
+      path.startsWith("/api/app-profile?")
       ? 20_000
-      : path.startsWith("/api/app-artwork-facts?")
+      : path.startsWith("/api/app-artwork-facts?") ||
+          path.startsWith("/api/app-gallery-decorations?")
         ? 12_000
         : 5_000,
   );
