@@ -16,6 +16,7 @@ Permission = Literal[
     "gallery.actions",
     "artwork.collections",
     "artwork.hide-creator",
+    "artwork.reactions.read",
     "gallery.history",
     "history.walk",
     "profile.insights",
@@ -82,6 +83,7 @@ class CommunityBlock(Spec):
     contribute: bool = False
     collection_actions: bool = False
     hide_artist: bool = False
+    reaction_state: bool = False
 
 
 class LinkBlock(Spec):
@@ -177,6 +179,12 @@ class ModulePackage(Spec):
                 and "artwork.hide-creator" not in self.permissions
             ):
                 raise ValueError("Hiding artists requires explicit permission.")
+            if (
+                block.kind == "community"
+                and block.reaction_state
+                and "artwork.reactions.read" not in self.permissions
+            ):
+                raise ValueError("Reaction state requires explicit read permission.")
             if (
                 block.kind == "gallery"
                 and block.seen_tracking

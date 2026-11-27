@@ -45,7 +45,13 @@ from .identity_http import (
 from .media_availability import MediaScope
 from .module_contracts import ModuleCommand, PersonalView
 from .module_media import MediaError, MediaRelay, MediaResult, generated_photo_cover
-from .modules import CardMenuView, GalleryOutdated, ModuleRegistry, ModuleUnavailable
+from .modules import (
+    CardDecorationView,
+    CardMenuView,
+    GalleryOutdated,
+    ModuleRegistry,
+    ModuleUnavailable,
+)
 from .network import NetworkPolicy, validate_port
 from .package_format import PackageError
 from .profile_features import ProfileFeatures
@@ -177,6 +183,23 @@ def card_menu_view(
     ):
         return surface
     raise HTTPException(status_code=404, detail="This artwork action is unavailable.")
+
+
+def card_decoration_view(
+    day: date | None,
+    segment: Segment,
+    model: ModelQuery,
+    media_filter: GalleryMediaType,
+    history: bool,
+    community: bool,
+) -> CardDecorationView:
+    if sum((day is not None, history, community)) != 1 or (
+        day is None and (segment != "all" or model is not None or media_filter != "all")
+    ):
+        raise ModuleUnavailable("Invalid card decoration scope.")
+    if day is not None:
+        return GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
+    return "community" if community else None
 
 
 def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
@@ -647,21 +670,14 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
         history: bool = False,
+        community: bool = False,
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
             raise HTTPException(status_code=404, detail="Card metadata is unavailable.")
         first = request.state.discovery_viewer
-        if history == (day is not None) or (
-            history and (segment != "all" or model is not None or media_filter != "all")
-        ):
-            raise HTTPException(status_code=404, detail="Card metadata is unavailable.")
-        window = (
-            GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
-            if day is not None
-            else None
-        )
         try:
+            window = card_decoration_view(day, segment, model, media_filter, history, community)
             rows, allowed = await run_in_threadpool(
                 registry.gallery_decorations, app_id, window, tuple(dict.fromkeys(artwork)), first
             )
@@ -682,21 +698,14 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         model: ModelQuery = None,
         media_filter: GalleryMediaType = "all",
         history: bool = False,
+        community: bool = False,
     ) -> Response:
         registry, relay = services.modules, services.media
         if registry is None or relay is None or len(app_id) > 40:
             return Response(status_code=204)
-        if history == (day is not None) or (
-            history and (segment != "all" or model is not None or media_filter != "all")
-        ):
-            return Response(status_code=204)
-        window = (
-            GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter)
-            if day is not None
-            else None
-        )
         first = request.state.discovery_viewer
         try:
+            window = card_decoration_view(day, segment, model, media_filter, history, community)
             source = await run_in_threadpool(
                 registry.gallery_creator_avatar, app_id, window, artwork, first
             )

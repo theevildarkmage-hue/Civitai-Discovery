@@ -473,6 +473,11 @@ export function renderArtworkCard(
   });
   let markers: HTMLButtonElement[] = [];
   let markerWorks = 0;
+  const touchTargets =
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia("(any-pointer: coarse)").matches;
+  if (touchTargets) progress.setAttribute("data-touch-targets", "");
+  const markerLimit = touchTargets ? 6 : 22;
   const positionPicker = element("form");
   positionPicker.className = "artist-position-picker";
   const positionLabel = element("label", "Artwork position");
@@ -617,7 +622,7 @@ export function renderArtworkCard(
     const works = displayed.works;
     if (markerWorks !== works) {
       markerWorks = works;
-      const count = Math.min(works, 22);
+      const count = Math.min(works, markerLimit);
       markers = Array.from({ length: count }, (_, i) => {
         const index =
           1 + Math.round((i * (works - 1)) / Math.max(1, count - 1));

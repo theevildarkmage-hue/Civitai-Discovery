@@ -38,6 +38,7 @@ from .time_machine_jobs import TimeMachineJobs
 MAX_PACKAGE_BYTES = 48 * 1024
 MAX_PACKAGES = 64
 CardMenuView = GalleryWindow | Literal["history", "community"]
+CardDecorationView = GalleryWindow | Literal["community"] | None
 
 
 class ModuleUnavailable(ValueError):
@@ -1086,13 +1087,27 @@ class ModuleRegistry:
     def _gallery_decorations_scope(
         self,
         app: str,
-        window: GalleryWindow | None,
+        window: CardDecorationView,
         artworks: tuple[int, ...],
         viewer: SessionState,
     ) -> tuple[tuple[CardTarget, ...], bool, bool, str]:
         ratings = self.settings.read().core.preview_ratings
         targets: tuple[CardTarget, ...]
-        if window is None:
+        if window == "community":
+            collected: list[CardTarget] = []
+            try:
+                scope = self._community_scope(app, viewer)
+                assert self.community is not None
+                for ident in artworks:
+                    try:
+                        card = self.community.card_action_target(scope, ident)
+                    except CommunityError:
+                        continue
+                    collected.append((card.id, card.username, card.creator))
+            except CommunityError:
+                raise ModuleUnavailable("Card metadata is unavailable.") from None
+            targets, media = tuple(collected), scope.media
+        elif window is None:
             owner, history, social, media = self._history_for(app, viewer)
             snapshot, _ = social.read(owner)
             audience, _ = self._audience(viewer)
@@ -1112,21 +1127,32 @@ class ModuleRegistry:
                 self._scoped_window(window, viewer), ratings, artworks
             )
         package = self.packages[app]
-        kind = "history" if window is None else "gallery"
-        reactions = (
-            viewer.social_write
-            and "gallery.actions" in package.permissions
-            and any(
-                block.kind in ("gallery", "history") and block.kind == kind and block.social_actions
-                for block in package.screen
+        kind = "history" if window is None else "community" if window == "community" else "gallery"
+        if kind == "community":
+            reactions = (
+                viewer.social_write
+                and "artwork.reactions.read" in package.permissions
+                and any(
+                    block.kind == "community" and block.reaction_state for block in package.screen
+                )
             )
-        )
+        else:
+            reactions = (
+                viewer.social_write
+                and "gallery.actions" in package.permissions
+                and any(
+                    block.kind in ("gallery", "history")
+                    and block.kind == kind
+                    and block.social_actions
+                    for block in package.screen
+                )
+            )
         return targets, media, reactions, self._approval(package)
 
     def gallery_decorations(
         self,
         app: str,
-        window: GalleryWindow | None,
+        window: CardDecorationView,
         artworks: tuple[int, ...],
         viewer: SessionState,
     ) -> tuple[dict[int, dict[str, object]], Callable[[SessionState], bool]]:
@@ -1150,7 +1176,7 @@ class ModuleRegistry:
         return rows, allowed
 
     def gallery_creator_avatar(
-        self, app: str, window: GalleryWindow | None, artwork: int, viewer: SessionState
+        self, app: str, window: CardDecorationView, artwork: int, viewer: SessionState
     ) -> str:
         with self.lock:
             targets, media, _, _ = self._gallery_decorations_scope(app, window, (artwork,), viewer)
@@ -1282,13 +1308,14 @@ class ModuleRegistry:
                         block.collection_actions and self.collections is not None
                     )
                     rendered["hide_artist"] = block.hide_artist and self.artist_hiding is not None
-                if block.kind in ("gallery", "history"):
+                if block.kind in ("gallery", "history", "community"):
                     rendered["card_metadata"] = (
                         self.card_metadata is not None
                         and viewer is not None
                         and viewer.authenticated
                         and viewer.owner_id is not None
                     )
+                if block.kind in ("gallery", "history"):
                     rendered["social_actions"] = (
                         block.social_actions
                         and self.actions is not None

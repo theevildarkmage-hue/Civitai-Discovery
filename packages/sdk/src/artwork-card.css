@@ -78,10 +78,23 @@
   left: auto;
   right: 0.5rem;
 }
+.artist-card[data-artwork-menu] .artist-stage .seen-badge {
+  top: 3.2rem;
+}
+.artist-card[data-artwork-menu]
+  .artist-stage:has(> .artist-account:not([hidden]))
+  .seen-badge {
+  top: 5.25rem;
+}
 
 .artist-stage:has(> .artist-account:not([hidden]))
   .artist-kind[data-recommendation] {
   top: 2.5rem;
+}
+.artist-card[data-artwork-menu]
+  .artist-stage
+  .artist-kind[data-recommendation] {
+  top: 0.55rem;
 }
 
 .artist-identity {
@@ -177,6 +190,9 @@
   border-radius: 1rem;
   font-size: 0.68rem;
 }
+.artist-card[data-artwork-menu] .artist-stage > .artist-account {
+  top: 3.2rem;
+}
 
 .artist-stage > .artist-cover-retry {
   position: absolute;
@@ -225,9 +241,16 @@
   height: 0.22rem;
   background: #50445e;
 }
-.artist-marker.current::after,
-.artist-marker:hover::after {
+.artist-marker.current::after {
   background: #d9a1ff;
+}
+@media (hover: hover) {
+  .artist-marker:hover::after {
+    background: #d9a1ff;
+  }
+}
+.artist-progress[data-touch-targets] > .artist-marker {
+  min-width: 24px;
 }
 .artist-marker:focus-visible {
   outline: 2px solid #d9a1ff;
@@ -237,7 +260,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  align-items: end;
+  align-items: center;
   padding: 0.35rem 0.65rem;
 }
 .artist-position-picker label {
@@ -255,7 +278,11 @@
 }
 .artist-position-picker button {
   min-height: 1.65rem;
+  min-width: 1.65rem;
   padding: 0.14rem 0.35rem;
+  background: #2c2142;
+  color: #fff7ff;
+  border-color: #70578e;
   font-size: 0.72rem;
 }
 .artist-stats,

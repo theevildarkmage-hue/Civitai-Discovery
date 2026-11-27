@@ -1,8 +1,10 @@
 import {
   ArtworkDeck,
   renderArtworkCard,
+  watchArtworkCovers,
 } from "../../../packages/sdk/src/artwork-card";
 import { cardMenu, type CardMenuCapabilities } from "./card-menu";
+import { decorateCardPage, readCardDecorations } from "./card-decorations";
 import {
   mediaFilter,
   type MediaSelection,
@@ -92,6 +94,7 @@ export function renderCommunity(
   media: boolean,
   request: Request,
   actions: CardMenuCapabilities,
+  decorations: boolean,
 ) {
   const status = node("p");
   status.setAttribute("role", "status");
@@ -289,11 +292,21 @@ export function renderCommunity(
     const cards = node("div");
     cards.className = "community-cards sdk-artwork-grid";
     const deck = new ArtworkDeck(section);
-    disposeCards = () => deck.dispose();
+    let releasePhotos: ReturnType<typeof watchArtworkCovers> | undefined;
+    disposeCards = () => {
+      releasePhotos?.();
+      deck.dispose();
+    };
     const sources = new Map<HTMLElement, string>();
+    let revision = 0;
+    const scope = new URLSearchParams({ app_id: app, community: "true" });
     browse.append(cards);
     function paint() {
+      const active = ++revision;
+      releasePhotos?.();
+      releasePhotos = undefined;
       cards.replaceChildren();
+      const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
       for (const card of state.items ?? []) {
         if (localFilter !== "all" && localFilter !== card.media) continue;
         const rendered = renderArtworkCard(
@@ -316,6 +329,20 @@ export function renderCommunity(
           sources,
         );
         cards.append(rendered.element);
+        lookup.set(card.artwork, rendered);
+      }
+      if (decorations && lookup.size) {
+        releasePhotos = watchArtworkCovers(section, sources);
+        void readCardDecorations(request, scope, lookup.keys())
+          .then((response) => {
+            if (
+              version === generation &&
+              active === revision &&
+              cards.isConnected
+            )
+              releasePhotos?.add(decorateCardPage(scope, lookup, response));
+          })
+          .catch(() => undefined);
       }
       if (!cards.childElementCount)
         cards.append(

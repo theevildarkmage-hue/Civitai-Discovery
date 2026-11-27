@@ -70,6 +70,11 @@
           "default": false,
           "title": "Hide Artist",
           "type": "boolean"
+        },
+        "reaction_state": {
+          "default": false,
+          "title": "Reaction State",
+          "type": "boolean"
         }
       },
       "required": [
@@ -370,6 +375,7 @@
           "gallery.actions",
           "artwork.collections",
           "artwork.hide-creator",
+          "artwork.reactions.read",
           "gallery.history",
           "history.walk",
           "profile.insights",

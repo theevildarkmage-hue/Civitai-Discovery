@@ -56,7 +56,7 @@ def serve(
     root: Path,
     *,
     fixtures: bool,
-    fixture_owner: int | None = None,
+    fixture_owner: int | Callable[[], int] | None = None,
     fixture_social: bool = False,
     fixture_collection_grants: Callable[[], tuple[bool, bool]] | None = None,
     fixture_user_grant: Callable[[], bool] | None = None,
@@ -75,13 +75,14 @@ def serve(
     def authorized(request: Request) -> bool | SessionState:
         approved = secrets.compare_digest(request.headers.get("x-test-session", ""), ticket)
         if approved and fixture_owner is not None:
+            owner = fixture_owner() if callable(fixture_owner) else fixture_owner
             reads, writes = (
                 fixture_collection_grants() if fixture_collection_grants else (False, False)
             )
             return SessionState(
                 True,
                 "online",
-                owner_id=fixture_owner,
+                owner_id=owner,
                 social_write=fixture_social,
                 collections_read=reads,
                 collections_write=writes,

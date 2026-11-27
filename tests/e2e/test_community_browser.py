@@ -14,9 +14,11 @@ from conftest import serve
 from discovery_core.app_packages import PackageManager
 from discovery_core.artist_hiding import ArtistHiding
 from discovery_core.artwork_collections import ArtworkCollections
+from discovery_core.card_metadata import CardMetadata
 from discovery_core.community import Community
 from discovery_core.community_wire import CommunityArtwork, CommunityWire
 from discovery_core.content_mirror import ContentMirror
+from discovery_core.follower_counts import FollowerCounts
 from discovery_core.identity_models import CloudGrant, Renewal
 from discovery_core.identity_transport import DiscoveryEdge, Transport
 from discovery_core.main import LocalServices
@@ -30,6 +32,7 @@ from social_fixture import envelope
 OWNER = 17
 EDGE = "https://fixture-community.supabase.co/functions/v1/community-v1"
 SOURCE = "https://image.civitai.com/fixture-community.png"
+AVATAR = "https://image.civitai.com/fixture-avatar.png"
 PROVIDER = "synthetic-provider-access"
 SESSION = "sdc_" + "a" * 43
 
@@ -41,6 +44,9 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     quota = {"limit": 3, "used": 0, "resetsAt": "2026-11-30T00:00:00Z"}
     operations: list[tuple[str, dict[str, object]]] = []
     media: list[str] = []
+    avatars: list[str] = []
+    decorated: list[tuple[str, ...]] = []
+    reaction_batches: list[tuple[int, ...]] = []
     ready = False
     hidden = False
     saves: list[object] = []
@@ -49,6 +55,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         100: (21, "Aster", 1, "image"),
         101: (22, "Hidden Artist", 16, "video"),
         102: (23, "Second Page", 1, "image"),
+        103: (24, "Juniper", 1, "image"),
     }
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -77,7 +84,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                     },
                 )
             if operation == "gallery":
-                ids = [100, 101] if fields["cursor"] is None else [102]
+                ids = [100, 101, 103] if fields["cursor"] is None else [102]
                 return httpx.Response(
                     200,
                     json={
@@ -106,8 +113,9 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
                 quota["used"] = used + 1
             return httpx.Response(200, json={"apiVersion": 1, "imageId": 101, "quota": quota})
         if request.url.host == "image.civitai.com":
-            assert str(request.url) == SOURCE and "authorization" not in request.headers
-            media.append(str(request.url))
+            assert str(request.url) in (SOURCE, AVATAR) and "authorization" not in request.headers
+            assert "cookie" not in request.headers
+            (avatars if str(request.url) == AVATAR else media).append(str(request.url))
             return httpx.Response(
                 200, content=sample_image(), headers={"content-type": "image/png"}
             )
@@ -136,9 +144,27 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         if action == "collection.saveItem":
             saves.append(json.loads(request.content)["json"])
             return envelope({"status": "added"})
-        if action == "user.getCreator":
-            assert json.loads(request.url.params["input"])["0"]["json"] == {"username": "Aster"}
-            return httpx.Response(200, json=[envelope({"id": 21, "username": "Aster"}).json()])
+        if all(method == "user.getCreator" for method in action.split(",")):
+            names = tuple(
+                row["json"]["username"] for row in json.loads(request.url.params["input"]).values()
+            )
+            decorated.append(names)
+            profiles = {
+                "Aster": {
+                    "id": 21,
+                    "username": "Aster",
+                    "profilePicture": {"url": AVATAR},
+                    "stats": {"followerCountAllTime": 777},
+                },
+                "Second Page": {
+                    "id": 23,
+                    "username": "Second Page",
+                    "stats": {"followerCountAllTime": 0},
+                },
+                "Juniper": {"id": 24, "username": "Juniper", "stats": {"followerCountAllTime": 20}},
+            }
+            assert all(name in profiles for name in names)
+            return httpx.Response(200, json=[envelope(profiles[name]).json() for name in names])
         if action == "hiddenPreferences.getHidden":
             return envelope(
                 {
@@ -153,6 +179,25 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             hide_writes.append(json.loads(request.content)["json"])
             hidden = True
             return envelope({"success": True})
+        if request.url.params.get("batch") == "1":
+            assert all(method == "image.get" for method in action.split(","))
+            ids_in_batch = tuple(
+                row["json"]["id"] for row in json.loads(request.url.params["input"]).values()
+            )
+            reaction_batches.append(ids_in_batch)
+            return httpx.Response(
+                200,
+                json=[
+                    envelope(
+                        {
+                            "id": ident,
+                            "reactions": ["Heart"] if ident == 100 else [],
+                            "stats": {"heartCountAllTime": 18 if ident == 100 else 0},
+                        }
+                    ).json()
+                    for ident in ids_in_batch
+                ],
+            )
         assert request.url.path == "/api/trpc/image.get"
         ident = json.loads(request.url.params["input"])["json"]["id"]
         owner, name, rating, kind = pictures[ident]
@@ -193,6 +238,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
     )
     features = Community(wire, CommunityArtwork(lambda: (OWNER, PROVIDER), transport))
     mirror = ContentMirror(tmp_path, SocialGateway(lambda: (OWNER, PROVIDER), transport))
+    decoration = CardMetadata(mirror.gateway, FollowerCounts(tmp_path / "followers.sqlite"))
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as bundle:
         bundle.writestr("app.json", Path("modules/community/app.json").read_bytes())
@@ -206,6 +252,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             lambda _: [],
             community=features,
             content=mirror,
+            card_metadata=decoration,
             collections=ArtworkCollections(lambda owner, _: (owner, PROVIDER), transport),
             artist_hiding=ArtistHiding(mirror, lambda owner: (owner, PROVIDER), transport),
         )
@@ -218,6 +265,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
             tmp_path,
             fixtures=True,
             fixture_owner=OWNER,
+            fixture_social=True,
             fixture_collection_grants=lambda: (True, True),
             fixture_user_grant=lambda: True,
             module_factory=registry,
@@ -256,11 +304,22 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
         page.screenshot(path=artifact / f"feed-{width}.png", full_page=True)
         card = page.get_by_role("button", name="Open artwork by Aster")
-        expect(
-            page.locator(
-                '[data-sdk-component="artwork-card"][data-presentation="artwork"]', has=card
-            )
-        ).to_be_visible()
+        rendered = page.locator(
+            '[data-sdk-component="artwork-card"][data-presentation="artwork"]', has=card
+        )
+        expect(rendered).to_be_visible()
+        expect(rendered.get_by_text("777 followers", exact=True)).to_be_visible()
+        avatar = rendered.locator(".artist-initial img")
+        expect(avatar).to_be_visible()
+        avatar.evaluate("(img) => img.decode()")
+        assert avatars == [AVATAR] and decorated == [("Aster", "Juniper")]
+        expect(rendered.get_by_label("Hearts: 18, reacted", exact=True)).to_be_visible()
+        assert reaction_batches == [(100, 103)]
+        other = page.locator(
+            ".artist-card", has=page.get_by_role("button", name="Open artwork by Juniper")
+        )
+        expect(other.get_by_label("Hearts: 0", exact=True)).to_be_visible()
+        page.screenshot(path=artifact / f"creator-decoration-{width}.png")
         more = page.get_by_label("More actions for Aster")
         more.click()
         page.get_by_role("button", name="Add image to collection").click()
@@ -287,7 +346,21 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         page.keyboard.press("Escape")
         expect(card).to_be_focused()
         page.get_by_role("button", name="Next recommendations").click()
-        expect(page.get_by_role("button", name="Open artwork by Second Page")).to_be_visible()
+        second = page.get_by_role("button", name="Open artwork by Second Page")
+        expect(second).to_be_visible()
+        expect(second.get_by_text("0 followers", exact=True)).to_be_visible()
+        expect(second.locator(".artist-initial img")).to_have_count(0)
+        expect(second.locator(".artist-initial")).to_have_text("S")
+        retired_avatar = page.request.get(
+            f"{app.url}/api/app-gallery-avatar",
+            params={"app_id": "community", "community": "true", "artwork": "100"},
+        )
+        assert retired_avatar.status == 204
+        retired_activity = page.request.get(
+            f"{app.url}/api/app-gallery-decorations",
+            params={"app_id": "community", "community": "true", "artwork": "100"},
+        )
+        assert retired_activity.ok and retired_activity.json() == {"cards": {}}
         expired = page.request.get(
             f"{app.url}/api/app-artwork-collections",
             params={"app_id": "community", "surface": "community", "artwork": "100"},
@@ -314,7 +387,7 @@ def test_community_browses_reports_and_submits_without_a_hidden_preview(
         conceal.get_by_role("button", name="Hide artist on Civitai").click()
         expect(conceal).to_have_count(0)
         expect(card).to_have_count(0)
-        expect(page.get_by_text("No recommendations match", exact=False)).to_be_visible()
+        expect(other).to_be_visible()
         assert hide_writes == [
             {
                 "kind": "user",

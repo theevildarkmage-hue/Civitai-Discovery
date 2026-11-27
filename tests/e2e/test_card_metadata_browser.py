@@ -7,6 +7,7 @@ import re
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
@@ -15,6 +16,7 @@ from conftest import serve
 from discovery_core.action_transport import ActionWire
 from discovery_core.app_packages import PackageManager
 from discovery_core.archive_gallery import ArchiveGallery
+from discovery_core.artwork_collections import ArtworkCollections
 from discovery_core.card_metadata import CardMetadata
 from discovery_core.follower_counts import CREATOR_TTL, FollowerCounts
 from discovery_core.gallery_actions import GalleryActions
@@ -39,6 +41,14 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
     reads: list[str] = []
     now = [1.0]
     unavailable = [False]
+    active_owner = [OWNER]
+    hold_group = Event()
+    group_entered = Event()
+    release_group = Event()
+
+    def read_credentials() -> tuple[int, str]:
+        return active_owner[0], f"synthetic-reading-{active_owner[0]}"
+
     with archive.write() as db:
         db.execute("UPDATE metadata SET thumbnail=NULL WHERE media_type='video'")
         db.execute("UPDATE metadata SET creator_id=? WHERE id IN (1,2)", (actions.creator,))
@@ -52,7 +62,8 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
                 200, content=sample_image(), headers={"content-type": "image/png"}
             )
         assert request.url.host == "civitai.red"
-        assert request.headers["authorization"] == "Bearer " + credentials()[1]
+        owner = active_owner[0]
+        assert request.headers["authorization"] == "Bearer " + read_credentials()[1]
         assert request.method == "GET" and request.url.params["batch"] == "1"
         method = request.url.path.split("/")[-1].split(",")[0]
         items = [v["json"] for v in json.loads(request.url.params["input"]).values()]
@@ -65,7 +76,7 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
                     "id": actions.creator,
                     "username": "dailytotal",
                     "profilePicture": {"url": AVATAR},
-                    "stats": {"followerCountAllTime": 1234},
+                    "stats": {"followerCountAllTime": 1234 if owner == OWNER else 41},
                 }
                 if fields["username"] == "DailyTotal"
                 else {"id": 123, "username": "Wrong Artist"}
@@ -73,11 +84,18 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
             ]
         else:
             assert method == "image.get"
+            if hold_group.is_set():
+                group_entered.set()
+                assert release_group.wait(3)
             data = [
                 {
                     "id": fields["id"],
-                    "reactions": ["Heart"] if fields["id"] == 2 else [],
-                    "stats": {"heartCountAllTime": 16},
+                    "reactions": (["Heart"] if owner == OWNER else ["Laugh"])
+                    if fields["id"] == 2
+                    else [],
+                    "stats": {"heartCountAllTime": 16, "laughCountAllTime": 7}
+                    if owner != OWNER
+                    else {"heartCountAllTime": 16},
                 }
                 for fields in items
             ]
@@ -93,8 +111,9 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
             lambda _: [],
             ArchiveGallery(archive),
             actions=GalleryActions(ActionWire(credentials, httpx.MockTransport(actions))),
+            collections=ArtworkCollections(lambda *_: read_credentials(), wire),
             card_metadata=CardMetadata(
-                SocialGateway(credentials, wire),
+                SocialGateway(read_credentials, wire),
                 FollowerCounts(tmp_path / "counts.sqlite", lambda: now[0]),
                 lambda: now[0],
             ),
@@ -108,7 +127,7 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         contextmanager(serve)(
             tmp_path,
             fixtures=True,
-            fixture_owner=OWNER,
+            fixture_owner=lambda: active_owner[0],
             fixture_social=True,
             module_factory=registry,
             media=MediaRelay(wire, clock=lambda: now[0]),
@@ -145,6 +164,10 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
             ".artist-card", has=page.get_by_role("button", name="Open artwork by DailyTotal")
         )
         expect(card.get_by_text("1,234 followers")).to_be_visible()
+        menu_bounds = card.get_by_label("More actions for DailyTotal").bounding_box()
+        account_bounds = card.get_by_role("button", name="Follow or react").bounding_box()
+        assert menu_bounds is not None and account_bounds is not None
+        assert account_bounds["y"] >= menu_bounds["y"] + menu_bounds["height"]
         expect(card.locator(".reaction-active")).to_have_attribute(
             "aria-label", "Hearts: 16, reacted"
         )
@@ -207,5 +230,30 @@ def test_gallery_hydrates_scoped_profiles_and_grouped_reactions(
         expect(card.get_by_text("1,234 followers (cached)", exact=True)).to_be_visible()
         assert sum(method == "user.getCreator" for method, _ in batches) == attempted
         assert actions.writes == ["reaction.toggle"]
+        # Simulate the old browser session being replaced while the provider
+        # has already admitted its grouped response. The real core route must
+        # revalidate the browser session before returning that earlier result.
+        unavailable[0] = False
+        now[0] += CREATOR_TTL
+        hold_group.set()
+        try:
+            with page.expect_response(
+                lambda answer: "/api/app-gallery-decorations?" in answer.url
+            ) as pending:
+                page.reload()
+                assert group_entered.wait(3)
+                active_owner[0] = OWNER + 1
+                release_group.set()
+            assert pending.value.status == 404
+        finally:
+            hold_group.clear()
+            release_group.set()
+        expect(card.locator(".reaction-active")).to_have_count(0)
+        expect(card.get_by_text("1,234 followers", exact=False)).to_have_count(0)
+        page.reload()
+        expect(card.get_by_text("41 followers", exact=True)).to_be_visible()
+        expect(card.get_by_label("Laughs: 7, reacted", exact=True)).to_be_visible()
+        expect(card.get_by_label("Hearts: 16, reacted", exact=True)).to_have_count(0)
+        page.screenshot(path=shots / f"owner-transition-{width}.png")
         assert not errors
         browser.close()

@@ -39,6 +39,7 @@ def test_daily_gallery_popular_on_owned_browser(
         content.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
     package = payload.getvalue()
     pixels = sample_image()
+    media_stamp = [0.0]
     video_bytes = base64.b64decode(Path("tests/fixtures/solid-color-video.b64").read_text())
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -58,7 +59,7 @@ def test_daily_gallery_popular_on_owned_browser(
             tmp_path,
             fixtures=True,
             module_factory=registry,
-            media=MediaRelay(httpx.MockTransport(upstream)),
+            media=MediaRelay(httpx.MockTransport(upstream), clock=lambda: media_stamp[0]),
             package_factory=lambda reg: PackageManager(tmp_path, reg),
         ) as app,
         sync_playwright() as playwright,
@@ -71,6 +72,7 @@ def test_daily_gallery_popular_on_owned_browser(
         browser = playwright.chromium.launch(args=["--disable-gpu-compositing"])
         page = browser.new_page(
             viewport={"width": width, "height": height},
+            has_touch=width == 768,
             extra_http_headers=app.headers,
             service_workers="block",
             color_scheme="dark" if dark else "light",
@@ -319,7 +321,14 @@ def test_daily_gallery_popular_on_owned_browser(
             expect(page.locator(".gallery-card").first).to_have_accessible_name(
                 "Open artwork by RestrictedCreator"
             )
-        if width == 1440 and dark:
+        if (width == 1440 and dark) or width == 768:
+            media_stamp[0] += 20
+            if width == 768:
+                # Full-page capture can reset Chromium's device state.
+                touch = page.context.new_cdp_session(page)
+                touch.send(
+                    "Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1}
+                )
             start = Window.on(DAY, "morning").start_ms
             with archive.write() as db:
                 db.executemany(
@@ -342,11 +351,36 @@ def test_daily_gallery_popular_on_owned_browser(
             picker = large_card.get_by_label("Artwork position")
             # Position 2 is not among the sampled progress buttons for 33 works.
             expect(large_card.get_by_role("button", name="Show artwork 2 of 33")).to_have_count(0)
-            picker.fill("2")
-            picker.press("Enter")
+            if width == 768:
+                assert page.evaluate("navigator.maxTouchPoints > 0")
+                final_marker = large_card.get_by_role("button", name="Show artwork 33 of 33")
+                box = final_marker.bounding_box()
+                assert box is not None and box["width"] >= 24 and box["height"] >= 24
+                touch_progress = large_card.get_by_role("group", name="Artwork carousel positions")
+                expect(touch_progress.get_by_role("button")).to_have_count(6)
+                final_marker.evaluate(
+                    """marker => marker.addEventListener("pointerdown", event => {
+                        marker.dataset.pointerUsed = event.pointerType;
+                    }, {once: true})"""
+                )
+                final_marker.tap()
+                expect(final_marker).to_have_attribute("data-pointer-used", "touch")
+                expect(final_marker).to_have_attribute("aria-current", "true")
+                expect(
+                    large_card.get_by_role("link", name="Open on Civitai", exact=False)
+                ).to_have_attribute("href", "https://civitai.com/images/1")
+                picker.tap()
+                picker.fill("2")
+                large_card.get_by_role("button", name="Go", exact=True).tap()
+            else:
+                picker.fill("2")
+                picker.press("Enter")
             expect(large_card.get_by_text("2 of 33 · image")).to_be_visible()
             expect(
                 large_card.get_by_role("link", name="Open on Civitai", exact=False)
             ).to_have_attribute("href", "https://civitai.com/images/129")
+            if width == 768:
+                expect(large_card.locator(".artist-preview img[data-loaded=true]")).to_be_visible()
+                page.screenshot(path=artifact / f"touch-exact-{theme}-{width}.png")
         assert not errors
         browser.close()

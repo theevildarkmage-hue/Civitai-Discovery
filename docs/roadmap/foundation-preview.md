@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 9 |
-| Partial | 68 |
+| Passed | 12 |
+| Partial | 65 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 4 |
@@ -65,6 +65,10 @@ Daily Gallery now has working Add image to collection and Hide this artist workf
 
 Time Machine and Community now use the same menu. Time Machine saves the selected historical work and removes the confirmed hidden creator from its own walk and Daily Gallery. Community rejects actions for a card on a past page, and its current feed is reprojected after confirmation. Browser captures of the same shared menu are in `artifacts/p7/time-machine` and `artifacts/p7/community`. Both modules' 0.2.0 packages request explicit approval for their new actions.
 
+Community now shows brokered avatars, follower counts and grouped first-paint reaction state through the shared SDK. The personal-state projection uses Community 0.3.0's separate read-only permission. A held reply for an earlier fixture owner is denied by core after the account changes. Browser captures are in `artifacts/p7/community/creator-decoration-*.png` and `artifacts/foundation/card-metadata/owner-transition-*.png`.
+
+The shared carousel now uses wider progress controls on touch-capable browsers and retains exact seeking for points not shown as markers. The browser replay sent touch pointer events to a 33-work card in both tablet themes and verified the outgoing artwork ID. Compared the inspected captures in `artifacts/p7/daily-gallery/touch-exact-*.png`. No physical tablet was used.
+
 ## Continuation point
 
-Continue C02 and C15 by inspecting the pinned v3 `static/ui/cards.js`, `discovery/followers.py`, and `tests/carousel_reaction_state.py`. Use Community's current policy-checked presentation receipt to extend the existing core card metadata and avatar broker. Do not add a second creator or reaction projection in Community. Use the shared SDK and grouped adapter already exercised in Daily Gallery and Time Machine. Add a browser case for the same Community creator showing both an approved avatar and follower count, bounded first-paint reaction reads, and denial after changing the page, filters or owner. C15 also needs the held-response account-switch regression. Hosted Supabase testing remains deferred and does not block these local workflows.
+Continue C01 and C08. Inspect pinned v3 `static/ui/cards.js:paint`, `static/app.js:showDetails`, `static/ui/artwork.js`, `tests/card_actions.py` and the details/navigation regressions. Bring actual work dates, visible creator and artwork fields, and bounded generation details into the authorized shared viewer. Reuse the core window and current work checks. Exercise updated fields while navigating a creator, Time Machine and Community, with source reclassification, late responses and responsive controls. C10 and C11 still need the v3 playback policy and bounded recovery. Hosted Supabase remains deferred.
