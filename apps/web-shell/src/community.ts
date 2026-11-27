@@ -158,6 +158,11 @@ export function renderCommunity(
       kind: card.media,
       creator: card.creator ?? "Community creator",
       media: mediaSource(card, intent),
+      autoVideo: !intent,
+      poster:
+        !intent && card.media === "video"
+          ? mediaSource(card, undefined, true)
+          : undefined,
     });
     return preview;
   }
@@ -169,6 +174,7 @@ export function renderCommunity(
       trigger,
     );
     const preview = media ? previewFor(frame, card) : undefined;
+    if (preview) onDispose(() => releaseArtworkMedia(preview));
     if (facts) {
       const section = node("section");
       frame.append(section);
@@ -248,7 +254,7 @@ export function renderCommunity(
         return;
       }
       const review = result.item;
-      const { dialog, frame } = openArtworkDialog(
+      const { dialog, frame, onDispose } = openArtworkDialog(
         section,
         "Review recommendation",
         verify,
@@ -262,8 +268,10 @@ export function renderCommunity(
             : `Recommend this ${review.media} by ${review.creator}?`,
         ),
       );
-      if (media && !result.previewHidden)
-        previewFor(frame, review, result.intent);
+      if (media && !result.previewHidden) {
+        const preview = previewFor(frame, review, result.intent);
+        onDispose(() => releaseArtworkMedia(preview));
+      }
       const note = node("p");
       note.setAttribute("role", "status");
       const confirm = button("Submit recommendation", async () => {

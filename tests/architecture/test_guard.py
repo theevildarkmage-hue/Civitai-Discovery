@@ -48,6 +48,20 @@ def test_all_artwork_blocks_render_the_same_sdk_component() -> None:
         assert examine(f"apps/web-shell/src/{adapter}", source, []) == []
 
 
+def test_runtime_video_is_created_by_shared_sdk_only() -> None:
+    player = 'document.createElement("video");'
+    assert examine("packages/sdk/src/video-playback.ts", player, []) == []
+    assert examine("apps/web-shell/src/example.ts", player, []) == [
+        "video player outside shared SDK"
+    ]
+    assert examine("modules/example/view.tsx", "<video controls/>", []) == [
+        "video player outside shared SDK"
+    ]
+    assert examine("apps/web-shell/additional.html", "<video></video>", []) == [
+        "video player outside shared SDK"
+    ]
+
+
 def test_every_requirement_has_exactly_one_primary_layer() -> None:
     boundaries = (ROOT / "docs/CORE_MODULE_BOUNDARIES.md").read_text(encoding="utf-8")
     approved, parity = boundaries.split("### v3 behavioral requirement ownership", 1)

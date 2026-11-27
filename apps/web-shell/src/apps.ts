@@ -317,6 +317,15 @@ export function createAppPanel(
       media: card.hasMedia
         ? (customUrl ?? galleryMedia(app, card.id, window))
         : undefined,
+      autoVideo: !!window || !!customUrl,
+      poster:
+        !card.hasMedia || card.media_type !== "video"
+          ? undefined
+          : customUrl
+            ? `${customUrl}&poster=true`
+            : window
+              ? galleryMedia(app, card.id, window, false, true)
+              : undefined,
       unavailable: () => {
         if (details.open) unavailable?.();
       },

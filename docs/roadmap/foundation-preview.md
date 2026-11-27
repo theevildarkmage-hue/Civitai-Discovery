@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 14 |
-| Partial | 63 |
+| Passed | 15 |
+| Partial | 62 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 4 |
@@ -75,6 +75,8 @@ The shared detail viewer now reads the selected work's dimensions, model, reacti
 
 The shared inline video lane plays eligible Daily Gallery, Time Machine and Community cards. A canonical video can show an authorized still before it decodes. Browser checks cover the 50% artwork threshold, sticky navigation resize, reduced motion, an explicit pause, releasing a player when details or another tab open, and native playback when the optional still is missing. The compact Community play control stays clear of creator credit and the artist menu. The local captures are under `artifacts/foundation/video-visibility`, `artifacts/p7/community`, and `artifacts/foundation/unavailable-artwork`. The latest v3 visibility and recovery replays are under `artifacts/foundation/v3-video-reference`. This verifies local playback, not availability of arbitrary live CDN assets.
 
+Inline and detail playback now use one recovery controller. The browser advances real media, holds the next range of a partly decoded synthetic clip, and verifies that the replacement resumes near the stall point with the same speed, volume and mute. It also exhausts the inline retry budget and confirms an explicit retry can still play. Inspect the local desktop-dark and tablet-light loading, retry and resumed captures under `artifacts/foundation/video-recovery`. The test uses virtual time for watchdog/backoff waits, not synthetic player errors or a separate media widget.
+
 ## Continuation point
 
-Continue C11 with the same first-party scoped routes and shared inline lane. Use pinned `static/ui/video.js`, `video_playback_lifecycle.py` and `video_recovery_browser.py`. Test native stalled loads, prolonged but useful progress, bounded retries, position/rate/mute restoration, and cancellation after navigation or close. Then return to C08. Its remaining cases include reuse of owner-authorized tag evidence, reprojecting the still-open gallery after verified exclusions, and remaining legacy fields and navigation against pinned `static/app.js:showDetails` and `static/ui/artwork.js`. Transient listing-provided video thumbnail hints remain part of D07. Hosted Supabase remains deferred.
+Continue C08. Reuse the existing core tag-evidence mirror for on-demand details without turning a cached read into a fresh observation. Recheck the current owner, installed permission, registered content controls and exact artwork before saving evidence or delivering metadata. Use the pinned `static/app.js:showDetails` and `static/ui/artwork.js` to cover missing versus empty tags, verified exclusions, reprojection behind the open viewer and remaining fields/navigation. Then continue shared direct reactions and follow controls for C05, C06 and M09. The persisted v3 detail-video sound preference remains part of D12, and listing-provided thumbnail hints remain part of D07. Hosted Supabase remains deferred.

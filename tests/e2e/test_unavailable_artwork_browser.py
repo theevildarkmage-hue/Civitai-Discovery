@@ -89,6 +89,9 @@ def test_gallery_skips_only_confirmed_missing_works_and_keeps_its_place(
             viewport={"width": width, "height": height},
             extra_http_headers=app.headers,
             color_scheme="dark" if width == 1440 else "light",
+            # This case identifies the missing video through explicit playback.
+            # Viewport-triggered playback has its own acceptance scenarios.
+            reduced_motion="reduce",
         )
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(error.message))

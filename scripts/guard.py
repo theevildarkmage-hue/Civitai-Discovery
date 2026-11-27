@@ -33,6 +33,7 @@ IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"
 ARTWORK_DOM = re.compile(
     r"""(?:className\s*=\s*['"]artist-(?:card|stage|preview|progress)|dataset\.sdkComponent\s*=\s*['"]artwork-card)"""
 )
+VIDEO_DOM = re.compile(r"""(?:\bcreateElement\s*\(\s*['"]video['"]|<video(?:\s|>))""", re.I)
 TRANSPORT = re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(")
 FORBIDDEN_ALIASES = {
     "discovery_core": "core",
@@ -108,6 +109,12 @@ def architecture(path: str, source: str) -> list[str]:
             violations.append("artwork card DOM outside shared SDK")
         if origin[0] in {"sdk", "module"} and TRANSPORT.search(source):
             violations.append("unbrokered SDK or module transport")
+    if (
+        PurePosixPath(path).suffix in SOURCE_EXTENSIONS | {".html"}
+        and origin[0] in {"shell", "core", "module"}
+        and VIDEO_DOM.search(source)
+    ):
+        violations.append("video player outside shared SDK")
     return violations
 
 

@@ -1,3 +1,13 @@
+const releaseCallbacks = new WeakMap<HTMLElement, () => void>();
+
+export function onArtworkMediaRelease(
+  target: HTMLElement,
+  callback: () => void,
+): void {
+  releaseCallbacks.get(target)?.();
+  releaseCallbacks.set(target, callback);
+}
+
 export function localMedia(source?: string): string | undefined {
   // Only a shell-issued same-origin path can reach a media element.
   if (!source || !/^\/(?!\/)[^\\\u0000-\u0020]*$/.test(source)) return;
@@ -58,6 +68,9 @@ export function createArtworkMedia(
 }
 
 export function releaseArtworkMedia(container: HTMLElement): void {
+  const dispose = releaseCallbacks.get(container);
+  releaseCallbacks.delete(container);
+  dispose?.();
   for (const source of container.querySelectorAll("video, img")) {
     if (source instanceof HTMLVideoElement) {
       source.pause();

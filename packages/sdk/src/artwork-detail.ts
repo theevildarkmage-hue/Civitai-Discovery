@@ -1,9 +1,13 @@
 import {
   createArtworkMedia,
+  localMedia,
   mediaWasConfirmedMissing,
+  onArtworkMediaRelease,
   releaseArtworkMedia,
 } from "./artwork-media";
 import type { ArtistArtwork, ArtworkCarousel } from "./artwork-card";
+import { createVideoFeedback } from "./video-feedback";
+import { VideoPlayback } from "./video-playback";
 import "./artwork-action-dialog.css";
 
 export function attachArtworkNavigation(
@@ -105,6 +109,8 @@ type DetailMedia = {
   kind: "image" | "video";
   creator: string;
   media?: string;
+  autoVideo?: boolean;
+  poster?: string;
   unavailable?: () => void;
 };
 
@@ -113,10 +119,14 @@ export function renderArtworkDetailMedia(
   detail: DetailMedia,
 ): void {
   releaseArtworkMedia(target);
-  if (!detail.media) return;
-  const source = detail.media;
+  const source = localMedia(detail.media);
+  if (!source) return;
+  if (detail.kind === "video" && detail.autoVideo) {
+    mountDetailVideo(target, source, detail);
+    return;
+  }
   const requestedAt = performance.now();
-  const media = createArtworkMedia(detail.kind, detail.creator, detail.media);
+  const media = createArtworkMedia(detail.kind, detail.creator, source);
   if (!media) return;
   media.addEventListener(
     "error",
@@ -132,6 +142,40 @@ export function renderArtworkDetailMedia(
     { once: true },
   );
   target.append(media);
+}
+
+function mountDetailVideo(
+  target: HTMLElement,
+  source: string,
+  detail: DetailMedia,
+): void {
+  const feedback = createVideoFeedback(target, "detail", (result) => {
+    if (result.action === "Play video") playback.start();
+    else playback.retry();
+  });
+  const playback = new VideoPlayback({
+    source,
+    inline: false,
+    muted: false,
+    eligible: () =>
+      !document.hidden &&
+      target.isConnected &&
+      target.closest("dialog")?.open === true,
+    mount: (player) => {
+      player.controls = true;
+      player.setAttribute("aria-label", `Video by ${detail.creator}`);
+      const poster = localMedia(detail.poster);
+      if (poster) player.poster = poster;
+      target.prepend(player);
+    },
+    render: (status) => feedback.update(status),
+    unavailable: detail.unavailable,
+  });
+  onArtworkMediaRelease(target, () => {
+    playback.dispose();
+    feedback.dispose();
+  });
+  queueMicrotask(() => playback.start());
 }
 
 export function openArtworkDialog(

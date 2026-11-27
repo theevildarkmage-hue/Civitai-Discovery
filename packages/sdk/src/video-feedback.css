@@ -1,0 +1,43 @@
+.sdk-video-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.sdk-video-feedback-card {
+  position: absolute;
+  z-index: 3;
+  left: 0.5rem;
+  right: 0.5rem;
+  bottom: 3.7rem;
+  justify-content: center;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.5rem;
+  background: #14111df2;
+  color: #faf4ff;
+  font-size: 0.83rem;
+}
+
+.sdk-video-feedback-card button {
+  background: #352447;
+  border-color: #ae82ca;
+  color: #faf4ff;
+}
+
+.artist-stage > .artist-play[data-video-recovery-action] {
+  visibility: hidden;
+}
+
+.sdk-video-feedback-detail {
+  margin-top: 0.55rem;
+}
+
+.artist-card[data-density="compact"]
+  .artist-stage:has(> .sdk-video-feedback-card:not([hidden])) {
+  min-height: 12.5rem;
+}
+
+.artist-card[data-density="compact"] .sdk-video-feedback-card {
+  bottom: 6rem;
+}
