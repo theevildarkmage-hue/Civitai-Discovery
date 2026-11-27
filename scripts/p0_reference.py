@@ -113,6 +113,7 @@ def capture(
     include_calendar: bool = False,
     include_hashes: bool = False,
     include_migrated_gallery: bool = False,
+    include_gallery_paging: bool = False,
 ) -> None:
     if source.resolve() != (Path.cwd() / "artifacts/p0/reference/source").resolve():
         raise ValueError("Run from repository root using the isolated reference export")
@@ -166,13 +167,28 @@ def capture(
             server.env.pop(key)
     results = []
     try:
-        if include_migrated_gallery:
+        if include_migrated_gallery or include_gallery_paging:
             sys.path.insert(0, str(source))
             try:
                 history = importlib.import_module("discovery.history")
                 migrated = history.HistoryArchive(server.root / "history", "Soft")
-                migrated._upsert_normalized(
+                entries = (
                     [
+                        {
+                            "id": ident,
+                            "createdAt": f"2024-11-03T06:{ident % 60:02d}:00Z",
+                            "username": f"Artist {ident:02d}" if ident <= 40 else "High volume",
+                            "url": "https://image.civitai.com/fixture/a.png",
+                            "width": 100,
+                            "height": 200,
+                            "type": "image",
+                            "browsingLevel": 1,
+                            "stats": {"reactionCount": max(0, 100 - ident)},
+                        }
+                        for ident in (*range(1, 41), *range(100, 150))
+                    ]
+                    if include_gallery_paging
+                    else [
                         {
                             "id": 1,
                             "createdAt": "2024-11-03T12:00:00Z",
@@ -186,9 +202,9 @@ def capture(
                             "baseModel": "Pony",
                             "stats": {},
                         }
-                    ],
-                    forced_date="2024-11-03",
+                    ]
                 )
+                migrated._upsert_normalized(entries, forced_date="2024-11-03")
                 with migrated.connect() as db:
                     db.execute("""INSERT INTO days(day,complete,start_utc,end_utc,content_rating)
                         VALUES('2024-11-03',1,'2024-11-03T05:00:00Z','2024-11-04T06:00:00Z','Soft')""")
@@ -262,7 +278,7 @@ def capture(
                         failures.append(str(response.status)) if response.status >= 400 else None
                     ),
                 )
-                if include_migrated_gallery:
+                if include_migrated_gallery or include_gallery_paging:
                     fixtures.install_fixture(page, server.base)
 
                     # Use the pinned backend for the same saved artwork. Keep account and
@@ -295,6 +311,44 @@ def capture(
                             media:'all', loaded:1, scrollY:0}));
                     }""")
                     page.goto(server.base, wait_until="domcontentloaded")
+                    if include_gallery_paging:
+                        artists = page.locator(".creator-card .creator-identity strong")
+                        expect(artists).to_have_count(24)
+                        expect(page.locator("#summary")).to_contain_text(
+                            "40 artists · 40 images · showing 24"
+                        )
+                        expect(page.locator("#summary")).to_contain_text(
+                            "1 hidden by Gallery preferences"
+                        )
+                        page.screenshot(path=output / f"paging-first-{width}.png")
+                        page.evaluate(
+                            "window.firstArtist = document.querySelector('.creator-card')"
+                        )
+                        page.locator("#loadSentinel").scroll_into_view_if_needed()
+                        page.mouse.move(width / 2, height - 60)
+                        page.mouse.wheel(0, 130)
+                        expect(artists).to_have_text(
+                            [f"Artist {ident:02d}" for ident in range(1, 41)]
+                        )
+                        assert page.evaluate(
+                            "window.firstArtist === document.querySelector('.creator-card')"
+                        )
+                        expect(page.locator("#summary")).to_contain_text(
+                            "40 artists · 40 images · showing 40"
+                        )
+                        page.screenshot(path=output / f"paging-end-{width}.png")
+                        assert not errors and not failures, (errors, failures)
+                        results.append(
+                            {
+                                "width": width,
+                                "height": height,
+                                "scenes": ["paging-first", "paging-end"],
+                                "errors": errors,
+                                "failures": failures,
+                            }
+                        )
+                        page.close()
+                        continue
                     expect(page.locator(".creator-card")).to_have_count(1)
                     expect(page.locator(".creator-card")).to_contain_text("FixtureArtist")
                     expect(page.locator("#daySegment")).to_have_value("all")
@@ -475,6 +529,7 @@ if __name__ == "__main__":
     profile_modes.add_argument("--gallery-calendar", action="store_true")
     profile_modes.add_argument("--archive-hashes", action="store_true")
     profile_modes.add_argument("--migrated-gallery", action="store_true")
+    profile_modes.add_argument("--gallery-paging", action="store_true")
     args = parser.parse_args()
     inventory(args.source.resolve(), args.output.resolve())
     capture(
@@ -485,4 +540,5 @@ if __name__ == "__main__":
         include_calendar=args.gallery_calendar,
         include_hashes=args.archive_hashes,
         include_migrated_gallery=args.migrated_gallery,
+        include_gallery_paging=args.gallery_paging,
     )

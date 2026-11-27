@@ -11,6 +11,7 @@ from typing import Literal
 
 from .archive import CHICAGO, LEVELS, Archive, Window, bind_archive_coverage
 from .content_policy import Audience
+from .gallery_counts import GalleryCounts, gallery_counts
 from .gallery_models import matches_model, model_labels
 from .media_availability import MissingArtwork
 from .module_contracts import PersonalView
@@ -46,6 +47,7 @@ class GalleryWindow:
     policy_key: str = ""
     media_type: GalleryMediaType = "all"
     prefer_available: bool = field(default=False, compare=False, repr=False)
+    volume_limit: int | None = None
 
     @property
     def selected_models(self) -> tuple[str, ...]:
@@ -152,6 +154,7 @@ class ArchiveGallery:
         order: GalleryOrder | None = None,
         *,
         metadata_only: bool = False,
+        retain_order: bool = False,
     ) -> dict[str, object]:
         if not 0 <= offset <= MAX_OFFSET:
             raise ValueError("Gallery offset is out of range.")
@@ -225,6 +228,7 @@ class ArchiveGallery:
                 "hasNext": False,
                 "coverage": "missing",
                 "cards": [],
+                "counts": None,
             }
             if not levels:
                 return response
@@ -240,6 +244,7 @@ class ArchiveGallery:
                 response["coverage"] = "partial"
             start, end = visible_window(day, segment)
             window.bind_filters(db)
+            response["counts"] = gallery_counts(db, window, levels, start, end)
             raws = db.execute(
                 f"""SELECT base_model, count(*) AS uses FROM metadata
                 WHERE rating IN ({placeholders}) AND created_ms>=? AND created_ms<?
@@ -277,6 +282,8 @@ class ArchiveGallery:
                     SELECT *, total(reactions) OVER creator_group AS score,
                     max(created_ms) OVER creator_group AS newest,
                     count(*) OVER creator_group AS works,
+                    count(*) FILTER (WHERE media_type='image') OVER creator_group AS all_images,
+                    count(*) FILTER (WHERE media_type='video') OVER creator_group AS all_videos,
                     row_number() OVER (PARTITION BY name_key ORDER BY created_ms DESC,id DESC) AS position,
                     first_value(creator) OVER (
                         PARTITION BY name_key ORDER BY created_ms DESC,id DESC
@@ -289,8 +296,10 @@ class ArchiveGallery:
                         PARTITION BY name_key ORDER BY reactions DESC,created_ms DESC,id DESC
                     ) AS cover_order
                     FROM visible WINDOW creator_group AS (PARTITION BY name_key)
-                ) SELECT id,display_name,media_type,preview,score,works,stats,position
-                    FROM representatives WHERE cover_order=1
+                ) SELECT id,display_name,media_type,preview,score,works,stats,position,
+                    count(*) OVER () AS artist_total,SUM(all_images) OVER () AS image_total,
+                    SUM(all_videos) OVER () AS video_total
+                    FROM representatives WHERE cover_order=1 AND (? IS NULL OR works<?)
                     AND signal_tier(author,name_key)>=?
                     ORDER BY signal_tier(author,name_key),score DESC,newest DESC,name_key
                     LIMIT ? OFFSET ?""",  # noqa: S608
@@ -298,13 +307,25 @@ class ArchiveGallery:
                     *levels,
                     start,
                     end,
+                    window.volume_limit,
+                    window.volume_limit,
                     3 if order and order.view == "new" else 0,
-                    PAGE_SIZE + 1,
-                    offset,
+                    MAX_OFFSET + PAGE_SIZE if retain_order else PAGE_SIZE + 1,
+                    0 if retain_order else offset,
                 ),
             ).fetchall()
-            response["hasNext"] = len(rows) > PAGE_SIZE and offset + PAGE_SIZE <= MAX_OFFSET
-            response["cards"] = [
+            counts = response["counts"]
+            if isinstance(counts, dict):
+                capped = rows[0] if rows else None
+                if capped:
+                    counts.update(
+                        artists=capped["artist_total"],
+                        images=capped["image_total"],
+                        videos=capped["video_total"],
+                    )
+                elif offset == 0:
+                    counts.update(artists=0, images=0, videos=0)
+            all_cards = [
                 {
                     "id": row["id"],
                     "creator": row["display_name"],
@@ -315,9 +336,36 @@ class ArchiveGallery:
                     "stats": reaction_counts(row["stats"]),
                     "position": row["position"],
                 }
-                for row in rows[:PAGE_SIZE]
+                for row in rows
             ]
+            if retain_order:
+                response["archiveOrder"] = all_cards
+                response["cards"] = all_cards[offset : offset + PAGE_SIZE]
+                response["hasNext"] = (
+                    len(rows) > offset + PAGE_SIZE and offset + PAGE_SIZE <= MAX_OFFSET
+                )
+            else:
+                response["cards"] = all_cards[:PAGE_SIZE]
+                response["hasNext"] = len(rows) > PAGE_SIZE and offset + PAGE_SIZE <= MAX_OFFSET
             return response
+
+    def summary(
+        self,
+        window: GalleryWindow,
+        ratings: Sequence[str],
+        keys: frozenset[str],
+    ) -> GalleryCounts | None:
+        if window.day is None:
+            return None
+        with self.archive.connection() as db:
+            window.bind_filters(db)
+            return gallery_counts(
+                db,
+                window,
+                tuple(dict.fromkeys(LEVELS[rating] for rating in ratings)),
+                *visible_window(window.day, window.segment),
+                selected_keys=keys,
+            )
 
     def covers(self, window: GalleryWindow, ratings: Sequence[str]) -> list[Cover]:
         levels = tuple(dict.fromkeys(LEVELS[r] for r in ratings))
@@ -357,10 +405,16 @@ class ArchiveGallery:
                     total(reactions * weight) OVER authors AS weighted_reactions,
                     total(weight) OVER authors AS weight_total
                     FROM weighted WINDOW authors AS (PARTITION BY name_key)
-                ) SELECT * FROM summarized WHERE cover_order=1
+                ) SELECT * FROM summarized WHERE cover_order=1 AND (? IS NULL OR works<?)
                     ORDER BY total_reactions DESC,created_ms DESC,name_key
                     LIMIT ?""",  # noqa: S608 - placeholders only
-                (*levels, *visible_window(day, window.segment), MAX_OFFSET + PAGE_SIZE),
+                (
+                    *levels,
+                    *visible_window(day, window.segment),
+                    window.volume_limit,
+                    window.volume_limit,
+                    MAX_OFFSET + PAGE_SIZE,
+                ),
             ).fetchall()
         return [
             Cover(
@@ -435,18 +489,28 @@ class ArchiveGallery:
     def visible_covers(
         self, window: GalleryWindow, ratings: Sequence[str], covers: Sequence[Cover]
     ) -> set[int]:
-        if window.day is None or not ratings or not covers:
-            return set()
+        shown = self.visible_artists(window, ratings, tuple(cover.artwork for cover in covers))
+        return {cover.artwork for cover in covers if shown.get(cover.artwork) == cover.key}
+
+    def visible_artists(
+        self,
+        window: GalleryWindow,
+        ratings: Sequence[str],
+        ids: Sequence[int],
+    ) -> dict[int, str]:
+        if window.day is None or not ratings or not ids:
+            return {}
+        if len(ids) > 100:
+            raise ValueError("Too many requested representatives.")
         levels = tuple(dict.fromkeys(LEVELS[r] for r in ratings))
         ratings_sql = ",".join("?" for _ in levels)
-        ids = tuple(cover.artwork for cover in covers)
         id_sql = ",".join("?" for _ in ids)
         with self.archive.connection() as db:
             window.bind_filters(db)
             return {
-                row[0]
+                int(row[0]): str(row[1]).casefold()
                 for row in db.execute(
-                    f"""SELECT id FROM metadata WHERE id IN ({id_sql}) AND rating IN ({ratings_sql})
+                    f"""SELECT id,creator FROM metadata WHERE id IN ({id_sql}) AND rating IN ({ratings_sql})
                     AND created_ms>=? AND created_ms<? AND availability='available'
                     AND creator IS NOT NULL AND creator<>'' AND gallery_media(media_type)
                     AND gallery_model(base_model) AND gallery_permitted(id,creator_id,creator)""",  # noqa: S608

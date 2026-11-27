@@ -37,6 +37,8 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
                 "collection_auto": True,
                 "collection_minute": None,
                 "detail_video_sound": True,
+                "hide_high_volume_creators": True,
+                "high_volume_threshold": 50,
                 "apply_account_filters": True,
                 "apply_artwork_filters": True,
                 "apply_tag_filters": True,
@@ -61,7 +63,12 @@ def test_isolated_settings_and_stale_revision(local_app: Harness) -> None:
             ).status_code
             == 422
         )
-        for invalid in ({"collection_coverage": "unlimited"}, {"detail_video_sound": "false"}):
+        for invalid in (
+            {"collection_coverage": "unlimited"},
+            {"detail_video_sound": "false"},
+            {"high_volume_threshold": 55},
+            {"hide_high_volume_creators": 0},
+        ):
             assert (
                 client.put(
                     "/api/settings", json={"revision": 0, "values": invalid}, headers=with_origin
@@ -178,6 +185,8 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
                     "collection_auto": False,
                     "collection_minute": 905,
                     "detail_video_sound": False,
+                    "hide_high_volume_creators": False,
+                    "high_volume_threshold": 150,
                 },
             }
             assert client.put("/api/settings", json=body, headers={"Origin": app.url}).is_success
@@ -196,6 +205,8 @@ def test_settings_and_safe_mode_survive_server_restart(tmp_path: Path) -> None:
                 "collection_auto": False,
                 "collection_minute": 905,
                 "detail_video_sound": False,
+                "hide_high_volume_creators": False,
+                "high_volume_threshold": 150,
                 "apply_account_filters": True,
                 "apply_artwork_filters": True,
                 "apply_tag_filters": False,

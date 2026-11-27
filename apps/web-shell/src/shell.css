@@ -244,6 +244,15 @@ legend {
   font-weight: 650;
   padding-inline: 0.35rem;
 }
+.gallery-volume-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.15rem;
+}
+.gallery-volume-fields select {
+  margin-inline-start: 0.35rem;
+}
 .levels,
 .actions {
   display: flex;

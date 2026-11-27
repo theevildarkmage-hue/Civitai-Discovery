@@ -30,6 +30,7 @@ from .gallery_actions import ActionCommand, GalleryActions, Target
 from .gallery_build import BuildScope
 from .gallery_build_plan import BuildSelection
 from .gallery_calendar import gallery_calendar
+from .gallery_paging import GalleryPageExpired, GalleryPaging, PagingScope
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
 from .media_availability import MissingArtwork
@@ -86,6 +87,7 @@ class ModuleRegistry:
         self.recovery = recovery
         self.previews = previews
         self.archive_gallery = gallery
+        self.gallery_paging = GalleryPaging()
         self.gallery_builder_ready = False
         self.social = social
         self.recommendations = recommendations
@@ -267,6 +269,10 @@ class ModuleRegistry:
     def _scoped_window(self, window: GalleryWindow, viewer: SessionState | None) -> GalleryWindow:
         audience, key = self._audience(viewer)
         return replace(window, audience=audience, policy_key=key)
+
+    def _gallery_volume_limit(self) -> int | None:
+        core = self.settings.read().core
+        return core.high_volume_threshold if core.hide_high_volume_creators else None
 
     def _community_scope(self, app: str, viewer: SessionState) -> CommunityScope:
         with self.lock:
@@ -1024,7 +1030,9 @@ class ModuleRegistry:
             if snap is None or status["refreshing"]:
                 raise ModuleUnavailable("Finish importing your follows and reactions first.")
             ratings = self.settings.read().core.preview_ratings
-            window = self._scoped_window(window, viewer)
+            window = replace(
+                self._scoped_window(window, viewer), volume_limit=self._gallery_volume_limit()
+            )
             resolved = gallery.popular(window, ratings, 0, False, metadata_only=True)
             scope = Scope(
                 app,
@@ -1043,6 +1051,7 @@ class ModuleRegistry:
                             and self._approval(self.packages[app]) == scope.approval
                             and self.settings.read().core.preview_ratings == scope.ratings
                             and self._audience(viewer)[1] == scope.window.policy_key
+                            and self._gallery_volume_limit() == scope.window.volume_limit
                             and social.read(owner)[1]["generation"] == scope.signal
                             and not social.read(owner)[1]["refreshing"]
                         )
@@ -1058,6 +1067,84 @@ class ModuleRegistry:
                 self._seen_set(app, viewer, scope.window.day),
             )
 
+    def _browse_gallery(
+        self,
+        app: str,
+        gallery: ArchiveGallery,
+        window: GalleryWindow,
+        ratings: tuple[str, ...],
+        offset: int,
+        media: bool,
+        viewer: SessionState | None,
+        order: GalleryOrder | None,
+        generation: object,
+        preserve_order: bool,
+        page_order: str | None,
+    ) -> dict[str, object]:
+        def scope(selected: GalleryWindow) -> PagingScope:
+            if selected.day is None:
+                raise GalleryOutdated("The gallery page requires a selected archive window.")
+            audience = selected.audience
+            rules = (
+                (audience.rules.generation, audience.switches)
+                if audience is not None and audience.rules is not None
+                else (selected.policy_key, None)
+            )
+            return PagingScope(
+                app=app,
+                approval=self._approval(self.packages[app]),
+                owner=viewer.owner_id if viewer else None,
+                day=selected.day.isoformat(),
+                segment=selected.segment,
+                media=selected.media_type,
+                models=selected.selected_models,
+                ratings=ratings,
+                content_key=repr(rules),
+                mode=order.view if order else "popular",
+                personal_generation=generation if isinstance(generation, str) else None,
+                volume_limit=selected.volume_limit,
+            )
+
+        if page_order:
+            try:
+                candidates, frame, has_next = self.gallery_paging.page(
+                    page_order,
+                    scope(window),
+                    offset,
+                )
+            except GalleryPageExpired as error:
+                raise GalleryOutdated("Gallery reading scope changed.") from error
+            ids = tuple(ident for card in candidates if isinstance(ident := card.get("id"), int))
+            eligible = gallery.visible_artists(window, ratings, ids)
+            visible = [
+                {**card, "hasMedia": bool(media and card["hasMedia"])}
+                for card in candidates
+                if isinstance(ident := card.get("id"), int)
+                and isinstance(name := card.get("creator"), str)
+                and eligible.get(ident) == name.casefold()
+            ]
+            frame.update(cards=visible, offset=offset, hasNext=has_next, pageOrder=page_order)
+            frame["countsAtStart"] = frame.pop("_policyAtStart", None) != window.policy_key or len(
+                visible
+            ) != len(ids)
+            return frame
+
+        frame = gallery.popular(window, ratings, offset, media, order, retain_order=preserve_order)
+        cards = frame.pop("archiveOrder", None)
+        if preserve_order and isinstance(cards, list) and cards:
+            # Internal ordering never leaves core. Publish only the current page
+            # and an opaque owner/package-bound ticket.
+            base = {
+                key: value
+                for key, value in frame.items()
+                if key not in {"cards", "offset", "hasNext"}
+            }
+            base["_policyAtStart"] = window.policy_key
+            frame["pageOrder"] = self.gallery_paging.begin(
+                scope(window.resolved(frame)), cards, base
+            )
+        return frame
+
     def gallery(
         self,
         app: str,
@@ -1066,11 +1153,15 @@ class ModuleRegistry:
         view: PersonalView | None = None,
         viewer: SessionState | None = None,
         generation: str | None = None,
+        preserve_order: bool = False,
+        page_order: str | None = None,
     ) -> dict[str, object]:
         with self.lock:
             gallery, media = self._gallery_for(app)
             ratings = self.settings.read().core.preview_ratings
-            window = self._scoped_window(window, viewer)
+            window = replace(
+                self._scoped_window(window, viewer), volume_limit=self._gallery_volume_limit()
+            )
             content = (
                 {"needsTags": True, **self.content.status(viewer.owner_id)}
                 if self.content is not None
@@ -1084,7 +1175,22 @@ class ModuleRegistry:
                 return self._decorate_seen(
                     app,
                     viewer,
-                    {**gallery.popular(window, ratings, offset, media), "content": content},
+                    {
+                        **self._browse_gallery(
+                            app,
+                            gallery,
+                            window,
+                            ratings,
+                            offset,
+                            media,
+                            viewer,
+                            None,
+                            None,
+                            preserve_order,
+                            page_order,
+                        ),
+                        "content": content,
+                    },
                 )
             if viewer is None or not viewer.authenticated or viewer.owner_id is None:
                 raise ModuleUnavailable("Personal gallery is unavailable.")
@@ -1113,6 +1219,7 @@ class ModuleRegistry:
                     )
                 except RecommendationOutdated as error:
                     raise GalleryOutdated("Prepared recommendations changed.") from error
+                counts = recommendation.pop("counts")
                 return self._decorate_seen(
                     app,
                     viewer,
@@ -1122,6 +1229,7 @@ class ModuleRegistry:
                         "hasNext": has_next,
                         "personal": status,
                         "recommendation": recommendation,
+                        "counts": counts,
                         "content": content,
                     },
                 )
@@ -1132,16 +1240,18 @@ class ModuleRegistry:
                 and not generation
             ):
                 raise GalleryOutdated("Personal signals changed.")
-            result = gallery.popular(
+            result = self._browse_gallery(
+                app,
+                gallery,
                 window,
                 ratings,
                 offset,
                 media,
-                GalleryOrder(
-                    view,
-                    snap,
-                    viewer.owner_name,
-                ),
+                viewer,
+                GalleryOrder(view, snap, viewer.owner_name),
+                status["generation"],
+                preserve_order,
+                page_order,
             )
             return self._decorate_seen(
                 app, viewer, {**result, "personal": status, "content": content}

@@ -27,8 +27,8 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 43 |
-| Partial | 38 |
+| Passed | 44 |
+| Partial | 37 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
@@ -125,6 +125,8 @@ Storage can check and repair a selected period's archive membership without a pr
 
 Daily Gallery can now start at the selected dated window without paging from the newest feed. The built browser checked the single compatibility fallback, waited on an actual fixture-backed rate limit, opened the saved archive, reported an unreachable date, and deferred an unusually thin capture without discarding saved records. Core preserves equal-timestamp items, retires invalid cursors safely, and cannot widen ratings or bypass a denied request. Captures are under `artifacts/foundation/dated-collection`. Limited live public reads support the dated cursor as far back as the tested July 2023 boundary. They do not verify entire live periods or authenticated maturity coverage. See [ADR-0028](../decisions/ADR-0028-dated-archive-listings.md).
 
+Daily Gallery now appends to the artwork already on screen and distinguishes the eligible totals, Civitai exclusions, pending tag checks and saved volume preference. The pinned v3 browser replay and built v4 browser agreed on the order of forty named creators and the 50-work exclusion. In v4 a held page failed without losing any cards. The explicit retry preserved order even after a reaction changed. A failed cover variant used the authorized original and a completed tag check did not reorder or widen the reading ticket. Desktop and tablet captures, legacy comparisons, and the prior strict shell images are under `artifacts/foundation/gallery-continuation`. See [ADR-0029](../decisions/ADR-0029-pinned-gallery-reading-order.md).
+
 ## Continuation point
 
-Continue D08 with continuous Daily Gallery paging and eligible artist, artwork and hidden-count summaries. Reuse the shared downward-continuation observer and preserve the active order without letting old requests or newly hidden items repopulate the browser. Add identical-corpus failure and repeated-demand cases. Then finish D15's cross-tab and reload restoration without falsely recording viewing history. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.
+Finish D15's cross-tab and reload restoration without falsely recording viewing history. Reconstruct only freshly authorized Daily pages before returning to a previously loaded position. Preserve a Time Machine walk or creator-history location only while the same authorized content is present. A changed view, date, policy or creator must not replay the old offset. Do not mark P7 or the broader P8 migration ready from this checkpoint. Hosted Supabase remains deferred.

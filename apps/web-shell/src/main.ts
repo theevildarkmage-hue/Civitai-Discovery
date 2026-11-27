@@ -27,6 +27,8 @@ type Preferences = {
   collection_auto: boolean;
   collection_minute: number | null;
   detail_video_sound: boolean;
+  hide_high_volume_creators: boolean;
+  high_volume_threshold: 50 | 100 | 150 | 200;
   apply_account_filters: boolean;
   apply_artwork_filters: boolean;
   apply_tag_filters: boolean;
@@ -107,6 +109,11 @@ const port = element<HTMLInputElement>("port");
 const capture = captureFields();
 element("collection-controls").append(capture.root);
 const playbackSound = element<HTMLInputElement>("detail-video-sound");
+const hideHighVolume = element<HTMLInputElement>("hide-high-volume-creators");
+const highVolumeLimit = element<HTMLSelectElement>("high-volume-threshold");
+hideHighVolume.addEventListener("change", () => {
+  highVolumeLimit.disabled = !hideHighVolume.checked;
+});
 const portError = element("port-error");
 const safe = element<HTMLButtonElement>("safe-mode");
 const report = element<HTMLButtonElement>("export");
@@ -132,16 +139,22 @@ contentSummary.bind({
 });
 loadArtworkAppearance();
 function announceContentChange(): void {
-  window.dispatchEvent(new Event("discovery-content-change"));
+  announcePreferenceChange("discovery-content-change");
+}
+function announcePreferenceChange(key: string): void {
+  window.dispatchEvent(new Event(key));
   try {
-    localStorage.setItem("discovery-content-change", String(Date.now()));
+    localStorage.setItem(key, String(Date.now()));
   } catch {
     // The settings commit and this tab still work without browser storage.
   }
 }
 window.addEventListener("storage", (event) => {
-  if (event.key === "discovery-content-change") {
-    window.dispatchEvent(new Event("discovery-content-change"));
+  if (
+    event.key === "discovery-content-change" ||
+    event.key === "discovery-gallery-preferences"
+  ) {
+    window.dispatchEvent(new Event(event.key));
   }
   if (event.key === "discovery-preferences-revision") {
     void request<Settings>("/api/settings")
@@ -183,6 +196,9 @@ async function loadSettings(): Promise<void> {
       minute: settings.values.collection_minute,
     });
     playbackSound.checked = settings.values.detail_video_sound;
+    hideHighVolume.checked = settings.values.hide_high_volume_creators;
+    highVolumeLimit.value = String(settings.values.high_volume_threshold);
+    highVolumeLimit.disabled = !hideHighVolume.checked;
     for (const input of levelInputs) {
       input.checked = settings.values.preview_ratings.includes(input.value);
       input.disabled = false;
@@ -229,6 +245,8 @@ async function saveSettings(snapshot: Settings): Promise<void> {
         collection_auto: collection.enabled,
         collection_minute: collection.minute,
         detail_video_sound: playbackSound.checked,
+        hide_high_volume_creators: hideHighVolume.checked,
+        high_volume_threshold: Number(highVolumeLimit.value),
         apply_account_filters: accountFilter.checked,
         apply_artwork_filters: artworkFilter.checked,
         apply_tag_filters: tagFilter.checked,
@@ -246,6 +264,12 @@ async function saveSettings(snapshot: Settings): Promise<void> {
       values.apply_tag_filters !== snapshot.values.apply_tag_filters
     )
       announceContentChange();
+    else if (
+      values.hide_high_volume_creators !==
+        snapshot.values.hide_high_volume_creators ||
+      values.high_volume_threshold !== snapshot.values.high_volume_threshold
+    )
+      announcePreferenceChange("discovery-gallery-preferences");
     try {
       localStorage.setItem(
         "discovery-preferences-revision",

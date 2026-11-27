@@ -207,6 +207,8 @@ Assign one disposition per parity requirement and regenerate the gate summary wi
 
 Create docs/roadmap/phase-ledger.md with each phase status NOT_STARTED / IN_PROGRESS / BLOCKED / PASSED, start/end timestamps, commit, requirement IDs, test commands/results, artifact paths, defects and next action. Maintain docs/requirements/traceability.md with R ID, implementation path, test ID, status and evidence. Maintain docs/decisions/ADR-xxxx.md with context, options, evidence, decision, consequences, status and supersession. Keep a legacy parity register and issue disposition register. Store evidence under a local ignored artifacts/<phase>/<run-id>/ directory; include screenshot index, browser trace, logs and benchmark JSON where appropriate. Do not commit raw traces or screenshots without sanitization.
 
+For gallery paging, preserve a reader's active order through background evidence changes without treating the order as authorization. Replay the same named corpus in v3 and the built v4 browser and confirm that scope changes retire reads, transient failures do not remove loaded artwork, and the three distinct exclusion statuses are not combined into an unverified count. See ADR-0029 and parity row D08.
+
 Phase completion report template:
 
 - Phase and commit; scope and requirement IDs.

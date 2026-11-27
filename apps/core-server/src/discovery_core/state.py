@@ -75,6 +75,8 @@ class CorePreferences(BaseModel):
     collection_auto: bool = True
     collection_minute: Annotated[int, Field(ge=0, lt=1440)] | None = None
     detail_video_sound: bool = True
+    hide_high_volume_creators: bool = True
+    high_volume_threshold: Literal[50, 100, 150, 200] = 50
     apply_account_filters: bool = True
     apply_artwork_filters: bool = True
     apply_tag_filters: bool = True

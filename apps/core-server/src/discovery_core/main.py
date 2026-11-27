@@ -454,6 +454,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         view: PersonalView | None = None,
         generation: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
         prefer_available: bool = False,
+        preserve_order: bool = False,
+        page_order: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
     ) -> dict[str, object]:
         registry = services.modules
         if registry is None or len(app_id) > 40:
@@ -472,12 +474,18 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 view,
                 request.state.discovery_viewer,
                 generation,
+                preserve_order,
+                page_order,
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="App gallery is unavailable.") from None
         except GalleryOutdated:
             raise HTTPException(
-                status_code=409, detail="Personal gallery changed. Start again on page one."
+                status_code=409,
+                detail={
+                    "code": "gallery-outdated",
+                    "message": "The gallery changed. Start again on page one.",
+                },
             ) from None
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid gallery window.") from None

@@ -1,3 +1,4 @@
+import { appendOnApproach } from "../../../packages/sdk/src/scroll-append";
 import {
   mediaFilter,
   mediaSelection,
@@ -38,6 +39,7 @@ import {
 } from "./card-decorations";
 import { cardMenu } from "./card-menu";
 import { readGallerySelection, saveGallerySelection } from "./gallery-session";
+import { RequestError } from "./request-error";
 
 export type PersonalView = "followed" | "new" | "for-you" | "emerging";
 type View = "popular" | PersonalView;
@@ -95,6 +97,16 @@ type GalleryPage = GalleryWindow & {
   offset: number;
   pageSize: number;
   hasNext: boolean;
+  pageOrder?: string;
+  countsAtStart?: boolean;
+  counts?: {
+    artists: number;
+    images: number;
+    videos: number;
+    accountHidden: number;
+    pendingPolicy: number;
+    preferenceHidden: number;
+  } | null;
   coverage: "missing" | "partial" | "complete";
   cards: GalleryCard[];
   models: string[];
@@ -182,6 +194,7 @@ export function renderGallery(
 ): () => GalleryPosition | undefined {
   section.classList.add("daily-gallery");
   let releaseDeck: (() => void) | undefined;
+  let stopAppending: (() => void) | undefined;
   const controls = element("form");
   const heading = section.querySelector("h4");
   const previousHeading = heading?.textContent ?? "Popular artists";
@@ -198,6 +211,7 @@ export function renderGallery(
       : undefined;
   if (resume) viewChoice.value = resume.view;
   let painted: Omit<GalleryPosition, "scroll"> | undefined;
+  let markReadingCounts: (() => void) | undefined;
   viewLabel.append(viewChoice);
   if (views.length) controls.append(viewLabel);
   controls.className = "gallery-controls";
@@ -383,7 +397,7 @@ export function renderGallery(
   controls.append(artworkAppearanceMenu(), filterPanel);
   let generation = 0;
   let clearCovers: ReturnType<typeof watchArtworkCovers> | undefined;
-  let stopSeen: (() => void) | undefined;
+  let stopSeen: ReturnType<typeof watchSeen> | undefined;
   let releaseLayout: (() => void) | undefined;
   let displayedSignals: string | null = null;
   let poll: number | undefined;
@@ -473,15 +487,39 @@ export function renderGallery(
               : "Tag filtering is on. Discovery hides artwork until its tags are checked.";
     window.clearTimeout(tagPoll);
     if (data.running) {
-      tagPoll = window.setTimeout(() => {
-        if (section.isConnected && !section.closest("[hidden]")) {
-          void load(
-            selected.day,
-            selected.segment,
-            0,
-            undefined,
-            selected.selectedModels,
-          );
+      tagPoll = window.setTimeout(async () => {
+        if (
+          !section.isConnected ||
+          section.closest("[hidden]") ||
+          activeWindow !== selected
+        )
+          return;
+        try {
+          const fresh = await request<GateStatus>("/api/content-controls");
+          if (!section.isConnected || activeWindow !== selected) return;
+          if (fresh.running) updateContent(fresh, selected);
+          else if (data.running === "import" || !painted?.representatives)
+            await load(
+              selected.day,
+              selected.segment,
+              0,
+              undefined,
+              selected.selectedModels,
+            );
+          else {
+            updateContent({ ...fresh, queued: false }, selected);
+            if (!fresh.failed) {
+              markReadingCounts?.();
+              contentInfo.textContent =
+                "Tag checks finished. Show artists to include newly eligible work without changing this reading order.";
+            }
+          }
+        } catch {
+          if (section.isConnected && activeWindow === selected) {
+            checkTags.disabled = false;
+            contentInfo.textContent =
+              "Tag status could not be checked. Existing content controls still apply.";
+          }
         }
       }, 1000);
     }
@@ -499,7 +537,7 @@ export function renderGallery(
         {},
       );
       if (section.isConnected && activeWindow === selected) {
-        if (data.queued && !data.running)
+        if (data.queued && !data.running && !painted?.representatives)
           await load(
             selected.day,
             selected.segment,
@@ -532,12 +570,18 @@ export function renderGallery(
     }
   };
   window.addEventListener("discovery-content-change", refreshForPolicy);
+  window.addEventListener("discovery-gallery-preferences", refreshForPolicy);
   const policyLifecycle = new MutationObserver(() => {
     if (!section.isConnected) {
       window.removeEventListener("discovery-content-change", refreshForPolicy);
+      window.removeEventListener(
+        "discovery-gallery-preferences",
+        refreshForPolicy,
+      );
       calendar.dispose();
       build?.dispose();
       restoringSelection?.abort();
+      stopAppending?.();
       stopSeen?.();
       releaseLayout?.();
       releaseLayout = undefined;
@@ -633,6 +677,7 @@ export function renderGallery(
     selectedModels: string[] = currentModels(),
     restore?: GalleryPosition,
     preferAvailable = false,
+    readOrder?: string,
   ) {
     restoringSelection?.abort();
     const view = openView();
@@ -653,9 +698,12 @@ export function renderGallery(
         view === "popular" ? previousHeading : viewLabels[view];
     const current = ++generation;
     painted = undefined;
+    markReadingCounts = undefined;
     releaseLayout?.();
     releaseLayout = restore ? holdArtworkLayout(results) : undefined;
     clearCovers?.();
+    stopAppending?.();
+    stopAppending = undefined;
     stopSeen?.();
     releaseDeck?.();
     status.textContent = "Loading artists…";
@@ -667,6 +715,7 @@ export function renderGallery(
       app_id: app,
       segment: period,
       offset: String(offset),
+      preserve_order: String(!isRecommendation(view)),
     });
     if (day) params.set("day", day);
     if (preferAvailable) params.set("prefer_available", "true");
@@ -675,6 +724,7 @@ export function renderGallery(
     selectedModels.forEach((model) => params.append("model", model));
     if (view !== "popular") params.set("view", view);
     if (snapshot) params.set("generation", snapshot);
+    if (readOrder) params.set("page_order", readOrder);
     try {
       const data = await request<GalleryPage>(`/api/app-gallery?${params}`);
       if (current !== generation || !section.isConnected) return;
@@ -714,7 +764,7 @@ export function renderGallery(
       if (data.recommendation)
         updateRecommendation(data.recommendation, selected);
       const coverage = {
-        complete: "Archive coverage complete for your allowed ratings.",
+        complete: "Archive coverage complete.",
         partial: "Archive coverage is partial for your allowed ratings.",
         missing: "No collection coverage recorded for this window.",
       }[data.coverage];
@@ -728,15 +778,56 @@ export function renderGallery(
               ? `No eligible smaller creators were confirmed for this window. ${coverage}`
               : `No artists match this window and your global filters. ${coverage}`;
       const cards = element("ol");
-      const sources = new Map<HTMLElement, string>();
-      const unseen = new Map<HTMLElement, () => number>();
+      const displayed = new Set<number>();
+      const counts = data.counts;
+      let countsAtStart = Boolean(data.countsAtStart);
+      const countLabel = (count: number, unit: string) =>
+        `${count.toLocaleString()} ${unit}${count === 1 ? "" : "s"}`;
+      function updateCount() {
+        if (
+          !counts ||
+          (!counts.artists &&
+            !counts.accountHidden &&
+            !counts.pendingPolicy &&
+            !counts.preferenceHidden) ||
+          data.personal?.state === "missing" ||
+          (isRecommendation(view) && !data.recommendation?.ready)
+        )
+          return;
+        const showing = cards.children.length;
+        status.textContent =
+          (showing
+            ? `Artists ${data.offset + 1}\u2013${data.offset + showing}. `
+            : "No artists on this page. ") +
+          `${countLabel(counts.artists, "artist")} \u00b7 ${countLabel(counts.images, "image")}` +
+          (counts.videos
+            ? ` \u00b7 ${countLabel(counts.videos, "video")}`
+            : "") +
+          ` \u00b7 showing ${showing.toLocaleString()}. ` +
+          (counts.accountHidden
+            ? `${counts.accountHidden.toLocaleString()} hidden by Civitai controls. `
+            : "") +
+          (counts.pendingPolicy
+            ? `${counts.pendingPolicy.toLocaleString()} awaiting tag checks. `
+            : "") +
+          (counts.preferenceHidden
+            ? `${counts.preferenceHidden.toLocaleString()} hidden by Gallery preferences. `
+            : "") +
+          (countsAtStart
+            ? "Totals are from the start of this view. Show artists to refresh. "
+            : "") +
+          coverage;
+      }
+      markReadingCounts = () => {
+        countsAtStart = true;
+        updateCount();
+      };
       cards.className = "gallery-cards artist-deck";
       cards.start = data.offset + 1;
       const deck = new ArtworkDeck(
         section,
         document.getElementById("navigation") ?? undefined,
       );
-      const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
       const parameters = new URLSearchParams({ app_id: app });
       appendGalleryWindow(parameters, selected);
       async function readDecorations(ids: Iterable<number>) {
@@ -753,84 +844,92 @@ export function renderGallery(
           hideArtist,
         },
       );
-      for (const card of data.cards) {
-        const rendered = renderArtworkCard(
-          card,
-          {
-            element: "li",
-            autoPlay: true,
-            archiveDay: data.day,
-            react: react
-              ? (...command) => react(selected, ...command)
-              : undefined,
-            follow: follow
-              ? (...command) => follow(selected, ...command)
-              : undefined,
-            readDecoration: decorations
-              ? async (id) => (await readDecorations([id]))[String(id)]
-              : undefined,
-            accountActions:
-              social && openAccountActions
-                ? (area, artwork, update) =>
-                    openAccountActions(area, artwork, selected, update)
+      function mount(incoming: GalleryPage["cards"]) {
+        const sources = new Map<HTMLElement, string>();
+        const unseen = new Map<HTMLElement, () => number>();
+        const lookup = new Map<number, ReturnType<typeof renderArtworkCard>>();
+        for (const card of incoming) {
+          if (displayed.has(card.id)) continue;
+          displayed.add(card.id);
+          const rendered = renderArtworkCard(
+            card,
+            {
+              element: "li",
+              autoPlay: true,
+              archiveDay: data.day,
+              react: react
+                ? (...command) => react(selected, ...command)
                 : undefined,
-            media: (id, cover) => galleryMedia(app, id, selected, cover),
-            poster: (id) => galleryMedia(app, id, selected, false, true),
-            recoverCover: originalCover,
-            focusFallback: submit,
-            menu,
-            navigate: (id, destination) => {
-              const query = new URLSearchParams({
-                app_id: app,
-                artwork: String(id),
-              });
-              query.set(
-                typeof destination === "number" ? "position" : "step",
-                String(destination),
-              );
-              appendGalleryWindow(query, selected);
-              return request<ArtworkSelection>(
-                `/api/app-gallery-artwork?${query}`,
-              );
+              follow: follow
+                ? (...command) => follow(selected, ...command)
+                : undefined,
+              readDecoration: decorations
+                ? async (id) => (await readDecorations([id]))[String(id)]
+                : undefined,
+              accountActions:
+                social && openAccountActions
+                  ? (area, artwork, update) =>
+                      openAccountActions(area, artwork, selected, update)
+                  : undefined,
+              media: (id, cover) => galleryMedia(app, id, selected, cover),
+              poster: (id) => galleryMedia(app, id, selected, false, true),
+              recoverCover: originalCover,
+              focusFallback: submit,
+              menu,
+              navigate: (id, destination) => {
+                const query = new URLSearchParams({
+                  app_id: app,
+                  artwork: String(id),
+                });
+                query.set(
+                  typeof destination === "number" ? "position" : "step",
+                  String(destination),
+                );
+                appendGalleryWindow(query, selected);
+                return request<ArtworkSelection>(
+                  `/api/app-gallery-artwork?${query}`,
+                );
+              },
+              reproject: (creator, position) => {
+                const query = new URLSearchParams({
+                  app_id: app,
+                  creator,
+                  position: String(position),
+                });
+                appendGalleryWindow(query, selected);
+                return request<ArtworkSelection>(
+                  `/api/app-gallery-creator?${query}`,
+                );
+              },
+              removed: (_artwork, reason) => {
+                painted = undefined;
+                unseen.delete(rendered.trigger);
+                lookup.delete(card.id);
+                if (current === generation && section.isConnected) {
+                  markReadingCounts?.();
+                  status.append(
+                    reason === "filtered"
+                      ? " An artwork no longer matches your content controls."
+                      : " An artwork is no longer available.",
+                  );
+                }
+              },
+              open: (artwork, _, carousel, update) =>
+                open(artwork, selected, carousel, update),
             },
-            reproject: (creator, position) => {
-              const query = new URLSearchParams({
-                app_id: app,
-                creator,
-                position: String(position),
-              });
-              appendGalleryWindow(query, selected);
-              return request<ArtworkSelection>(
-                `/api/app-gallery-creator?${query}`,
-              );
-            },
-            removed: (_artwork, reason) => {
-              painted = undefined;
-              unseen.delete(rendered.trigger);
-              lookup.delete(card.id);
-              if (current === generation && section.isConnected) {
-                const remaining = cards.children.length;
-                const removed = data.cards.length - remaining;
-                status.textContent =
-                  reason === "filtered"
-                    ? "An artwork no longer matches your content controls. " +
-                      coverage
-                    : remaining
-                      ? `Showing ${remaining} of ${data.cards.length} artists on this page. ${removed === 1 ? "One has" : `${removed} have`} no available artwork. ${coverage}`
-                      : `No artwork on this page can be previewed. ${coverage}`;
-              }
-            },
-            open: (artwork, _, carousel, update) =>
-              open(artwork, selected, carousel, update),
-          },
-          deck,
-          sources,
-        );
-        if (trackSeen) unseen.set(rendered.trigger, rendered.artwork);
-        cards.append(rendered.element);
-        lookup.set(card.id, rendered);
+            deck,
+            sources,
+          );
+          if (trackSeen) unseen.set(rendered.trigger, rendered.artwork);
+          cards.append(rendered.element);
+          lookup.set(card.id, rendered);
+        }
+        return { sources, unseen, lookup };
       }
+
+      const { sources, unseen, lookup } = mount(data.cards);
       if (data.cards.length) results.append(cards);
+      updateCount();
       painted = {
         view,
         window: selected,
@@ -840,14 +939,16 @@ export function renderGallery(
       };
       if (sources.size || decorations)
         clearCovers = watchArtworkCovers(section, sources, originalCover);
-      if (decorations && lookup.size) {
-        void readDecorations(lookup.keys())
+      function decorate(recent: typeof lookup) {
+        if (!decorations || !recent.size) return;
+        void readDecorations(recent.keys())
           .then((data) => {
             if (current !== generation || !section.isConnected) return;
-            clearCovers?.add(decorateCardPage(parameters, lookup, data));
+            clearCovers?.add(decorateCardPage(parameters, recent, data));
           })
           .catch(() => undefined);
       }
+      decorate(lookup);
       if (trackSeen) {
         const seenQuery = new URLSearchParams({ app_id: app });
         appendGalleryWindow(seenQuery, selected);
@@ -865,7 +966,8 @@ export function renderGallery(
       }
       const pages = element("div");
       pages.className = "actions";
-      function pageButton(title: string, next: number) {
+      let next = data.offset + data.pageSize;
+      function pageButton(title: string, jump: () => number) {
         const button = element("button", title);
         button.type = "button";
         button.addEventListener("click", () => {
@@ -874,18 +976,97 @@ export function renderGallery(
           void load(
             data.day,
             data.segment,
-            next,
-            (isRecommendation(view)
-              ? data.recommendation?.generation
-              : data.personal?.generation) ?? undefined,
+            jump(),
+            activeSnapshot,
+            selected.selectedModels,
+            undefined,
+            false,
+            data.pageOrder,
           );
         });
         pages.append(button);
+        return button;
       }
       if (data.offset > 0)
-        pageButton("Previous page", Math.max(0, data.offset - data.pageSize));
-      if (data.hasNext) pageButton("Next page", data.offset + data.pageSize);
+        pageButton("Previous page", () =>
+          Math.max(0, data.offset - data.pageSize),
+        );
+      const jumpAhead = data.hasNext
+        ? pageButton("Next page", () => next)
+        : undefined;
       if (pages.children.length) results.append(pages);
+      if (data.hasNext && (data.pageOrder || activeSnapshot)) {
+        stopAppending = appendOnApproach(
+          results,
+          async (signal) => {
+            const query = new URLSearchParams({
+              app_id: app,
+              offset: String(next),
+            });
+            appendGalleryWindow(query, selected);
+            if (view !== "popular") query.set("view", view);
+            if (data.pageOrder) query.set("page_order", data.pageOrder);
+            if (activeSnapshot) query.set("generation", activeSnapshot);
+            const page = await request<GalleryPage>(
+              `/api/app-gallery?${query}`,
+              undefined,
+              { signal },
+            );
+            if (
+              signal.aborted ||
+              current !== generation ||
+              !section.isConnected ||
+              section.closest("[hidden]") ||
+              page.offset !== next ||
+              page.day !== data.day ||
+              page.segment !== data.segment ||
+              page.mediaFilter !== selected.mediaFilter ||
+              page.selectedModels.join("\n") !==
+                selected.selectedModels.join("\n") ||
+              page.pageOrder !== data.pageOrder
+            )
+              throw new RequestError(
+                "The gallery changed. Start again on page one.",
+                "gallery-outdated",
+              );
+            const batch = mount(page.cards);
+            next += page.pageSize;
+            if (jumpAhead && !page.hasNext) jumpAhead.remove();
+            if (batch.sources.size) {
+              if (clearCovers) clearCovers.add(batch.sources);
+              else
+                clearCovers = watchArtworkCovers(
+                  section,
+                  batch.sources,
+                  originalCover,
+                );
+            }
+            for (const [node, resolver] of batch.unseen)
+              stopSeen?.observe(node, resolver);
+            decorate(batch.lookup);
+            countsAtStart ||= Boolean(page.countsAtStart);
+            updateCount();
+            return {
+              more: page.hasNext,
+              done:
+                next >= 12012 && counts && counts.artists > next
+                  ? "This reading session reached its limit. Narrow the gallery filters to see more artists."
+                  : undefined,
+            };
+          },
+          (error) =>
+            error instanceof RequestError && error.code === "gallery-outdated"
+              ? () =>
+                  void load(
+                    selected.day,
+                    selected.segment,
+                    0,
+                    undefined,
+                    selected.selectedModels,
+                  )
+              : undefined,
+        );
+      }
       if (restore) {
         // A saved pixel offset is only meaningful against the freshly approved order.
         const unchanged =
@@ -915,7 +1096,8 @@ export function renderGallery(
         info.textContent = "Saved personal data could not be loaded.";
       }
       const restart =
-        view !== "popular" && (offset > 0 || snapshot !== undefined);
+        readOrder !== undefined ||
+        (view !== "popular" && (offset > 0 || snapshot !== undefined));
       const retry = element(
         "button",
         restart ? "Back to first page" : "Try again",

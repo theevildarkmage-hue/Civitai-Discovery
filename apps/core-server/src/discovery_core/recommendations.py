@@ -15,6 +15,7 @@ from .archive import LEVELS
 from .archive_gallery import MAX_OFFSET, PAGE_SIZE, ArchiveGallery, Cover, GalleryWindow
 from .civitai_gateway import bounded_int, bounded_text
 from .follower_counts import FollowerCounts, follower_count
+from .gallery_counts import GalleryCounts
 from .gallery_taste import (
     Candidate,
     TasteObservation,
@@ -111,6 +112,7 @@ class Plan:
     emerging: tuple[Cover, ...]
     partial: bool
     indicators: dict[int, dict[str, object]]
+    counts: dict[PlanView, GalleryCounts | None]
 
 
 class Context:
@@ -471,17 +473,27 @@ class Recommendations:
                 if rows
                 else ([], False)
             )
+            for_you = tuple(lookup[row.artwork] for row in order_for_you(ranked))
+            emerging = tuple(lookup[row.artwork] for row in order_for_you(ranked, emerging=True))
             draft = Plan(
                 scope,
                 uuid.uuid4().hex,
                 self.clock() + PAGE_TTL,
-                tuple(lookup[row.artwork] for row in order_for_you(ranked)),
-                tuple(lookup[row.artwork] for row in order_for_you(ranked, emerging=True)),
+                for_you,
+                emerging,
                 partial,
                 {
                     row.artwork: details
                     for row in ranked
                     if (details := recommendation_indicator(row)) is not None
+                },
+                {
+                    "for-you": self.archive.summary(
+                        scope.window, scope.ratings, frozenset(row.key for row in for_you)
+                    ),
+                    "emerging": self.archive.summary(
+                        scope.window, scope.ratings, frozenset(row.key for row in emerging)
+                    ),
                 },
             )
             credentials = self.gateway.credential() if rows else None
@@ -523,6 +535,7 @@ class Recommendations:
                 "busy": self.in_progress is not None and self.in_progress != scope,
                 "failed": self.failed == scope,
                 "partial": plan.partial if plan else False,
+                "counts": plan.counts[view] if plan else None,
             }
             if plan is None:
                 return [], False, state

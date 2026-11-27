@@ -161,6 +161,28 @@
             <p class="hint">Inline gallery videos always start muted.</p>
           </fieldset>
           <fieldset>
+            <legend>Daily Gallery preferences</legend>
+            <div class="gallery-volume-fields">
+              <label>
+                <input type="checkbox" id="hide-high-volume-creators" />
+                Hide high-volume artists
+              </label>
+              <label for="high-volume-threshold">
+                High-volume threshold
+                <select id="high-volume-threshold">
+                  <option value="50">50+ works</option>
+                  <option value="100">100+ works</option>
+                  <option value="150">150+ works</option>
+                  <option value="200">200+ works</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint">
+              Applies to every Daily Gallery view without changing saved
+              artwork.
+            </p>
+          </fieldset>
+          <fieldset>
             <legend>Metadata collection</legend>
             <div id="collection-controls"></div>
             <p class="hint">
