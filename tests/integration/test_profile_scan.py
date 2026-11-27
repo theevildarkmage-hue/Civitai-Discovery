@@ -6,6 +6,7 @@ from threading import Event
 
 import httpx
 import pytest
+from discovery_core import profile_scan
 from discovery_core.profile_import import CHECKPOINT_AGE, ProfileImport
 from discovery_core.profile_scan import ProfileScan
 from discovery_core.social_gateway import SocialError, SocialGateway
@@ -173,3 +174,59 @@ def test_publication_replacement_is_atomic_and_cannot_be_read_through_an_old_rec
     assert scan.published(42) == new
     scan.clear(42, forget=True)
     assert scan.published(42) is None and scan.creator_counts(new, (9,)) == {}
+
+
+def test_bounded_worker_yields_and_canceled_network_reply_has_no_write_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert profile_scan.PROFILE_WINDOW_PAGES == 128 and profile_scan.PROFILE_PAGE_LIMIT == 10_000
+    monkeypatch.setattr(profile_scan, "PROFILE_WINDOW_PAGES", 2)
+    scan = ProfileScan(ProfileImport(tmp_path / "profile.sqlite"))
+    start = scan.begin(42, "approved", 100)
+    stop = Event()
+    requested: list[int | None] = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        query = json.loads(request.url.params["input"])["json"]
+        cursor = query.get("cursor")
+        requested.append(cursor)
+        if cursor == 2:
+            stop.set()
+        return envelope(
+            {
+                "items": [
+                    {
+                        "id": (cursor or 0) + 1,
+                        "user": {"id": 10, "username": "Fixture"},
+                        "reactions": [{"userId": 42, "reaction": "Like"}],
+                    }
+                ],
+                "nextCursor": (cursor or 0) + 1,
+            }
+        )
+
+    gateway = SocialGateway(lambda: (42, "fixture-profile-scan"), httpx.MockTransport(transport))
+    bounded = scan.fetch_window(
+        gateway, start, stop, lambda: True, lambda: 101, time.monotonic() + 3
+    )
+    assert requested == [None, 1] and bounded.cursor == 2 and bounded.pages == 2
+    assert scan.published(42) is None
+    with pytest.raises(SocialError, match="request-budget|account-unavailable"):
+        scan.fetch_window(gateway, bounded, stop, lambda: True, lambda: 102, time.monotonic() + 3)
+    assert requested == [None, 1, 2] and scan.begin(42, "approved", 103) == bounded
+    assert scan.published(42) is None
+
+
+def test_oversized_checkpoint_or_publication_payload_is_not_parsed(tmp_path: Path) -> None:
+    scan = ProfileScan(ProfileImport(tmp_path / "profile.sqlite"))
+    prior = scan.begin(42, "approved", 100)
+    with scan.connect() as db:
+        db.execute("UPDATE reaction_scan SET cursor=?", ('"' + "X" * 30_000 + '"',))
+    newer = scan.begin(42, "approved", 101)
+    assert newer.generation != prior.generation and newer.pages == 0
+    newer = scan.append(newer, ([(1, 9, None, frozenset({"Heart"}))], None), 102)
+    scan.publish(newer, 103)
+    with scan.connect() as db:
+        db.execute("UPDATE reaction_publication SET reactions=?", ("[" * 2_000,))
+    with pytest.raises(SocialError, match="snapshot-shape"):
+        scan.published(42)

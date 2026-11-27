@@ -1,6 +1,7 @@
 """Disk-backed staging for a single owner-bound reaction import."""
 
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from threading import Event
 
 from .archive import LEVELS
+from .civitai_gateway import bounded_int, bounded_text
 from .profile_import import CHECKPOINT_AGE, ProfileImport
 from .social_gateway import (
     PAGE_SIZE,
@@ -27,6 +29,9 @@ PROFILE_PAGE_LIMIT = 10_000
 PROFILE_WINDOW_PAGES = 128
 _BITS = {kind: 1 << index for index, kind in enumerate(REACTIONS)}
 _POSITIVE = sum(_BITS[kind] for kind in POSITIVE_REACTIONS)
+_GENERATION = re.compile(r"[a-f0-9]{32}")
+# Cursors can contain Unicode characters escaped by the JSON encoder.
+MAX_CURSOR_BYTES = 12_300
 
 
 @dataclass(frozen=True)
@@ -98,7 +103,9 @@ class ProfileScan:
     @staticmethod
     def _current(db: sqlite3.Connection) -> ReactionCheckpoint | None:
         row = db.execute(
-            "SELECT owner,approval,generation,cursor,pages,works,stagnant,saved FROM reaction_scan WHERE slot=1"
+            "SELECT owner,approval,generation,CASE WHEN length(cursor) <= ? THEN cursor END,"
+            "pages,works,stagnant,saved FROM reaction_scan WHERE slot=1",
+            (MAX_CURSOR_BYTES,),
         ).fetchone()
         if row is None:
             return None
@@ -109,10 +116,14 @@ class ProfileScan:
             raise SocialError("snapshot-shape") from None
         if (
             cursor is not None
-            and type(cursor) not in (int, str)
+            and bounded_int(cursor, zero=True) is None
+            and bounded_text(cursor, 1024) is None
             or type(owner) is not int
+            or bounded_int(owner) is None
             or not isinstance(approval, str)
+            or not 1 <= len(approval) <= 128
             or not isinstance(generation, str)
+            or _GENERATION.fullmatch(generation) is None
             or any(type(value) is not int for value in (pages, works, stagnant, saved))
             or not 0 <= pages <= PROFILE_PAGE_LIMIT
             or not 0 <= works <= pages * PAGE_SIZE
@@ -124,6 +135,8 @@ class ProfileScan:
         )
 
     def begin(self, owner: int, approval: str, now: int) -> ReactionCheckpoint:
+        if bounded_int(owner) is None or not 1 <= len(approval) <= 128 or now < 0:
+            raise SocialError("snapshot-shape")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -299,13 +312,23 @@ class ProfileScan:
             return None
         with self.connect() as db:
             row = db.execute(
-                "SELECT owner,generation,works,creators,completed,reactions "
+                "SELECT owner,generation,works,creators,completed,"
+                "CASE WHEN length(reactions) <= 512 THEN reactions END "
                 "FROM reaction_publication WHERE owner=?",
                 (owner,),
             ).fetchone()
         if row is None:
             return None
         owner_id, generation, works, creators, completed, payload = row
+        if (
+            bounded_int(owner_id) != owner
+            or not isinstance(generation, str)
+            or not _GENERATION.fullmatch(generation)
+            or any(type(value) is not int for value in (works, creators, completed))
+            or not 0 <= creators <= works <= PROFILE_PAGE_LIMIT * PAGE_SIZE
+            or completed < 0
+        ):
+            raise SocialError("snapshot-shape")
         try:
             totals = json.loads(payload)
         except TypeError, ValueError, RecursionError:
