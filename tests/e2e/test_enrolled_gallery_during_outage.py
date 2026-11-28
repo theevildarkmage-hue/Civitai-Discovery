@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
@@ -38,10 +40,19 @@ def test_previous_enrollment_keeps_the_gallery_when_hosted_services_are_down(
             ArchiveGallery(archive),
         )
 
+    busy_cover = "https://image.civitai.com/fixture/held-cover.png"
+    cover_started, release_cover = Event(), Event()
+
     def thumbnail(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == CDN and "authorization" not in request.headers
+        assert "authorization" not in request.headers
+        if str(request.url) == busy_cover:
+            cover_started.set()
+            assert release_cover.wait(8), "Cover contention was not released"
+        else:
+            assert str(request.url) == CDN
         return httpx.Response(200, content=sample_image(), headers={"Content-Type": "image/png"})
 
+    relay = MediaRelay(httpx.MockTransport(thumbnail))
     shots = Path("artifacts/foundation/enrolled-gallery-outage")
     shots.mkdir(parents=True, exist_ok=True)
     with (
@@ -52,7 +63,7 @@ def test_previous_enrollment_keeps_the_gallery_when_hosted_services_are_down(
             identity_factory=lambda callback: BrowserIdentity(
                 fake.build(tmp_path, callback), secure=False
             ),
-            media=MediaRelay(httpx.MockTransport(thumbnail)),
+            media=relay,
         ) as app,
         sync_playwright() as play,
     ):
@@ -64,6 +75,25 @@ def test_previous_enrollment_keeps_the_gallery_when_hosted_services_are_down(
         )
         problems: list[str] = []
         page.on("pageerror", lambda error: problems.append(error.message))
+        moved_cover_statuses: list[int] = []
+
+        def is_moved_cover(address: str) -> bool:
+            parsed = urlsplit(address)
+            query = parse_qs(parsed.query)
+            return (
+                parsed.path == "/api/app-media"
+                and query.get("artwork") == ["1"]
+                and query.get("cover") == ["true"]
+            )
+
+        page.on(
+            "response",
+            lambda response: (
+                moved_cover_statuses.append(response.status)
+                if is_moved_cover(response.url)
+                else None
+            ),
+        )
 
         def route_browser(route: Route) -> None:
             address = route.request.url
@@ -91,7 +121,6 @@ def test_previous_enrollment_keeps_the_gallery_when_hosted_services_are_down(
         page.get_by_role("button", name="Open Daily Gallery").click()
         card = page.get_by_role("button", name="Open artwork by DailyTotal")
         expect(card).to_be_visible()
-        page.clock.install()
         fake.cloud_down = True
         fake.clock += 901
         page.reload()
@@ -99,15 +128,37 @@ def test_previous_enrollment_keeps_the_gallery_when_hosted_services_are_down(
         expect(offline).to_be_visible()
         expect(card).to_be_visible()
         view = page.locator(".artist-card", has=card)
+        expect(page.locator('.artist-preview img[data-loaded="true"]')).to_have_count(3)
         older = view.get_by_role("button", name="Browse older artwork")
-        older.click()
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            held = workers.submit(relay.read, "daily-gallery", busy_cover, "image", None, True)
+            try:
+                assert cover_started.wait(3)
+                with page.expect_response(lambda response: is_moved_cover(response.url)) as paced:
+                    older.click()
+                assert paced.value.status == 429
+                assert paced.value.headers["server-timing"] == "cad-cover-wait;dur=350"
+            finally:
+                release_cover.set()
+            assert held.result(timeout=3).status == 200
         expect(view.get_by_role("link", name="Open on Civitai", exact=False)).to_have_attribute(
             "href",
             "https://civitai.com/images/1",
         )
-        cover = view.locator(".artist-preview img")
+        cover = view.locator('.artist-preview img[data-loaded="true"]')
+        try:
+            expect(cover).to_be_visible()
+        except AssertionError as error:
+            marks = page.evaluate("""() => performance.getEntriesByType('resource')
+                .filter(entry => new URL(entry.name).searchParams.get('artwork') === '1')
+                .map(entry => [entry.responseStatus, entry.startTime,
+                    entry.serverTiming.map(mark => [mark.name, mark.duration])])""")
+            raise AssertionError(
+                f"Moved cover outcomes {moved_cover_statuses}, marks {marks}"
+            ) from error
         cover.evaluate("image => image.decode()")
         assert cover.evaluate("image => image.naturalWidth") > 0
+        assert moved_cover_statuses == [429, 200]
         selected = view.element_handle()
         assert selected
         page.screenshot(path=shots / f"available-offline-{width}.png")
@@ -115,8 +166,7 @@ def test_previous_enrollment_keeps_the_gallery_when_hosted_services_are_down(
         assert verified["authenticated"] and verified["cloud"] == "unavailable"
         fake.clock += 36
         fake.cloud_down = False
-        page.clock.fast_forward(36_001)
-        expect(offline).to_be_hidden()
+        expect(offline).to_be_hidden(timeout=42_000)
         expect(card).to_be_visible()
         assert selected.evaluate("node => node.isConnected")
         expect(view.get_by_role("link", name="Open on Civitai", exact=False)).to_have_attribute(

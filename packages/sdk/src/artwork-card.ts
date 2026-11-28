@@ -540,6 +540,7 @@ export function renderArtworkCard(
       void move(index);
   });
   let retryCover: (() => void) | undefined;
+  let pacedCoverTimer: number | undefined;
   const retryPreview = deckButton(
     "Retry preview",
     "Retry preview",
@@ -563,6 +564,8 @@ export function renderArtworkCard(
     retryPreview.hidden = false;
   }
   function clearCoverRetry(restore = false): void {
+    window.clearTimeout(pacedCoverTimer);
+    pacedCoverTimer = undefined;
     if (restore && document.activeElement === retryPreview) action.focus();
     retryCover = undefined;
     retryPreview.hidden = true;
@@ -577,9 +580,15 @@ export function renderArtworkCard(
   preview.addEventListener("discovery-cover-missing", () =>
     reportMissing(displayed.id),
   );
-  function loadMovedPreview(src: string, optional = false): void {
+  function loadMovedPreview(
+    src: string,
+    optional = false,
+    paced = false,
+  ): void {
     const image = element("img");
     const artwork = displayed.id;
+    const scope = scopeRevision;
+    const selection = selectionEpoch;
     const requestedAt = performance.now();
     image.alt = "";
     image.addEventListener(
@@ -597,6 +606,23 @@ export function renderArtworkCard(
         const current = image.isConnected && displayed.id === artwork;
         image.remove();
         if (!current || optional) return;
+        const delay = pacedCoverDelay(src, requestedAt);
+        if (delay !== undefined && !paced) {
+          // The moved photo shares the same admission budget as initial covers.
+          pacedCoverTimer = window.setTimeout(() => {
+            pacedCoverTimer = undefined;
+            if (
+              !cell.isConnected ||
+              scope !== scopeRevision ||
+              selection !== selectionEpoch
+            )
+              return;
+            if (cell.closest("[hidden]"))
+              offerRetry(() => loadMovedPreview(src));
+            else loadMovedPreview(src, false, true);
+          }, delay);
+          return;
+        }
         const recover = generatedCoverWasServed(src, requestedAt)
           ? localMedia(options.recoverCover?.(src))
           : undefined;
@@ -621,6 +647,7 @@ export function renderArtworkCard(
 
   function disposeCard(): void {
     ++scopeRevision;
+    clearCoverRetry();
     closeAccountActions();
     deck.offer(stage);
     sources.delete(preview);
