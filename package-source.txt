@@ -79,6 +79,7 @@ apps/core-server/src/discovery_core/provider_tags.py
 apps/core-server/src/discovery_core/reaction_tag_job.py
 apps/core-server/src/discovery_core/recommendation_tags.py
 apps/core-server/src/discovery_core/recommendations.py
+apps/core-server/src/discovery_core/runtime_scratch.py
 apps/core-server/src/discovery_core/snapshots.py
 apps/core-server/src/discovery_core/social_gateway.py
 apps/core-server/src/discovery_core/social_snapshots.py
