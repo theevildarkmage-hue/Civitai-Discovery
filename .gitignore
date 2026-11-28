@@ -39,3 +39,4 @@ capture-schedule.seed
 module-revocations.json
 retained-archive-*/
 archive-recovery-stage-*/
+runtime-scratch/

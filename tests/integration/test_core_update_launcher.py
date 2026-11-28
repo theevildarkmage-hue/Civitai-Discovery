@@ -1,5 +1,7 @@
 """The updater must own and stop its child with the native platform policy."""
 
+import os
+import subprocess  # noqa: S404
 import sys
 from io import BytesIO
 from pathlib import Path
@@ -9,6 +11,7 @@ from unittest.mock import Mock
 import pytest
 from discovery_core import core_update_launcher as launcher
 from discovery_core.managed_readiness import BOOT_PREFIX, BOOT_VARIABLE
+from discovery_core.runtime_scratch import runtime_projection, sweep_runtime_images
 
 
 @pytest.mark.parametrize("platform", ("win32", "linux"))
@@ -64,3 +67,60 @@ def test_native_owned_child_reports_ready_and_is_reaped() -> None:
         assert runtime.await_ready(budget=8)
         assert runtime.child.poll() is None
     assert runtime.child.poll() is not None
+
+
+def test_inherited_lease_protects_projection_after_launcher_releases_handle(tmp_path: Path) -> None:
+    scratch = tmp_path / "runtime-scratch"
+    abandoned_unknown = scratch / ("boot-" + "a" * 32)
+    abandoned_unknown.mkdir(parents=True)
+    (abandoned_unknown / "operator-copy.txt").write_bytes(b"unrelated")
+    code = (
+        "import os, time\n"
+        f"print({BOOT_PREFIX.decode()!r} + 'normal ' + os.environ[{BOOT_VARIABLE!r}], flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    python = Path(getattr(sys, "_base_executable", sys.executable))
+    with runtime_projection(scratch) as (work, parent_lease):
+        asset = work / "fixture-runtime.txt"
+        asset.write_text("owned", encoding="utf-8")
+        with launcher.owned_runtime(
+            python, ("-u", "-c", code), trial=True, context={}, lease=parent_lease
+        ) as runtime:
+            assert runtime.await_ready(budget=8)
+            parent_lease.close()
+            sweep_runtime_images(scratch)
+            assert asset.read_text(encoding="utf-8") == "owned"
+            assert runtime.child.poll() is None
+        assert runtime.child.poll() is not None
+        sweep_runtime_images(scratch)
+        assert not work.exists()
+    assert list(scratch.iterdir()) == [abandoned_unknown]
+    assert (abandoned_unknown / "operator-copy.txt").read_bytes() == b"unrelated"
+
+
+def test_sweep_reclaims_projection_left_by_abrupt_worker_exit(tmp_path: Path) -> None:
+    scratch = tmp_path / "runtime-scratch"
+    code = """
+import os
+import sys
+from pathlib import Path
+from discovery_core.runtime_scratch import runtime_projection
+with runtime_projection(Path(sys.argv[1])) as (work, lease):
+    (work / "runtime-marker.txt").write_bytes(b"unpublished fixture")
+    os._exit(17)
+"""
+    python = Path(getattr(sys, "_base_executable", sys.executable))
+    ended = subprocess.run(  # noqa: S603
+        (str(python), "-c", code, str(scratch)),
+        timeout=8,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+    assert ended.returncode == 17
+    projections = [entry for entry in scratch.iterdir() if entry.is_dir()]
+    assert len(projections) == 1
+    assert (projections[0] / "runtime-marker.txt").is_file()
+    sweep_runtime_images(scratch)
+    assert not list(scratch.iterdir())

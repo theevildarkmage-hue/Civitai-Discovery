@@ -370,7 +370,8 @@ def examine(path: str, source: str, values: list[str]) -> list[str]:
         name in PRIVATE_STATE
         or PRIVATE_ARTIFACT.search(name)
         or any(
-            part.lower().startswith(("retained-archive-", "archive-recovery-stage-"))
+            part.lower() == "runtime-scratch"
+            or part.lower().startswith(("retained-archive-", "archive-recovery-stage-"))
             for part in PurePosixPath(path).parts[:-1]
         )
     ):

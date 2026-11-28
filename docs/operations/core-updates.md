@@ -21,3 +21,5 @@ uv run --locked discovery-launch --install-dir .discovery-install --data-dir .di
 ```
 
 The managed Windows launcher also accepts `--windows-tray` after the separator. Other normal core launch options can go there, except `--data-dir`, which is controlled by the trusted launcher. A signed-in local owner can turn checks off or on in Settings, trigger a check, stage a verified file, and explicitly confirm a restart. Canceling does not write a pending installation. Don't edit staged archives or receipts to retry an update. Restore the approved source and use Check now. A staged package isn't active until a trial listener starts successfully.
+
+Extracted projections use a private scratch directory. The launcher clears only marked, abandoned projections after verifying that no runtime still holds their lease. Older unmarked scratch and retained rollback versions are not removed automatically.

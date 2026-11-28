@@ -17,6 +17,7 @@ from .core_update_activation import ApprovedBuild, CoreActivation
 from .core_update_stage import runtime_image
 from .managed_readiness import BOOT_PREFIX, BOOT_VARIABLE
 from .process_job import WindowsJob
+from .runtime_scratch import sweep_runtime_images
 from .state import installation_lock
 
 BOOT_TIMEOUT = 18.0
@@ -53,7 +54,12 @@ class OwnedRuntime:
 
 @contextmanager
 def owned_runtime(
-    executable: Path, args: Sequence[str], *, trial: bool, context: Mapping[str, str]
+    executable: Path,
+    args: Sequence[str],
+    *,
+    trial: bool,
+    context: Mapping[str, str],
+    lease: BinaryIO | None = None,
 ) -> Iterator[OwnedRuntime]:
     nonce = secrets.token_urlsafe(32)
     env = {**os.environ, **context, BOOT_VARIABLE: nonce}
@@ -63,18 +69,38 @@ def owned_runtime(
     reader: threading.Thread | None = None
     try:
         creationflags = 0
+        startup = None
+        pass_fds: tuple[int, ...] = ()
+        inherited_handle = None
         if sys.platform == "win32":
             creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-        child = subprocess.Popen(  # noqa: S603
-            (str(executable), *args),
-            cwd=executable.parent,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            creationflags=creationflags,
-            start_new_session=not windows,
-        )
+            if lease is not None:
+                import msvcrt
+
+                inherited_handle = msvcrt.get_osfhandle(lease.fileno())
+                startup = subprocess.STARTUPINFO(
+                    lpAttributeList={"handle_list": [inherited_handle]}
+                )
+        elif lease is not None:
+            pass_fds = (lease.fileno(),)
+        if inherited_handle is not None:
+            os.set_handle_inheritable(inherited_handle, True)
+        try:
+            child = subprocess.Popen(  # noqa: S603
+                (str(executable), *args),
+                cwd=executable.parent,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                creationflags=creationflags,
+                start_new_session=not windows,
+                startupinfo=startup,
+                pass_fds=pass_fds,
+            )
+        finally:
+            if inherited_handle is not None:
+                os.set_handle_inheritable(inherited_handle, False)
         if job is not None:
             job.assign(child.pid)
         assert child.stdout is not None
@@ -121,8 +147,10 @@ class CoreLauncher:
     def _run(self, build: ApprovedBuild, trial: bool) -> int:
         release, asset = self.activation.identity(build, require_fresh=trial)
         with (
-            runtime_image(self.activation.install, release, asset) as executable,
-            owned_runtime(executable, self.arguments, trial=trial, context=self.context) as runtime,
+            runtime_image(self.activation.install, release, asset) as (executable, lease),
+            owned_runtime(
+                executable, self.arguments, trial=trial, context=self.context, lease=lease
+            ) as runtime,
         ):
             if not runtime.await_ready():
                 raise CoreReleaseError("core-startup-failed")
@@ -133,6 +161,7 @@ class CoreLauncher:
 
     def run(self) -> int:
         with installation_lock(self.activation.install / "launcher-lock"):
+            sweep_runtime_images(self.activation.install / "runtime-scratch")
             while True:
                 build, trial = self.activation.begin_boot()
                 try:

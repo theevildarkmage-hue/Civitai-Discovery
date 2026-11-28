@@ -11,7 +11,7 @@ import zlib
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, BinaryIO, Literal
 
 from pydantic import Field, ValidationError
 
@@ -23,6 +23,7 @@ from .core_release import (
     CoreReleaseError,
     ReleaseModel,
 )
+from .runtime_scratch import runtime_projection
 
 IDENTITY_FILE = "release-identity.json"
 MAX_IDENTITY = 8 * 1024
@@ -239,7 +240,9 @@ def stage_release(
 
 
 @contextmanager
-def runtime_image(install: Path, release: CoreRelease, asset: CoreAsset) -> Iterator[Path]:
+def runtime_image(
+    install: Path, release: CoreRelease, asset: CoreAsset
+) -> Iterator[tuple[Path, BinaryIO]]:
     """Launch only from a fresh projection of the signed bytes, not an edited staged tree."""
     versions = install / "versions"
     approved = versions / asset.sha256
@@ -252,9 +255,7 @@ def runtime_image(install: Path, release: CoreRelease, asset: CoreAsset) -> Iter
     try:
         if not stat.S_ISREG(stored.lstat().st_mode):
             raise CoreReleaseError("package-staging")
-        scratch.mkdir(mode=0o700, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="boot-", dir=scratch) as temporary:
-            work = Path(temporary)
+        with runtime_projection(scratch) as (work, lease):
             snapshot = work / "release.zip"
             tree = work / "tree"
             deadline = time.monotonic() + STAGE_SECONDS
@@ -263,6 +264,6 @@ def runtime_image(install: Path, release: CoreRelease, asset: CoreAsset) -> Iter
             _extract(snapshot, tree, release, asset.platform, deadline)
             snapshot.unlink()
             executable = "discovery.exe" if asset.platform == "windows-x64" else "discovery"
-            yield tree / "runtime" / executable
+            yield tree / "runtime" / executable, lease
     except OSError, zipfile.BadZipFile, RuntimeError, ValidationError, zlib.error:
         raise CoreReleaseError("package-staging") from None

@@ -154,6 +154,7 @@ def test_history_checks_deleted_content_commit_messages_and_filenames() -> None:
         "archive.sqlite-wal",
         "retained-archive-fixture/archive.sqlite-shm.detached",
         "archive-recovery-stage-fixture/stage.txt",
+        "runtime-scratch/boot-fixture/private-state.txt",
         "session.db-shm",
         "capture.har",
         "output.log",

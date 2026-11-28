@@ -92,7 +92,7 @@ def test_boot_revalidates_exact_signed_bytes_without_trusting_the_staged_tree(
     install = tmp_path / "install"
     ready = stage_release(install / "versions", release, asset, (body,))
     (ready / "tree/runtime/discovery.exe").write_bytes(b"out-of-band edit")
-    with runtime_image(install, release, asset) as executable:
+    with runtime_image(install, release, asset) as (executable, _lease):
         assert executable.read_bytes() == b"test executable marker"
         disposable = executable.parents[2]
         assert disposable.is_dir() and executable.is_relative_to(install / "runtime-scratch")
