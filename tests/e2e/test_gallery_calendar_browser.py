@@ -11,7 +11,7 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.app_packages import PackageManager
-from discovery_core.archive import CHICAGO, UPSERT, Artwork, Window
+from discovery_core.archive import CHICAGO, UPSERT, Archive, Artwork, Window
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.main import LocalServices
 from discovery_core.modules import ModuleRegistry
@@ -299,4 +299,140 @@ def test_daily_calendar_and_covered_session_restart(
         expect(page.get_by_role("button", name="Open artwork by NewestTie")).to_be_visible()
         assert not outbound and not errors
         assert http_failure == [503]
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    ("day", "utc_samples", "width", "height", "theme"),
+    [
+        (
+            "2024-11-03",
+            (
+                "04:59:59.999",
+                "05:00:00",
+                "06:30:00",
+                "07:30:00",
+                "17:59:59.999",
+                "18:00:00",
+                "2024-11-04T05:59:59.999",
+                "2024-11-04T06:00:00",
+            ),
+            1440,
+            900,
+            "dark",
+        ),
+        (
+            "2025-03-09",
+            (
+                "05:59:59.999",
+                "06:00:00",
+                "07:59:59.999",
+                "08:00:00",
+                "16:59:59.999",
+                "17:00:00",
+                "2025-03-10T04:59:59.999",
+                "2025-03-10T05:00:00",
+            ),
+            768,
+            1024,
+            "light",
+        ),
+    ],
+)
+def test_calendar_partitions_literal_chicago_transition_instants(
+    tmp_path: Path,
+    day: str,
+    utc_samples: tuple[str, ...],
+    width: int,
+    height: int,
+    theme: Literal["dark", "light"],
+) -> None:
+    archive = Archive(tmp_path / "archive.sqlite")
+    selected = date.fromisoformat(day)
+    prior, following = selected - timedelta(days=1), selected + timedelta(days=1)
+    archive.queue(
+        [
+            Window.on(d, part)
+            for d in (prior, selected, following)
+            for part in ("morning", "evening")
+        ]
+    )
+    with archive.write() as db:
+        db.execute("UPDATE feeds SET status='complete'")
+        for i, value in enumerate(utc_samples, 1):
+            utc = datetime.fromisoformat((value if "T" in value else day + "T" + value) + "+00:00")
+            db.execute(
+                UPSERT,
+                Artwork(
+                    i,
+                    int(utc.timestamp() * 1000),
+                    f"Fixture instant {i}",
+                    rating=1,
+                    availability="available",
+                    media_type="image",
+                ).columns("fixture", 1),
+            )
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as bundle:
+        bundle.writestr("app.json", Path("modules/daily-gallery/app.json").read_bytes())
+    payload = package.getvalue()
+
+    def registry(services: LocalServices) -> ModuleRegistry:
+        return ModuleRegistry(
+            tmp_path, services.settings, services.recovery, lambda _: [], ArchiveGallery(archive)
+        )
+
+    with (
+        contextmanager(serve)(
+            tmp_path,
+            fixtures=True,
+            module_factory=registry,
+            package_factory=lambda reg: PackageManager(tmp_path, reg),
+        ) as app,
+        sync_playwright() as pw,
+    ):
+        browser = pw.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": height},
+            extra_http_headers=app.headers,
+            timezone_id="Asia/Tokyo",
+            color_scheme=theme,
+        )
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(error.message))
+        page.goto(app.url)
+        page.get_by_role("button", name="App Manager", exact=True).click()
+        page.get_by_text("Manage packages and reviewed releases").click()
+        page.get_by_label("Or choose a .cadapp file").set_input_files(
+            {"name": "daily-gallery.cadapp", "mimeType": "application/zip", "buffer": payload}
+        )
+        page.get_by_label("Package SHA-256").fill(hashlib.sha256(payload).hexdigest())
+        page.get_by_role("button", name="Install or update package").click()
+        page.get_by_role("button", name="Enable Daily Gallery").click()
+        page.get_by_role("button", name="Open Daily Gallery").click()
+        output = Path("artifacts/foundation/gallery-calendar")
+        output.mkdir(parents=True, exist_ok=True)
+        for chosen, part, expected in (
+            (prior, "all", (1,)),
+            (selected, "morning", (2, 3, 4, 5)),
+            (selected, "evening", (6, 7)),
+            (selected, "all", (2, 3, 4, 5, 6, 7)),
+            (following, "all", (8,)),
+        ):
+            page.get_by_label("Archive date").fill(chosen.isoformat())
+            page.get_by_label("Chicago time").select_option(part)
+            page.get_by_role("button", name="Show artists").click()
+            expect(page.get_by_label("Archive date")).to_have_value(chosen.isoformat())
+            expect(page.get_by_label("Chicago time")).to_have_value(part)
+            cards = page.get_by_role("button", name="Open artwork by Fixture instant", exact=False)
+            expect(cards).to_have_count(len(expected))
+            for item in expected:
+                expect(
+                    page.get_by_role(
+                        "button", name=f"Open artwork by Fixture instant {item}", exact=True
+                    )
+                ).to_have_count(1)
+            if part == "all" and chosen == selected:
+                page.screenshot(path=output / f"dst-{width}.png", animations="disabled")
+        assert not errors
         browser.close()

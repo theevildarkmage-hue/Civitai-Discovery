@@ -57,7 +57,7 @@ Local status mirrors the register on this checkpoint. An entry marked Browser re
 | A07 | passed | Local regression references listed. | No separate prior live or independent claim. |
 | D01 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |
 | D02 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |
-| D03 | partial | Local regression references listed. | Browser verification at exact Chicago boundary and transition instants remains open. |
+| D03 | passed | Built-browser and archive integration evidence. | Exact Chicago boundaries and both clock changes checked using literal UTC fixtures. No hosted claim. |
 | D04 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |
 | D05 | passed | Built-browser and related local evidence listed. | Earlier live public reach samples, not completeness or authenticated ratings. |
 | D06 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |
