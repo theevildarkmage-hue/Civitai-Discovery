@@ -108,6 +108,7 @@ type Screen = {
   compact: boolean;
   settingsAllowed: boolean;
   jobSummary: number | null;
+  coreProfileTools?: boolean;
 };
 type RequestJson = <T>(
   path: string,
@@ -637,7 +638,7 @@ export function createAppPanel(
             section,
             id,
             request,
-            id === "my-profile"
+            state.coreProfileTools
               ? {
                   remove: async () => {
                     const result = await request<{ deleted: boolean }>(

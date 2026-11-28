@@ -699,7 +699,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 if_missing=update.if_missing if update else False,
             )
             result: dict[str, object] = {"media": media, "saved": saved}
-            if app_id == "daily-gallery" and update is None:
+            if update is None and registry.official_gallery_display(app_id):
                 settings = await run_in_threadpool(services.settings.read)
                 if settings.gallery_viewed_default is not None:
                     result["viewedDefault"] = settings.gallery_viewed_default

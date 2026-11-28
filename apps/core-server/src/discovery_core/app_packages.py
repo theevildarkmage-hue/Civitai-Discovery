@@ -2,8 +2,6 @@
 
 import base64
 import binascii
-import hashlib
-import json
 import threading
 import uuid
 from pathlib import Path
@@ -12,7 +10,15 @@ from typing import Annotated, Callable, Literal
 from pydantic import Field, ValidationError
 
 from .app_catalog import AppCatalog
-from .module_contracts import AppId, ModulePackage, ModulePreferences, Spec
+from .module_contracts import (
+    OFFICIAL_MANIFESTS,
+    AppId,
+    ModulePackage,
+    ModulePreferences,
+    Spec,
+    manifest_digest,
+    official_manifest,
+)
 from .modules import MAX_PACKAGES, ModuleRegistry
 from .package_format import PackageError, ReleaseReader, verify_package
 from .state import atomic_write
@@ -42,15 +48,6 @@ class Installation(Spec):
 class Revocations(Spec):
     digests: frozenset[SHA] = Field(default_factory=frozenset, max_length=4096)
     manifests: frozenset[SHA] = Field(default_factory=frozenset, max_length=4096)
-
-
-def manifest_digest(spec: ModulePackage) -> str:
-    data = spec.model_dump(mode="json")
-    for key in ("permissions", "subscriptions", "capabilities"):
-        data[key] = sorted(data[key])
-    return hashlib.sha256(
-        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
 
 
 class PackageAction(Spec):
@@ -192,6 +189,7 @@ class PackageManager:
                         or (record.pending and record.pending.manifest.id != name)
                     ):
                         raise PackageError("Installation record identity did not match.")
+                    self._require_official_provenance(record.current)
                     self._remember(record)
                 except OSError, PackageError, ValidationError:
                     self.registry.rejected += 1
@@ -238,6 +236,13 @@ class PackageManager:
             return False
         return match.sha256 == version.sha256 and match.version == version.manifest.version
 
+    def _require_official_provenance(self, version: Version) -> None:
+        spec = version.manifest
+        if spec.id in OFFICIAL_MANIFESTS and not (
+            official_manifest(spec) or version.reviewed and self.is_reviewed(version)
+        ):
+            raise PackageError("This application identifier is reserved for a verified release.")
+
     def install(
         self,
         data: bytes,
@@ -274,6 +279,7 @@ class PackageManager:
                 previous=old.current if old else None,
                 automatic=bool(reviewed and old and old.automatic),
             )
+            self._require_official_provenance(record.current)
             atomic_write(path, record.model_dump_json())
             self._remember(record)
             return name
@@ -284,6 +290,7 @@ class PackageManager:
             if current is None or current.previous is None:
                 raise PackageError("No rollback is retained for this app.")
             record = Installation(current=current.previous, previous=current.current)
+            self._require_official_provenance(record.current)
             self._check_digest(
                 record.current.sha256,
                 manifest=record.current.manifest,
@@ -373,6 +380,7 @@ class PackageManager:
                 automatic=current.automatic,
                 checked_at=current.checked_at,
             )
+            self._require_official_provenance(record.current)
             atomic_write(self._path(app), record.model_dump_json())
             self._remember(record)
 

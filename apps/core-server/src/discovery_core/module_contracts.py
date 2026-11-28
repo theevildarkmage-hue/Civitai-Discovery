@@ -1,5 +1,7 @@
 """Version 1 data-only package contract. No arbitrary assets or executable fields."""
 
+import hashlib
+import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -9,6 +11,13 @@ Capability = Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]{2,49}$")]
 ShortText = Annotated[str, Field(min_length=1, max_length=80)]
 Description = Annotated[str, Field(min_length=1, max_length=400)]
 MAX_MODULE_PERMISSIONS = 15
+OFFICIAL_MANIFESTS = {
+    "community": "ef4bdf0c018b951e2f07d9faebb43a5549944e62c81074c7df838cd9ea5f3eac",
+    "daily-gallery": "ac055a11beaf7a5b8e3285f9f28c683ee06e735ed40b0f30ad08baeb20c1b98a",
+    "field-notes": "f0dca07abe4440781cbd5d7af8c7a79cb50d129f2012e6db8ba7bd6382845465",
+    "my-profile": "6d2c861cda2614dbad3859e8dfd1ed26413d529af422b27718d74ae2553930b1",
+    "time-machine": "f4db00b931cef1ae067c8841a0eeda9007734cd9998d91f079effe13d0f53eaa",
+}
 Permission = Literal[
     "archive.read",
     "archive.gallery",
@@ -245,6 +254,20 @@ class ModulePackage(Spec):
             if block.kind == "event" and "events.publish" not in self.permissions:
                 raise ValueError("Event blocks require event permission.")
         return self
+
+
+def manifest_digest(spec: ModulePackage) -> str:
+    data = spec.model_dump(mode="json")
+    for key in ("permissions", "subscriptions", "capabilities"):
+        data[key] = sorted(data[key])
+    return hashlib.sha256(
+        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def official_manifest(spec: ModulePackage) -> bool:
+    expected = OFFICIAL_MANIFESTS.get(spec.id)
+    return expected is not None and manifest_digest(spec) == expected
 
 
 class ModuleCommand(Spec):

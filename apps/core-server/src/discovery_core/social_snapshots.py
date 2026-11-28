@@ -290,10 +290,10 @@ class SocialSnapshots:
             ):
                 self.job_cancel.set()
 
-    def cancel_profile(self, owner: int, app: str) -> None:
+    def cancel_profile(self, owner: int, app: str, approval: str) -> None:
         with self.lock:
             if self.in_progress == owner and self.profile_app == app and self.job_cancel:
-                if app == "my-profile":
+                if self.journal.consent(owner, approval) is not None:
                     self.journal.set_consent(owner, "", False, int(self.clock()))
                 self.job_cancel.set()
 

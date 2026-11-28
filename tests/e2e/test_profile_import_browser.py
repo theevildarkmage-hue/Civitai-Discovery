@@ -17,9 +17,16 @@ from playwright.sync_api import expect, sync_playwright
 from social_fixture import OWNER, credentials, envelope, reacted_work
 
 
-@pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (768, 1024, "light")])
+@pytest.mark.parametrize(
+    ("width", "height", "theme", "app_id"),
+    [
+        (1440, 900, "dark", "my-profile"),
+        (768, 1024, "light", "my-profile"),
+        (768, 1024, "light", "profile-fixture"),
+    ],
+)
 def test_stoppable_automatic_profile_import_keeps_saved_activity_and_resumes(
-    tmp_path: Path, width: int, height: int, theme: str
+    tmp_path: Path, width: int, height: int, theme: str, app_id: str
 ) -> None:
     clock = [1_800_000_000]
     browser_owner = [OWNER]
@@ -83,9 +90,10 @@ def test_stoppable_automatic_profile_import_keeps_saved_activity_and_resumes(
     snapshots = SocialSnapshots(snapshot_path, wire, lambda: clock[0])
     features = ProfileFeatures(wire)
     data = DataServices(tmp_path, SettingsStore(tmp_path / "settings.json"), lambda: None)
-    manifest = tmp_path / "modules" / "my-profile" / "app.json"
+    manifest = tmp_path / "modules" / app_id / "app.json"
     manifest.parent.mkdir(parents=True)
-    manifest.write_bytes(Path("modules/my-profile/app.json").read_bytes())
+    spec = json.loads(Path("modules/my-profile/app.json").read_bytes())
+    manifest.write_text(json.dumps({**spec, "id": app_id}), encoding="utf-8")
 
     def registry(services: LocalServices) -> ModuleRegistry:
         modules = ModuleRegistry(
@@ -139,6 +147,11 @@ def test_stoppable_automatic_profile_import_keeps_saved_activity_and_resumes(
         page.get_by_role("button", name="Enable My Profile").click()
         page.get_by_role("button", name="Open My Profile").click()
         option = page.get_by_role("checkbox", name="Automatically refresh Civitai activity")
+        reset = page.get_by_role("button", name="Delete local discovery data")
+        if app_id == "my-profile":
+            expect(reset).to_be_visible()
+        else:
+            expect(reset).to_have_count(0)
         expect(option).not_to_be_checked()
         wake_scheduler()
         assert not cursors
@@ -160,7 +173,7 @@ def test_stoppable_automatic_profile_import_keeps_saved_activity_and_resumes(
                 page.get_by_text("1 reacted work and 1 follow read", exact=False)
             ).to_be_visible()
             expect(page.locator(".profile-metrics dd").first).to_have_text("8")
-            shots = Path("artifacts/foundation/profile-import")
+            shots = Path("artifacts/foundation/profile-import") / app_id
             shots.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=shots / f"running-{theme}-{width}.png")
             stop.click()

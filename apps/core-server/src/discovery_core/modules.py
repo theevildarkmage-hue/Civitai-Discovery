@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date
+from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import Literal
@@ -40,7 +41,13 @@ from .gallery_paging import GalleryPageExpired, GalleryPaging, PagingScope
 from .gallery_seen import MAX_MARK, SeenStore
 from .identity import SessionState
 from .media_availability import MissingArtwork
-from .module_contracts import ModuleCommand, ModulePackage, ModulePreferences, PersonalView
+from .module_contracts import (
+    ModuleCommand,
+    ModulePackage,
+    ModulePreferences,
+    PersonalView,
+    official_manifest,
+)
 from .module_jobs import JobLedger
 from .profile_features import ProfileFeatures
 from .profile_summary import (
@@ -217,6 +224,16 @@ class ModuleRegistry:
 
     def _enabled(self, app: str) -> bool:
         return app in self.active and not self.recovery.load().safe_mode and self.policy(app)
+
+    def official_gallery_display(self, app: str) -> bool:
+        with self.lock:
+            package = self.packages.get(app)
+            return bool(
+                package
+                and self._enabled(app)
+                and any(block.kind == "gallery" for block in package.screen)
+                and official_manifest(package)
+            )
 
     def run_jobs(self, now: int, authorized: Callable[[], bool]) -> int:
         if not self.jobs.running.acquire(blocking=False):
@@ -763,22 +780,25 @@ class ModuleRegistry:
         )
 
     def schedule_profile(self, active_owner: Callable[[], int | None]) -> None:
-        """Use trusted scheduler authority only for the enabled first-party profile."""
-        app = "my-profile"
+        """Schedule a declared profile workflow only with live owner and exact app consent."""
         with self.lock:
-            if self.social is None or self.profile_features is None or not self._enabled(app):
+            social = self.social
+            if social is None or self.profile_features is None:
                 return
-            package = self.packages[app]
-            if not {"profile.insights", "gallery.personal"}.issubset(
-                package.permissions
-            ) or not any(block.kind == "profile" for block in package.screen):
+            eligible = tuple(
+                (app, self._approval(package))
+                for app, package in self.packages.items()
+                if {"profile.insights", "gallery.personal"}.issubset(package.permissions)
+                and any(block.kind == "profile" for block in package.screen)
+                and self._enabled(app)
+            )
+            if not eligible:
                 return
             owner = active_owner()
             if owner is None:
                 return
-            approval = self._approval(package)
 
-            def allowed() -> bool:
+            def allowed(app: str, approval: str) -> bool:
                 with self.lock:
                     return (
                         self._enabled(app)
@@ -786,7 +806,15 @@ class ModuleRegistry:
                         and active_owner() == owner
                     )
 
-            self.social.schedule(owner, app, approval, allowed)
+            for app, approval in eligible:
+                if social.schedule_enabled(owner, approval):
+                    social.schedule(
+                        owner,
+                        app,
+                        approval,
+                        partial(allowed, app, approval),
+                    )
+                    break
 
     def profile(
         self,
@@ -837,12 +865,12 @@ class ModuleRegistry:
                 if not approved():
                     raise ModuleUnavailable("My Profile is unavailable.")
                 if action == "stop-import":
-                    social.cancel_profile(owner, app)
+                    social.cancel_profile(owner, app, approval)
                     _, personal = social.read(owner)
                 else:
                     features.cancel(owner, scope)
             if action == "schedule":
-                if app != "my-profile" or desired is None or not approved():
+                if desired is None or not approved():
                     raise ModuleUnavailable("My Profile is unavailable.")
                 social.set_schedule(owner, app, approval, desired)
                 _, personal = social.read(owner)
@@ -912,9 +940,7 @@ class ModuleRegistry:
                     "accountName": viewer.owner_name,
                     "personal": personal,
                     "importProgress": social.profile_progress(owner, app),
-                    "automaticRefresh": social.schedule_enabled(owner, approval)
-                    if app == "my-profile"
-                    else None,
+                    "automaticRefresh": social.schedule_enabled(owner, approval),
                     "analysis": features.status(owner, scope),
                     "canFollow": write,
                 }
@@ -2185,6 +2211,12 @@ class ModuleRegistry:
                 "name": package.name,
                 "theme": package.theme,
                 "screen": blocks,
+                **(
+                    {"coreProfileTools": True}
+                    if any(block.kind == "profile" for block in package.screen)
+                    and official_manifest(package)
+                    else {}
+                ),
                 "compact": preferences.get("compact") is True,
                 "settingsAllowed": "settings.write" in package.permissions,
                 "jobSummary": receipt.count

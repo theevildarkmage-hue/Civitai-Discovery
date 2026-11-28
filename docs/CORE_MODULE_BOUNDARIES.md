@@ -4,6 +4,8 @@ The platform has three ownership layers. The browser shell is the trusted delive
 
 The current packages select built-in workflows and block types. Installing a new manifest cannot add an independent executable feature or extend the capability registry. This is the Foundation Preview boundary, not the final independent module architecture.
 
+Package identifiers reserved for shipped workflows require the exact pinned normalized manifest or a matching signed catalog release. Changing a shipped manifest requires reviewing and updating its pin. Profile scheduling uses declared permissions and consent bound to the member and activation, regardless of a package's name. Core-operated account maintenance actions stay in the trusted shell and are only offered from the pinned Profile block. These affordances do not grant the package access to core data stores.
+
 | Layer | Owns | Does not own |
 | --- | --- | --- |
 | **Core platform** | Identity, vault, authorization, consent, content policy, network and request budgets, media relay, shared metadata, viewing history, domain data services, package verification and recovery. Determines which targets each capability can see or mutate. | Module UI, DOM rendering, module-to-module access, module-specific presentation choices. |

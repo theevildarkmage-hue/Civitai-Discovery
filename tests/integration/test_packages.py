@@ -27,12 +27,13 @@ def archive(
     *,
     version: str = "1.0.0",
     permissions: tuple[str, ...] = ("settings.write",),
+    app_id: str = "demo-app",
     symlink: bool = False,
     sdk: int = 1,
 ) -> bytes:
     manifest = {
         "sdk": sdk,
-        "id": "demo-app",
+        "id": app_id,
         "name": "Demo App",
         "version": version,
         "summary": "Synthetic fixture.",
@@ -79,6 +80,21 @@ def test_archive_requires_canonical_regular_compatible_payload() -> None:
             verify_package(sample, sha(sample))
     with pytest.raises(PackageError, match="checksum"):
         verify_package(archive(), "a" * 64)
+
+
+def test_official_identifiers_reject_independent_lookalikes(tmp_path: Path) -> None:
+    manager = installed(tmp_path)
+    for app_id in ("my-profile", "community", "daily-gallery", "time-machine", "field-notes"):
+        impostor = archive(app_id=app_id)
+        with pytest.raises(PackageError, match="reserved"):
+            manager.install(impostor, sha(impostor), URL, independent_override=True)
+        assert app_id not in manager.installed
+        package = io.BytesIO()
+        with zipfile.ZipFile(package, "w") as asset:
+            asset.writestr("app.json", Path("modules", app_id, "app.json").read_bytes())
+        payload = package.getvalue()
+        assert manager.install(payload, sha(payload), URL) == app_id
+    assert set(installed(tmp_path).installed) == set(manager.installed)
 
 
 def test_release_reader_does_not_use_credentials_or_arbitrary_redirect() -> None:
