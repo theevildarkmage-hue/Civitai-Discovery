@@ -48,6 +48,7 @@ type Diagnostics = {
   events: { code: string; at: string }[];
   safeMode: boolean;
   bootReceiptDamaged: boolean;
+  optionalStorageUnavailable: boolean;
   listenerMode: string;
 };
 
@@ -459,7 +460,8 @@ async function loadDiagnostics(): Promise<void> {
     safe.textContent = diagnostics.safeMode
       ? "Turn off Safe Mode"
       : "Turn on Safe Mode";
-    safe.disabled = diagnostics.bootReceiptDamaged;
+    safe.disabled =
+      diagnostics.bootReceiptDamaged || diagnostics.optionalStorageUnavailable;
     if (diagnostics.bootReceiptDamaged)
       diagnosticsSummary.textContent +=
         " The saved boot receipt could not be read. Repair or recover it locally, then restart Discovery.";
@@ -525,6 +527,7 @@ type Bootstrap = {
   cloud: string;
   blocked: string;
   settingsRecovery?: boolean;
+  optionalStorageUnavailable?: boolean;
   canCloseLocalApp?: boolean;
   canUpdateCore?: boolean;
   build?: { version: string; channel: "stable" | "preview" };
@@ -680,6 +683,8 @@ async function boot(): Promise<void> {
   }
   try {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
+    element("optional-storage-recovery").hidden =
+      bootstrap.optionalStorageUnavailable !== true;
     if (bootstrap.build) {
       element("app-version").textContent = bootstrap.build.version;
       element("build-caption").textContent =

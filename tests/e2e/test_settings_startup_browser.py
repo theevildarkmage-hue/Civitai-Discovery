@@ -131,6 +131,40 @@ def test_only_loopback_recovery_opens_until_settings_are_restored_and_restarted(
         browser.close()
 
 
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024)])
+def test_corrupt_optional_store_keeps_core_up_without_exposing_its_data(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    root = tmp_path / "local"
+    root.mkdir()
+    archive = gallery_fixture(root)
+    before = archive.path.read_bytes()
+    optional = root / "gallery-seen.sqlite"
+    unreadable = b"synthetic unreadable auxiliary store"
+    optional.write_bytes(unreadable)
+    with socket.socket() as incoming:
+        port = bind_browser_port(incoming)
+    shots = Path("artifacts/foundation/settings-startup/captures")
+    shots.mkdir(parents=True, exist_ok=True)
+    with (
+        cli_server(root, port, tmp_path / "auxiliary-receipt.log") as url,
+        sync_playwright() as play,
+    ):
+        browser = play.chromium.launch()
+        page = browser.new_page(viewport={"width": width, "height": height})
+        page.goto(url)
+        expect(
+            page.get_by_text("An optional local store could not be opened", exact=False)
+        ).to_be_visible()
+        assert page.request.get(f"{url}/api/data").status == 401
+        assert page.request.get(f"{url}/api/apps").status == 401
+        assert unreadable.decode() not in page.content()
+        assert optional.read_bytes() == unreadable and archive.path.read_bytes() == before
+        page.screenshot(path=shots / f"auxiliary-recovery-{width}.png")
+        browser.close()
+    assert optional.read_bytes() == unreadable
+
+
 def test_remote_launch_refuses_unreadable_settings_without_disclosing_them(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     invalid = b'{"core":"private diagnostic canary"'

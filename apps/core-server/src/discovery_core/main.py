@@ -204,6 +204,7 @@ class LocalServices:
     content: ContentMirror | None = None
     account_avatar: AccountAvatar | None = None
     settings_recovery: bool = False
+    optional_storage_unavailable: bool = False
     close_server: Callable[[], None] | None = None
     legacy_viewing: LegacySeenTransfer | None = None
     legacy_preferences: LegacyPreferenceTransfer | None = None
@@ -413,6 +414,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         }
         if services.settings_recovery:
             result["settingsRecovery"] = True
+        if services.optional_storage_unavailable:
+            result["optionalStorageUnavailable"] = True
         if services.managed_build is not None:
             result["build"] = {
                 "version": services.managed_build.version,
@@ -581,7 +584,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 **services.modules.status(request.state.discovery_viewer),
                 "packageManagement": services.packages is not None,
             }
-        return {"optional": [], "safeMode": services.recovery.load().safe_mode}
+        return {
+            "optional": [],
+            "safeMode": services.optional_storage_unavailable or services.recovery.load().safe_mode,
+        }
 
     @app.get("/api/packages")
     def package_listing() -> dict[str, object]:
@@ -2060,8 +2066,9 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     def diagnostics() -> dict[str, object]:
         return {
             "events": services.diagnostics.export(),
-            "safeMode": services.recovery.load().safe_mode,
+            "safeMode": services.recovery.load().safe_mode or services.optional_storage_unavailable,
             "bootReceiptDamaged": services.recovery.damaged,
+            "optionalStorageUnavailable": services.optional_storage_unavailable,
             "listenerMode": services.network.mode,
         }
 
@@ -2073,6 +2080,10 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             enabled = TypeAdapter(bool).validate_json(await bounded_json(request), strict=True)
         except ValidationError as error:
             raise HTTPException(status_code=422, detail="Safe Mode must be on or off.") from error
+        if services.optional_storage_unavailable:
+            raise HTTPException(
+                status_code=409, detail="Recover the optional local store and restart Discovery."
+            )
         try:
             await run_in_threadpool(services.recovery.set_safe_mode, enabled)
         except BootReceiptDamaged:
@@ -2155,7 +2166,7 @@ def build_local_server(
         server = TrayServer(config, f"http://127.0.0.1:{port}")
     else:
         server = ReadyServer(config)
-    server.recovery_only = services.settings_recovery
+    server.recovery_only = services.settings_recovery or services.optional_storage_unavailable
     return server
 
 
@@ -2304,84 +2315,103 @@ def main() -> None:
         )
         data.diagnostics = services.diagnostics
         social_wire = SocialGateway(data.credential)
-        social = SocialSnapshots(args.data_dir / "social-signals.json", social_wire)
-        gallery = ArchiveGallery(data.archive)
-        followers = FollowerCounts(args.data_dir / "creator-followers.sqlite")
-        ranking_tags = None
         try:
-            ranking_tags = RecommendationTags(args.data_dir / "recommendation-tags.sqlite")
-        except OSError, sqlite3.Error, ValueError:
-            services.diagnostics.append("recommendation_tag_cache_unavailable")
-        profile = ProfileFeatures(social_wire, args.data_dir / "profile-uploads.sqlite")
-        recommendations = Recommendations(
-            gallery,
-            social_wire,
-            followers,
-            tags=ranking_tags,
-            history=profile.reacted_tags,
-            uploads=profile.uploads,
-            baseline=ComparisonBaseline(args.data_dir / "recommendation-baseline.sqlite"),
-        )
-        content = ContentMirror(args.data_dir, social_wire)
-        history = TimeMachineJobs(
-            TimeMachine(args.data_dir / "creator-history.sqlite"),
-            social_wire,
-            data.gateway,
-            content,
-        )
-        social_identity = browser.identity if browser else None
-        actions = GalleryActions(
-            ActionWire(
-                lambda: (
-                    social_identity.collection_credential(require_social=True)
-                    if social_identity
-                    else None
+            seen = SeenStore(args.data_dir / "gallery-seen.sqlite")
+            social = SocialSnapshots(args.data_dir / "social-signals.json", social_wire)
+            gallery = ArchiveGallery(data.archive)
+            followers = FollowerCounts(args.data_dir / "creator-followers.sqlite")
+            ranking_tags = None
+            try:
+                ranking_tags = RecommendationTags(args.data_dir / "recommendation-tags.sqlite")
+            except OSError, sqlite3.Error, ValueError:
+                services.diagnostics.append("recommendation_tag_cache_unavailable")
+            profile = ProfileFeatures(social_wire, args.data_dir / "profile-uploads.sqlite")
+            recommendations = Recommendations(
+                gallery,
+                social_wire,
+                followers,
+                tags=ranking_tags,
+                history=profile.reacted_tags,
+                uploads=profile.uploads,
+                baseline=ComparisonBaseline(args.data_dir / "recommendation-baseline.sqlite"),
+            )
+            content = ContentMirror(args.data_dir, social_wire)
+            history = TimeMachineJobs(
+                TimeMachine(args.data_dir / "creator-history.sqlite"),
+                social_wire,
+                data.gateway,
+                content,
+            )
+            social_identity = browser.identity if browser else None
+            actions = GalleryActions(
+                ActionWire(
+                    lambda: (
+                        social_identity.collection_credential(require_social=True)
+                        if social_identity
+                        else None
+                    )
                 )
             )
-        )
-        seen = SeenStore(args.data_dir / "gallery-seen.sqlite")
-        modules = ModuleRegistry(
-            args.data_dir,
-            services.settings,
-            services.recovery,
-            lambda count: data.archive.previews(
-                services.settings.read().core.preview_ratings, limit=count
-            ),
-            gallery,
-            social,
-            recommendations,
-            content=content,
-            actions=actions,
-            collections=ArtworkCollections(browser.identity.provider_credential)
-            if browser
-            else None,
-            artist_hiding=ArtistHiding(
-                content,
-                lambda owner: (
-                    social_identity.provider_credential(owner, "user_write")
-                    if social_identity
-                    else None
+            modules = ModuleRegistry(
+                args.data_dir,
+                services.settings,
+                services.recovery,
+                lambda count: data.archive.previews(
+                    services.settings.read().core.preview_ratings, limit=count
+                ),
+                gallery,
+                social,
+                recommendations,
+                content=content,
+                actions=actions,
+                collections=ArtworkCollections(browser.identity.provider_credential)
+                if browser
+                else None,
+                artist_hiding=ArtistHiding(
+                    content,
+                    lambda owner: (
+                        social_identity.provider_credential(owner, "user_write")
+                        if social_identity
+                        else None
+                    ),
+                )
+                if browser
+                else None,
+                card_metadata=CardMetadata(social_wire, followers) if browser else None,
+                artwork_details=ArtworkDetailService(social_wire) if browser else None,
+                seen=seen,
+                time_machine=history,
+                profile_features=profile,
+                community=Community(
+                    CommunityWire(browser.identity.edge, browser.identity.community_credential),
+                    CommunityArtwork(data.credential),
+                )
+                if browser is not None and browser.identity.edge is not None
+                else None,
+                filtered_previews=lambda count, audience: data.archive.previews(
+                    services.settings.read().core.preview_ratings,
+                    limit=count,
+                    permitted=audience.allows,
                 ),
             )
-            if browser
-            else None,
-            card_metadata=CardMetadata(social_wire, followers) if browser else None,
-            artwork_details=ArtworkDetailService(social_wire) if browser else None,
-            seen=seen,
-            time_machine=history,
-            profile_features=profile,
-            community=Community(
-                CommunityWire(browser.identity.edge, browser.identity.community_credential),
-                CommunityArtwork(data.credential),
+        except OSError, sqlite3.Error, ValueError:
+            # Leave the failed optional store intact. Normal core authorization,
+            # diagnostics and the healthy archive remain available without apps.
+            services.diagnostics.append("optional_local_store_unavailable")
+            degraded = replace(
+                services,
+                data=data,
+                core_updates=None,
+                optional_storage_unavailable=True,
             )
-            if browser is not None and browser.identity.edge is not None
-            else None,
-            filtered_previews=lambda count, audience: data.archive.previews(
-                services.settings.read().core.preview_ratings,
-                limit=count,
-                permitted=audience.allows,
-            ),
-        )
+            with (
+                legacy_callback_listener(browser),
+                data.running() if browser else nullcontext(),
+            ):
+                build_local_server(degraded, port, cert=args.tls_cert, key=args.tls_key).run()
+            services.recovery.finish()
+            services.diagnostics.append("shutdown")
+            return
         catalog = None
         wire = None
         if args.app_catalog_key:
