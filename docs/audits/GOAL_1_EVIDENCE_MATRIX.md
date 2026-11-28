@@ -2,6 +2,8 @@
 
 This is an evidence index, not a pass count. The [reopened closure ledger](GOAL_1_CLOSURE.md) distinguishes the exact candidate from independent re-audit of `427a1fa`, where all six hosted jobs passed 622 tests. No closure-era live provider or hosted Supabase requests were made. A suite or row reference is not a blanket statement that every row ran as an end-to-end workflow on every platform. Product requirements and v3 parity IDs occupy separate namespaces.
 
+The exact closure implementation is `dda2ade79a83537f0edb40c0361d0e899973d4a3`. The local Windows gate and all six hosted Windows and Ubuntu jobs passed all nine stages and 663 tests per job. The separate exact visual receipt matched eight unchanged originals. These facts do not elevate any row's fixture evidence to live evidence or close its independent acceptance.
+
 ## Product requirements
 
 | ID | Traced local implementation and checks | Prior live evidence or limit | Independent and hosted scope |

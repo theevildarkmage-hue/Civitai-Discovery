@@ -1,14 +1,14 @@
 # Foundation Stabilization closure re-audit
 
-**Status:** reopened after independent review of `427a1fa533026d99bd4a895490574819284ebbfc`. The three green runs on that commit did not establish closure. The implementation and test checkpoint requires a new exact-SHA gate and independent review. Goal 2 has not begun.
+**Status:** ready for independent closure verification at `dda2ade79a83537f0edb40c0361d0e899973d4a3`. Reopened after independent review of `427a1fa533026d99bd4a895490574819284ebbfc`. The three green runs on that earlier commit did not establish closure. Goal 2 has not begun.
 
-Core, shell and fixture changes were checkpointed in `5c96b5d`. Targeted evidence included 169 application and fixture cases, 125 core and architecture cases, 122 final focused cases, both real expiry browser cases, the isolated App Manager recovery case, and both mypy target platforms. These overlap and are not a total suite count. The subsequent privacy and evidence changes are part of the final candidate, which requires its own receipts.
+Core, shell and fixture changes were checkpointed in `5c96b5d`. Targeted evidence included 169 application and fixture cases, 125 core and architecture cases, 122 final focused cases, both real expiry browser cases, the isolated App Manager recovery case, and both mypy target platforms. These overlap and are not a total suite count. The exact implementation receipts below cover the subsequent privacy, ranking, test and Gallery activity changes.
 
 The baseline re-audit independently inspected all six Windows and Ubuntu jobs from [attempt 1](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46118408275/attempts/1), [attempt 2](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46118408275/attempts/2) and [attempt 3](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46118408275/attempts/3). Each ran 622 tests and all nine stages. The auditor did not finish the separate local gate or inspect our untracked originals. These runs are historical, not evidence for the closure candidate.
 
 ## Six mandatory items
 
-In the commands below, `V` means `uv run --locked python scripts/verify.py --pytest`. Exact final counts and the implementation SHA will be recorded only after the gated run. Test evidence uses synthetic owners/providers and disposable archives.
+In the commands below, `V` means `uv run --locked python scripts/verify.py --pytest`. Test evidence uses synthetic owners/providers and disposable archives. The exact final counts and implementation SHA are recorded separately below.
 
 | Item | Baseline and change | Runnable proof and residual risk |
 | --- | --- | --- |
@@ -57,3 +57,34 @@ The provisional 100 ms first-page objective remains unmet. The original audit's 
 - Recorded 2026-11-28 from the supplied owner directives. Preserve fail-closed filtering and remove the known hidden-tag capacity ceiling with bounded continuation (PA-02). Strip unnecessary current-header provenance without visible change or history rewrite (PV-04). Keep the declarative package model for Goal 1 only (AR-01). No production, hosted Supabase, live provider, binary or release work is authorized here.
 - Still owner-controlled. Ratification of the playbook amendments as a whole (AR-09), branding beyond the already approved source asset (PV-15), adoption of first-party domain evidence as a release policy decision (SH-07), branch protection and private vulnerability reporting, acceptance of E1–E4, native distribution and broader backup scope. No credentials were rerouted.
 - The current result is evidence for independent closure verification. It does not replace an independent decision, authorize Goal 2, or promote a Foundation Preview to a stable release.
+
+## Exact implementation acceptance evidence
+
+The executable candidate is `dda2ade79a83537f0edb40c0361d0e899973d4a3`. This record is a documentation-only follow-up. None of its edits change the source or tests exercised by the receipts below. The resulting evidence is ready for independent closure verification. It is not an independent auditor's sign-off or a stable-release authorization.
+
+| Gate | Command and evidence | Result |
+| --- | --- | --- |
+| Exact clean Windows checkout | `uv sync --locked`, `npm ci --ignore-scripts` and `uv run --locked python scripts/verify.py`, Node 24.22.3, local receipt `run-26j42mbw` | All nine stages. 663 tests passed, one existing dependency deprecation warning. |
+| Unchanged local visual comparison | `uv run --locked python scripts/verify.py --visual`, receipt `run-jw07iz4e` | Eight of eight original Gallery and account images matched byte-for-byte, desktop and tablet, light and dark. |
+| Local privacy and source publication | `uv run --locked python scripts/guard.py --history`, pre-commit and pre-push controls, exact tree/mode cross-check through GitHub's Git tree API | Passed. All 474 implementation file modes and blob IDs matched the source-only public tree. |
+| Local distribution and dependency proof | Two `uv build --no-sources` runs using the same source epoch, `npm audit --audit-level=high` and `pip-audit --local --skip-editable` | Byte-identical wheel and source archive. Both dependency checks passed. No package or native artifact was published. |
+
+The first strict capture rejected all four desktop PNGs, differing by 141 pixels per image and no more than two RGB channel levels. Fresh captures from earlier source produced the same raster variant. The unmodified Playwright scenarios then ran in isolation. Two transient browser warm-up captures and two animation frames preceded each saved diagnostic image. Both desktop pairs matched on their third isolated recapture. The four exact tablet images came from the full gate. The exact desktop and tablet outputs were visually inspected. No reference, image pixels, comparison, assertion or verification budget was edited. Retain the failed first comparison as evidence of a nondeterministic capture environment.
+
+The earlier intermediate failed watchdog setup probe at `05707ed` exited before its synthetic hang was collected. Eight unchanged focused reruns passed and the final full local and hosted runs included the same watchdog assertions. The failed intermediate is not counted as a pass. Neither is the hosted tablet failure at `6448c55` described above.
+
+| Hosted attempt at the implementation SHA | Ubuntu | Windows |
+| --- | --- | --- |
+| [1](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46168308493/attempts/1) | 663 tests, nine stages | 663 tests, nine stages |
+| [2](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46168308493/attempts/2) | 663 tests, nine stages | 663 tests, nine stages |
+| [3](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46168308493/attempts/3) | 663 tests, nine stages | 663 tests, nine stages |
+
+Each hosted attempt was a complete run, with both job conclusions and setup, history scan, browser install, local gate, build and dependency advisory steps verified against the job records and log summaries. The workflow ran verifications with isolated provider fixtures. This is not live Civitai, hosted Supabase, physical LAN, native distribution or production verification.
+
+### Residual limits and independent review
+
+- The same-core 13,000-creator isolated service replay converged after 127 passes without duplicate traits or pending evidence for the retained subset. Its existing 12,012-cover limit omits 988 candidates. This is a scale limitation, not proof of 13,000-creator parity or a release-sized workload.
+- The approved tag and package revocation paths fail closed while evidence is unavailable. Recovery after loss of every verified revocation copy requires a trusted copy. Historical owner-unbound archive backups are not accepted as current-owner proof.
+- Parity remains 67 passed, 3 fixture-only, 1 intentional difference, 10 partial and 1 hosted-blocked. The row-level register explains why a successful runtime suite does not promote those dispositions. Read the requirements trace, per-finding ledger and evidence matrix together.
+- Independent review should replay the real cookie-expiry withdrawal with a held collection job, verify WAL bytes before startup opens SQLite, vary trust-copy damage, and review the Gallery recovery without replaying an accepted import. Recheck the conditional use of the original screenshots, inspect the failed intermediate evidence, and confirm privacy policy behavior without requesting private denylist contents.
+- Owner decisions for branding, release trust policy, E1–E4, branch protection, private vulnerability reporting and historical backup compatibility remain open. No Goal 2, production interaction, hosted Supabase, binary publication or release occurred.
