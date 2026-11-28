@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -285,6 +286,11 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         def capture_unavailable() -> dict[str, bool]:
             return {"available": False}
 
+    @app.exception_handler(RequestValidationError)
+    async def malformed_request(_request: Request, _error: RequestValidationError) -> Response:
+        # Framework validation may embed the submitted value or exception context.
+        return JSONResponse({"detail": "The request contains invalid values."}, status_code=422)
+
     def validated_session(request: Request) -> SessionState:
         if services.identity:
             return services.identity.state(request)
@@ -360,6 +366,16 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        if (
+            len(hosts) == 1
+            and hosts[0].lower() in services.network.hosts
+            and (
+                services.network.mode == "proxy"
+                or services.network.mode == "tls"
+                and request.url.scheme == "https"
+            )
+        ):
+            response.headers["Strict-Transport-Security"] = "max-age=86400"
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
             "img-src 'self'; media-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
@@ -2121,6 +2137,7 @@ def build_local_server(
         port=port,
         proxy_headers=False,
         access_log=False,
+        server_header=False,
         timeout_graceful_shutdown=8,
         ssl_certfile=cert,
         ssl_keyfile=key,

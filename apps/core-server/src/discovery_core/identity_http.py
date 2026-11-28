@@ -189,7 +189,9 @@ def legacy_callback_listener(browser: BrowserIdentity | None) -> Iterator[None]:
                 "Port 8765 is already in use. Close the process using it before signing in."
             ) from None
         server = uvicorn.Server(
-            uvicorn.Config(app, access_log=False, log_level="warning", proxy_headers=False)
+            uvicorn.Config(
+                app, access_log=False, log_level="warning", proxy_headers=False, server_header=False
+            )
         )
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()

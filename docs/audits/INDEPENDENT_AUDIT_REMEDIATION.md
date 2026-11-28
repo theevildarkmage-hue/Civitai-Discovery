@@ -40,7 +40,8 @@ Use separate evidence scopes: source inspection, local integration, built browse
 | PV-15 | Keep current authorized asset and document branding decision separately. | Owner decision if branding changes are needed |
 | SP-02, SP-03, ChatGPT A06 | Repacking cannot bypass known security revocation. Persist it before accepting, and test write failure and lost receipt/restart. | Open |
 | ChatGPT A05 | Reproduce controlled job selection/replacement before claiming a stale-generation defect. Stale receipts must not affect a new package generation. | Unverified hypothesis |
-| SH-02, SH-05, SH-08, SH-09 | Verify bounded browser flows, replay exclusion, cleanup of rejected grants, safe TLS/validation responses. | Open for reconciliation |
+| SH-02, SH-05, SH-09 | Verify bounded browser flows, replay exclusion and cleanup of rejected grants. | Open for reconciliation. |
+| SH-08 | Fix request-value disclosure and listener fingerprinting. Apply transport security only to the configured remote HTTPS surface. | Three baseline cases exposed a synthetic input in the validation response. The listener now removes that echo, suppresses its default Server header, and emits a one-day HSTS policy only for the configured remote host. 25 route, identity, network and browser cases passed. Physical remote-device acceptance remains separate. |
 | SH-07 | Establish provider ownership and intended OAuth access-token routing from public first-party sources before considering any change. No live token probe. | First-party evidence supports retaining the existing fixed API host and separate OAuth issuer. See below. No account or production access. |
 | PA-04, PA-05, PA-07–09, SP-13, PB-05 | Map available mutation evidence to requirements, add meaningful negative controls and distinguish equivalent or unreachable cases. | Open |
 
@@ -67,5 +68,5 @@ Retain the current fixed hosts, TLS, no redirects, and per-capability broker che
 ## Verification checkpoints
 
 - `abea002` passed all nine local verification stages with 519 tests and one dependency warning. Local receipt `run-gse0zhwe`. Visual attempts `run-7t3vwkzu` and `run-fk8bcr4r` did not pass strict byte comparison. These results do not cover later runtime or test changes.
-- Subsequent fixes remain local. A full local gate is being rerun on the promoted packaging, authorization, settings and privacy batch. Review its result ran at the recorded commit, then rerun the unchanged original visual references. Independently verify boot-receipt recovery and the remaining Gate A/B findings before a final hosted run.
+- Subsequent fixes remain local. A full local gate is being rerun on `5fe36ad`, which includes the packaging, authorization, settings and privacy batch. Review that receipt at its recorded commit, then rerun against the unchanged original visual references. The boot and HTTP fixes also have separate targeted receipts. Finish the remaining Gate A/B findings before a final hosted run.
 - Current parity counts are in the [Foundation Preview tracker](../roadmap/foundation-preview.md). The lower passed count reflects corrected evidence dispositions, not the removal of tested functionality.

@@ -1,8 +1,9 @@
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from discovery_core.identity_http import BrowserIdentity
-from discovery_core.main import WEB, LocalServices, create_app
+from discovery_core.main import WEB, LocalServices, build_local_server, create_app
 from discovery_core.network import NetworkPolicy
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -67,3 +68,30 @@ def test_routes_require_identity_unless_explicitly_public(tmp_path: Path) -> Non
         assert client.get("/assets/missing-fixture").status_code == 404
         assert client.post(f"/assets/{name}", headers={"Origin": ORIGIN}).status_code == 401
     assert not reached
+
+
+@pytest.mark.parametrize("mode", ["loopback", "tls", "proxy"])
+def test_http_metadata_never_echoes_value_and_hsts_is_only_on_the_configured_https_origin(
+    tmp_path: Path, mode: str
+) -> None:
+    origin = ORIGIN if mode == "loopback" else "https://discovery.test:8907"
+    policy = (
+        NetworkPolicy.loopback(8907)
+        if mode == "loopback"
+        else NetworkPolicy.remote(origin, tls=mode == "tls", port=8907)
+    )
+    services = replace(LocalServices.from_root(tmp_path, policy), authorize=lambda _: True)
+    app = create_app(services)
+    with TestClient(app, base_url=origin) as client:
+        rejected = client.get(
+            "/api/app-gallery", params={"app_id": "test-module", "day": "private-value-canary"}
+        )
+        assert rejected.status_code == 422
+        assert "private-value-canary" not in rejected.text
+        assert rejected.headers.get("strict-transport-security") == (
+            None if mode == "loopback" else "max-age=86400"
+        )
+        wrong_host = client.get("/healthz", headers={"Host": "unapproved.test:8907"})
+        assert wrong_host.status_code == 403
+        assert "strict-transport-security" not in wrong_host.headers
+    assert not build_local_server(services, 8907).config.server_header
