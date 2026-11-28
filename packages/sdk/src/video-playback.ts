@@ -53,6 +53,7 @@ type Options = {
   mount: (player: HTMLVideoElement) => void;
   render: (status: PlaybackStatus) => void;
   unavailable?: () => void;
+  ineligible?: () => void;
 };
 
 export class VideoPlayback {
@@ -161,12 +162,18 @@ export class VideoPlayback {
     old.player.remove();
   }
 
+  private retireIneligible(): void {
+    this.retire();
+    this.options.ineligible?.();
+  }
+
   private later(callback: () => void, delay: number): void {
     window.clearTimeout(this.timer);
     const revision = this.revision;
     this.timer = window.setTimeout(() => {
       if (revision !== this.revision) return;
       if (this.alive()) callback();
+      else if (!this.options.eligible()) this.retireIneligible();
       else this.retire();
     }, delay);
   }
@@ -394,7 +401,7 @@ export class VideoPlayback {
         name,
         () => {
           if (this.disposed || this.attempt !== attempt) return;
-          if (!this.options.eligible()) this.retire();
+          if (!this.options.eligible()) this.retireIneligible();
           else run();
         },
         { signal: attempt.listeners.signal },

@@ -100,6 +100,11 @@ export class ArtworkVideoDeck {
       eligible: () =>
         this.active?.playback === playback &&
         this.visibility.permits(stage, this.active.manual),
+      ineligible: () => {
+        // Media events can observe transient occlusion before the next frame.
+        // Release the slot so a visible card never remains stuck without video.
+        if (this.active?.playback === playback) this.stop(stage);
+      },
       mount: (player) => {
         player.hidden = true;
         player.setAttribute("aria-hidden", "true");

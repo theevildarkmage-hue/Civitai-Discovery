@@ -163,6 +163,21 @@ def test_inline_video_obeys_the_visible_artwork_threshold_and_dialog(
                 nav.style.removeProperty('margin-bottom');
             }""")
             advance()
+            # A native media event can arrive between geometry changes, before
+            # the scheduled visibility frame sees the brief occlusion.
+            assert stage.evaluate("""stage => {
+                const nav = document.getElementById("navigation");
+                const video = stage.querySelector("video");
+                nav.style.paddingBottom = "4rem";
+                nav.style.marginBottom = "-3.2rem";
+                const box = stage.getBoundingClientRect();
+                const share = (box.bottom - nav.getBoundingClientRect().bottom) / box.height;
+                video.dispatchEvent(new Event("progress"));
+                nav.style.removeProperty("padding-bottom");
+                nav.style.removeProperty("margin-bottom");
+                return share > 0 && share < .5 && !video.isConnected;
+            }""")
+            advance()
             page.evaluate("""() => {
                 window.scrollTo(0, 0);
                 document.querySelector('[data-test-scroll-space]').remove();
