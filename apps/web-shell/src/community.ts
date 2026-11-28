@@ -43,7 +43,7 @@ import {
   matchesCommunityFilter,
   type CommunityCard as Card,
 } from "./community-deck";
-type Quota = { used: number; limit: number; resetsAt: string };
+type Quota = { used: number; limit: number | null; resetsAt: string };
 type State = {
   state: string;
   quota?: Quota;
@@ -90,7 +90,10 @@ const messages: Record<string, string> = {
   expired: "This review or page expired. Refresh and try again.",
   busy: "Community is busy. Wait a moment and try again.",
   "read-only": "Community submissions are paused.",
-  "member-quota": "You’ve used all three recommendations for this UTC week.",
+  "member-quota":
+    "You’ve used your recommendation allowance for this UTC week.",
+  "invalid-request":
+    "Community rejected the request. Check it before trying again.",
   "creator-quota":
     "This creator has already been featured three times this UTC week.",
   duplicate: "This artwork has already been recommended.",
@@ -288,9 +291,11 @@ export function renderCommunity(
     }
   }
 
-  function show(target: HTMLElement, state: State) {
+  function show(target: HTMLElement, state: State, limit?: number | null) {
     target.textContent =
-      messages[state.state] ?? "Community is temporarily unavailable.";
+      state.state === "member-quota" && limit === 3
+        ? "You’ve used all three recommendations for this UTC week."
+        : (messages[state.state] ?? "Community is temporarily unavailable.");
   }
 
   function mediaSource(
@@ -480,7 +485,7 @@ export function renderCommunity(
       );
   }
 
-  function form() {
+  function form(limit?: number | null) {
     const panel = node("section");
     panel.className = "profile-panel community-contribute";
     const input = node("input");
@@ -555,7 +560,7 @@ export function renderCommunity(
       checking = undefined;
       verify.disabled = false;
       if (!result.item || !result.intent || result.state !== "review") {
-        show(feedback, result);
+        show(feedback, result, limit);
         return;
       }
       const review = result.item;
@@ -609,7 +614,7 @@ export function renderCommunity(
           dialog.close();
           void load(null, "Recommendation submitted.");
         } else {
-          show(note, submitted);
+          show(note, submitted, limit);
           if (
             submitted.state === "recommendation-unconfirmed" ||
             submitted.state === "busy"
@@ -753,7 +758,9 @@ export function renderCommunity(
       }).format(new Date(quota.resetsAt));
       status.textContent = [
         text,
-        `${quota.used} of ${quota.limit} recommendations used this UTC week. Resets ${reset} UTC.`,
+        quota.limit === null
+          ? `${quota.used} recommendations this UTC week. No personal weekly limit.`
+          : `${quota.used} of ${quota.limit} recommendations used this UTC week. Resets ${reset} UTC.`,
         !current.submissions ? "New recommendations are unavailable." : "",
       ]
         .filter(Boolean)
@@ -1114,7 +1121,7 @@ export function renderCommunity(
       scheduleNotice();
     }
     pagination();
-    if (state.submissions) contribution.append(form());
+    if (state.submissions) contribution.append(form(state.quota?.limit));
     // Restore only after controls and contribution content contribute to the
     // document height. A pre-form scroll silently clamps short desktop decks.
     if (saved) restoreViewport(saved.viewport, match);

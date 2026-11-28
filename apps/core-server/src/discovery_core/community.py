@@ -128,12 +128,18 @@ def _quota(raw: object) -> dict[str, object]:
     if (
         not isinstance(raw, dict)
         or type(used := raw.get("used")) is not int
-        or raw.get("limit") != 3
-        or not 0 <= used <= 3
+        or not 0 <= used <= 1_000_000
+        or "limit" not in raw
         or (reset := _timestamp(raw.get("resetsAt"))) is None
     ):
         raise CommunityError("unavailable")
-    return {"used": used, "limit": 3, "resetsAt": reset.isoformat()}
+    limit = raw["limit"]
+    if raw.get("unlimited") is True:
+        if limit is not None or raw.get("remaining") is not None:
+            raise CommunityError("unavailable")
+    elif type(limit) is not int or not 0 <= used <= limit <= 10_000:
+        raise CommunityError("unavailable")
+    return {"used": used, "limit": limit, "resetsAt": reset.isoformat()}
 
 
 def _permitted(scope: CommunityScope, art: CommunityArt, *, display: bool) -> bool:

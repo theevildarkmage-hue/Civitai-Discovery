@@ -59,6 +59,10 @@ class CommunityWire:
             raise CommunityError("unavailable") from None
         if result.get("apiVersion") != 1:
             raise CommunityError("unavailable")
+        status = result.get("httpStatus")
+        if status == 429:
+            raise CommunityError("busy")
+        fallback = "reconnect" if status == 401 else "denied" if status == 403 else "unavailable"
         code = result.get("code")
         if isinstance(code, str):
             raise CommunityError(
@@ -69,6 +73,9 @@ class CommunityWire:
                     "FORBIDDEN": "denied",
                     "SUBMITTER_BLOCKED": "denied",
                     "INVITATION_REQUIRED": "denied",
+                    "INVITE_ONLY": "denied",
+                    "INVITE_REVOKED": "denied",
+                    "INVITE_EXPIRED": "denied",
                     "MEMBER_QUOTA": "member-quota",
                     "ARTIST_QUOTA": "creator-quota",
                     "CREATOR_QUOTA": "creator-quota",
@@ -77,10 +84,14 @@ class CommunityWire:
                     "INVALID_ARTWORK": "artwork-unavailable",
                     "UNVERIFIED_OWNER": "artwork-unavailable",
                     "INVALID_RATING": "artwork-unavailable",
+                    "CONTENT_FILTERED": "artwork-unavailable",
+                    "INVALID_REQUEST": "invalid-request",
                     "RATE_LIMITED": "busy",
                     "READ_ONLY": "read-only",
-                }.get(code, "unavailable")
+                }.get(code, fallback)
             )
+        if status is not None:
+            raise CommunityError(fallback)
         return result
 
 

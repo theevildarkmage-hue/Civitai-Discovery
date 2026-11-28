@@ -88,6 +88,7 @@ class Transport:
         bearer: str | None = None,
         allow_empty: bool = False,
         application_errors: bool = False,
+        identity_edge: bool = False,
         timeout: float = 8.0,
     ) -> dict[str, object]:
         headers = {
@@ -112,7 +113,7 @@ class Transport:
                 ) as response,
             ):
                 status = response.status_code
-                if status >= 500 or status in (408, 429):
+                if status >= 500 or status == 408 or status == 429 and not application_errors:
                     raise IdentityUnavailable("The identity service is temporarily unavailable.")
                 if status in (401, 403) and not application_errors:
                     raise IdentityDenied("The identity service denied authorization.")
@@ -129,18 +130,30 @@ class Transport:
                     data.extend(chunk)
                 try:
                     payload = json.loads(data)
-                except ValueError:
+                except ValueError, RecursionError:
+                    if application_errors and status in (401, 403, 429):
+                        return {"apiVersion": 1, "httpStatus": status}
                     raise IdentityUnavailable("The identity response could not be read.") from None
                 if not isinstance(payload, dict):
+                    if application_errors and status in (401, 403, 429):
+                        return {"apiVersion": 1, "httpStatus": status}
                     raise IdentityUnavailable("The identity response could not be read.")
                 if status == 400 and payload.get("error") in ("invalid_grant", "invalid_client"):
                     raise IdentityDenied("The identity grant is no longer valid.")
                 if (
-                    application_errors
-                    and status in (400, 401, 403, 404, 409, 422)
-                    and isinstance(payload.get("code"), str)
+                    identity_edge
+                    and status in (400, 409, 422)
+                    and payload.get("apiVersion") in (1, 2)
+                    and payload.get("code") in ("AUTH_REQUIRED", "AUTH_EXPIRED", "FORBIDDEN")
                 ):
-                    return payload
+                    raise IdentityDenied("Discovery denied authorization.")
+                if application_errors and status in (400, 401, 403, 404, 409, 422, 429):
+                    if payload.get("apiVersion") == 1 or status in (401, 403, 429):
+                        return {
+                            "apiVersion": 1,
+                            "httpStatus": status,
+                            "code": payload.get("code") if payload.get("apiVersion") == 1 else None,
+                        }
                 if not 200 <= status < 300:
                     raise IdentityUnavailable("The identity service did not complete the request.")
                 return payload
@@ -307,6 +320,7 @@ class DiscoveryEdge:
                 "devicePublicKey": public,
             },
             timeout=2.5,
+            identity_edge=True,
         )
         if data.get("apiVersion") == 2 and data.get("available") is False:
             raise IdentityUnavailable("Verified enrollment is temporarily unavailable.")
@@ -348,6 +362,7 @@ class DiscoveryEdge:
                     challenge.key, f"discovery-enroll-v1\n{challenge.challenge}\n{digest(proof)}"
                 ),
             },
+            identity_edge=True,
         )
         return self._session(data, expected, challenge.key)
 
@@ -374,6 +389,7 @@ class DiscoveryEdge:
                     f"discovery-renew-v1\n{digest(credential)}\n{request_id}\n{nonce}\n{issued}",
                 ),
             },
+            identity_edge=True,
         )
         return self._session(data, expected, renewal.device_key)
 
@@ -383,6 +399,7 @@ class DiscoveryEdge:
             self.endpoint,
             body={"apiVersion": 1, "operation": "status"},
             bearer=token(grant.session, SESSION),
+            identity_edge=True,
         )
         member = data.get("member")
         if (

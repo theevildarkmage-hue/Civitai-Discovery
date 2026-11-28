@@ -27,6 +27,7 @@ class ReviewFeed(Feed):
         self.looked_up: list[object] = []
         self.lose_reply = True
         self.limit = False
+        self.unlimited = False
 
     def request(
         self,
@@ -55,6 +56,13 @@ class ReviewFeed(Feed):
         return {**base, "quota": self.quota()} if operation == "status" else base
 
     def quota(self) -> dict[str, object]:
+        if self.unlimited:
+            return {
+                "limit": None,
+                "unlimited": True,
+                "used": 4,
+                "resetsAt": "2024-11-26T12:00:00Z",
+            }
         return {"limit": 3, "used": len(self.accepted), "resetsAt": "2024-11-26T12:00:00Z"}
 
 
@@ -241,4 +249,16 @@ def test_visible_review_requires_media_and_retries_the_same_confirmed_intent(
         assert dialog.locator("video").evaluate("source => source.paused")
         assert dialog.evaluate("element => element.scrollWidth <= element.clientWidth + 1")
         assert len(edge.attempts) == 2 and not problems, problems
+        dialog.get_by_role("button", name="Close").click()
+        edge.unlimited = True
+        page.reload()
+        expect(
+            page.get_by_text(
+                "4 recommendations this UTC week. No personal weekly limit.", exact=False
+            )
+        ).to_be_visible()
+        assert len(edge.attempts) == 2 and not problems, problems
+        output = Path("artifacts/foundation/community-quota")
+        output.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=output / f"unlimited-{width}.png")
         browser.close()
