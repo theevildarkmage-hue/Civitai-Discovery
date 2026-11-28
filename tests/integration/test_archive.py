@@ -1,8 +1,10 @@
 import os
+import sqlite3
 import subprocess  # noqa: S404
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -20,6 +22,7 @@ from discovery_core.archive import (
 from discovery_core.civitai_gateway import GatewayError, ListingGateway, Page, retry_after
 from discovery_core.collection import Collection
 from discovery_core.data_http import DataAction, DataServices
+from discovery_core.legacy_archive import legacy_preview, migrate_legacy
 from discovery_core.snapshots import (
     RecoverySnapshots,
     RestoreUnavailable,
@@ -32,6 +35,7 @@ from discovery_core.state import (
     SettingsStore,
     installation_lock,
 )
+from legacy_source_fixture import seed_legacy_source
 
 DAY = date(2026, 11, 24)
 WINDOW = Window.on(DAY, "morning")
@@ -64,7 +68,10 @@ def test_archive_staging_sweep_keeps_backups_and_unknown_local_files(tmp_path: P
     assert {path.name for path in backups.iterdir()} == {active.name, ordinary.name}
 
 
-def test_killed_snapshot_recovers_staging_on_next_installation_lock(tmp_path: Path) -> None:
+@pytest.mark.parametrize("operation", ("backup", "recovery", "import"))
+def test_killed_archive_worker_recovers_staging_on_next_installation_lock(
+    tmp_path: Path, operation: str
+) -> None:
     root = tmp_path / "data"
     archive = Archive(root / "archive.sqlite")
     store = Snapshots(archive, root / "backups")
@@ -72,37 +79,63 @@ def test_killed_snapshot_recovers_staging_on_next_installation_lock(tmp_path: Pa
     original = (store.root / saved).read_bytes()
     unrelated = store.root / "operator-copy.txt"
     unrelated.write_bytes(b"preserve this file")
+    if operation == "recovery":
+        archive.path.write_bytes(b"original damaged archive")
+        archive.path.with_suffix(".sqlite-journal").write_bytes(b"original damaged journal")
+    source = tmp_path / "fixture-v3.sqlite"
+    original_source = b""
+    if operation == "import":
+        with closing(sqlite3.connect(source)) as legacy_db:
+            seed_legacy_source(legacy_db)
+        original_source = source.read_bytes()
     script = """
 import os
 import sys
 import time
 from pathlib import Path
+from threading import Event
 
 from discovery_core.archive import Archive
-from discovery_core.snapshots import Snapshots
+from discovery_core.legacy_archive import legacy_preview, migrate_legacy
+from discovery_core.snapshots import RecoverySnapshots, Snapshots
 from discovery_core.state import installation_lock
 
 root = Path(sys.argv[1])
+operation, saved = sys.argv[2:]
 replace = os.replace
 
+def wait_at(stage):
+    ready = root / "fixture-ready.tmp"
+    ready.write_text(stage.relative_to(root).as_posix(), encoding="utf-8")
+    replace(ready, root / "fixture-ready")
+    time.sleep(30)
+
 def pause_before_publish(source, target):
-    if target.parent == root / "backups" and target.suffix == ".sqlite":
-        ready = root / "fixture-ready.tmp"
-        ready.write_text(source.name, encoding="utf-8")
-        replace(ready, root / "fixture-ready")
-        time.sleep(30)
+    is_backup = target.parent == root / "backups" and target.suffix == ".sqlite"
+    is_recovery = target == root / "archive.sqlite" and source.name == "restored.sqlite"
+    if (operation == "backup" and is_backup) or (operation == "recovery" and is_recovery):
+        wait_at(source)
     replace(source, target)
 
 with installation_lock(root):
     os.replace = pause_before_publish
-    Snapshots(Archive(root / "archive.sqlite"), root / "backups").create()
+    if operation == "backup":
+        Snapshots(Archive(root / "archive.sqlite"), root / "backups").create()
+    elif operation == "recovery":
+        RecoverySnapshots(root).restore(saved, saved, lambda: True)
+    else:
+        archive = Archive(root / "archive.sqlite")
+        source = root.parent / "fixture-v3.sqlite"
+        plan = legacy_preview(source, archive)
+        migrate_legacy(source, archive, plan, Event(), lambda: True,
+                      lambda _: wait_at(next(root.glob(".legacy-import-*/staging.sqlite"))))
 """
     # The Windows venv shim can spawn and wait for a second process. Kill the worker itself.
     executable = (
         str(Path(sys.base_prefix) / "python.exe") if sys.platform == "win32" else sys.executable
     )
     with subprocess.Popen(  # noqa: S603
-        (executable, "-c", script, str(root)),
+        (executable, "-c", script, str(root), operation, saved),
         env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -114,7 +147,7 @@ with installation_lock(root):
             while not ready.is_file() and worker.poll() is None and time.monotonic() < until:
                 time.sleep(0.025)
             assert ready.is_file(), "Snapshot subprocess did not reach the publish boundary."
-            stage = store.root / ready.read_text(encoding="utf-8")
+            stage = root / ready.read_text(encoding="utf-8")
             assert stage.is_file()
             with pytest.raises(RuntimeError, match="already in use"), installation_lock(root):
                 pytest.fail("A second installation opened during live snapshot staging.")
@@ -131,6 +164,22 @@ with installation_lock(root):
     assert store.names() == [saved]
     assert (store.root / saved).read_bytes() == original
     assert unrelated.read_bytes() == b"preserve this file"
+    if operation == "recovery":
+        assert archive.path.read_bytes() == b"original damaged archive"
+        journal_copies = list(root.glob("retained-archive-*/archive.sqlite-journal"))
+        assert len(journal_copies) == 1
+        assert journal_copies[0].read_bytes() == b"original damaged journal"
+        assert not stage.parent.exists()
+        with installation_lock(root):
+            RecoverySnapshots(root).restore(saved, saved, lambda: True)
+    elif operation == "import":
+        assert not stage.parent.exists()
+        assert archive.overview()["records"] == 0
+        assert source.read_bytes() == original_source
+        with installation_lock(root):
+            plan = legacy_preview(source, archive)
+            assert migrate_legacy(source, archive, plan, Event(), lambda: True).added == 1
+        assert source.read_bytes() == original_source
     assert store.create() != saved
 
 

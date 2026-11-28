@@ -32,6 +32,12 @@ SNAPSHOT_STAGE = re.compile(r"snapshot-[a-f0-9]{32}\.tmp(?:-(?:journal|wal|shm))
 IMPORT_FILES = frozenset(
     {"staging.sqlite", "staging.sqlite-journal", "staging.sqlite-wal", "staging.sqlite-shm"}
 )
+RECOVERY_STAGE = re.compile(r"archive-recovery-stage-[a-z0-9_]{8}")
+RECOVERY_FILES = frozenset(
+    name + suffix
+    for name in ("schema.sqlite", "restored.sqlite")
+    for suffix in ("", "-journal", "-wal", "-shm")
+)
 
 
 def clear_abandoned_archive_staging(root: Path) -> None:
@@ -40,17 +46,24 @@ def clear_abandoned_archive_staging(root: Path) -> None:
         raise ArchiveError("The archive staging location is unavailable.")
     base = root.resolve(strict=True)
     for stage in islice(base.iterdir(), 256):
+        files = (
+            IMPORT_FILES
+            if IMPORT_STAGE.fullmatch(stage.name)
+            else RECOVERY_FILES
+            if RECOVERY_STAGE.fullmatch(stage.name)
+            else frozenset()
+        )
         if (
-            not IMPORT_STAGE.fullmatch(stage.name)
+            not files
             or stage.is_symlink()
             or stage.is_junction()
             or not stage.is_dir()
             or stage.resolve().parent != base
         ):
             continue
-        members = tuple(islice(stage.iterdir(), len(IMPORT_FILES) + 1))
+        members = tuple(islice(stage.iterdir(), len(files) + 1))
         if any(
-            item.name not in IMPORT_FILES
+            item.name not in files
             or not stat.S_ISREG(item.lstat().st_mode)
             or item.is_symlink()
             or item.is_junction()
