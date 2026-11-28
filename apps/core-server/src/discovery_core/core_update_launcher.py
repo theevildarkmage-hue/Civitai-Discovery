@@ -62,6 +62,9 @@ def owned_runtime(
     child: subprocess.Popen[bytes] | None = None
     reader: threading.Thread | None = None
     try:
+        creationflags = 0
+        if sys.platform == "win32":
+            creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         child = subprocess.Popen(  # noqa: S603
             (str(executable), *args),
             cwd=executable.parent,
@@ -69,9 +72,7 @@ def owned_runtime(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            if windows
-            else 0,
+            creationflags=creationflags,
             start_new_session=not windows,
         )
         if job is not None:
