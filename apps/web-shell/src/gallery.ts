@@ -436,6 +436,7 @@ export function renderGallery(
   let releaseLayout: (() => void) | undefined;
   let displayedSignals: string | null = null;
   let poll: number | undefined;
+  let personalRead: AbortController | undefined;
   let recommendationPoll: number | undefined;
   let recommendationRead: AbortController | undefined;
   let displayedRecommendation: string | null = null;
@@ -454,6 +455,71 @@ export function renderGallery(
       choice === "emerging"
       ? choice
       : "popular";
+  }
+
+  function retirePersonalRead(): void {
+    window.clearTimeout(poll);
+    personalRead?.abort();
+    personalRead = undefined;
+  }
+
+  function personalViewIsCurrent(version: number): boolean {
+    return (
+      version === generation &&
+      section.isConnected &&
+      !section.closest("[hidden]") &&
+      openView() !== "popular"
+    );
+  }
+
+  function transientPersonalError(error: unknown): boolean {
+    const status = error instanceof RequestError ? error.httpStatus : undefined;
+    return (
+      status === undefined || status >= 500 || status === 408 || status === 429
+    );
+  }
+
+  async function applyPersonalStatus(
+    current: PersonalStatus,
+    version: number,
+  ): Promise<void> {
+    if (!personalViewIsCurrent(version)) return;
+    if (!current.refreshing && current.generation !== displayedSignals) {
+      await load(date.value, segment.value, 0);
+    } else updatePersonal(current);
+  }
+
+  function checkPersonalAfter(
+    version: number,
+    delay: number,
+    retries: number,
+  ): void {
+    window.clearTimeout(poll);
+    poll = window.setTimeout(async () => {
+      if (!personalViewIsCurrent(version)) return;
+      const read = new AbortController();
+      personalRead = read;
+      try {
+        const latest = await request<PersonalStatus>(
+          personalEndpoint,
+          undefined,
+          { signal: read.signal },
+        );
+        if (!read.signal.aborted) await applyPersonalStatus(latest, version);
+      } catch (error) {
+        if (read.signal.aborted || !personalViewIsCurrent(version)) return;
+        if (retries && transientPersonalError(error)) {
+          info.textContent =
+            "Activity status is temporarily unavailable. Checking again without restarting the import.";
+          checkPersonalAfter(version, 1500, retries - 1);
+        } else {
+          refresh.disabled = false;
+          info.textContent = "Refresh status could not be checked.";
+        }
+      } finally {
+        if (personalRead === read) personalRead = undefined;
+      }
+    }, delay);
   }
 
   function updatePersonal(current: PersonalStatus): void {
@@ -476,38 +542,27 @@ export function renderGallery(
     if (current.failed && current.retryAfter > 0)
       info.textContent += ` Try again in about ${current.retryAfter} seconds.`;
 
-    window.clearTimeout(poll);
-    if (current.refreshing) {
-      poll = window.setTimeout(async () => {
-        if (
-          !section.isConnected ||
-          section.closest("[hidden]") ||
-          openView() === "popular"
-        )
-          return;
-        try {
-          const latest = await request<PersonalStatus>(personalEndpoint);
-          if (!section.isConnected || openView() === "popular") return;
-          if (!latest.refreshing && latest.generation !== displayedSignals) {
-            await load(date.value, segment.value, 0);
-          } else updatePersonal(latest);
-        } catch {
-          refresh.disabled = false;
-          info.textContent = "Refresh status could not be checked.";
-        }
-      }, 1200);
-    }
+    retirePersonalRead();
+    if (current.refreshing) checkPersonalAfter(generation, 1200, 2);
   }
 
   refresh.addEventListener("click", async () => {
+    const version = generation;
+    retirePersonalRead();
     refresh.disabled = true;
     try {
       const current = await request<PersonalStatus>(personalEndpoint, {});
-      if (section.isConnected && openView() !== "popular")
-        updatePersonal(current);
-    } catch {
-      refresh.disabled = false;
-      info.textContent = "Personal data could not be refreshed.";
+      await applyPersonalStatus(current, version);
+    } catch (error) {
+      if (!personalViewIsCurrent(version)) return;
+      if (transientPersonalError(error)) {
+        info.textContent =
+          "The import reply was not confirmed. Checking its status without restarting the import.";
+        checkPersonalAfter(version, 1200, 2);
+      } else {
+        refresh.disabled = false;
+        info.textContent = "Personal data could not be refreshed.";
+      }
     }
   });
 
@@ -629,6 +684,7 @@ export function renderGallery(
       build?.dispose();
       restoringSelection?.abort();
       initialPage?.abort();
+      retirePersonalRead();
       recommendationRead?.abort();
       window.clearTimeout(recommendationPoll);
       stopAppending?.();
@@ -814,7 +870,7 @@ export function renderGallery(
     const requestedDraft = windowDraft;
     const view = openView();
     const previousWindow = activeWindow;
-    window.clearTimeout(poll);
+    retirePersonalRead();
     window.clearTimeout(recommendationPoll);
     recommendationRead?.abort();
     window.clearTimeout(tagPoll);

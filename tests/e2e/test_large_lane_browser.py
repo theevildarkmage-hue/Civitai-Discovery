@@ -18,7 +18,7 @@ from discovery_core.recommendations import MAX_WIRE_COVERS, Recommendations
 from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import SocialSnapshots
 from gallery_fixture import DAY, gallery_fixture, sample_image
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Response, Route, expect, sync_playwright
 from recommendation_fixture import recommendation_provider
 from social_fixture import OWNER, credentials, envelope
 
@@ -37,6 +37,28 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
     height: int,
     theme: Literal["dark", "light"],
     seen_first: bool,
+) -> None:
+    exercise_emerging_lane(tmp_path, width, height, theme, seen_first)
+
+
+def test_emerging_recovers_a_failed_activity_status_read_without_replaying_import(
+    tmp_path: Path,
+) -> None:
+    exercise_emerging_lane(tmp_path, 768, 1024, "light", seen_first=False, lost_activity="GET")
+
+
+def test_emerging_recovers_a_lost_import_reply_without_replaying_import(tmp_path: Path) -> None:
+    exercise_emerging_lane(tmp_path, 768, 1024, "light", seen_first=False, lost_activity="PUT")
+
+
+def exercise_emerging_lane(
+    tmp_path: Path,
+    width: int,
+    height: int,
+    theme: Literal["dark", "light"],
+    seen_first: bool,
+    *,
+    lost_activity: Literal["GET", "PUT"] | None = None,
 ) -> None:
     first, last = 3000, 3104
     path = Path("tests/fixtures/legacy-large-lane-order.json")
@@ -142,13 +164,41 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
             extra_http_headers=app.headers,
         )
         errors: list[str] = []
+        activity_methods: list[str] = []
+        activity_outages: list[int] = []
+        injected_failures = 0
+        personal_route = "**/api/app-gallery-personal?*"
+
+        def activity_request(route: Route) -> None:
+            nonlocal injected_failures
+            method = route.request.method
+            activity_methods.append(method)
+            if method == lost_activity and injected_failures == 0:
+                if method == "PUT":
+                    # The real mutation was accepted. Only its acknowledgement is lost.
+                    response = route.fetch(timeout=5_000)
+                    assert response.ok and response.json()["refreshing"] is True
+                injected_failures += 1
+                route.fulfill(status=503, json={"detail": "temporary fixture outage"})
+            else:
+                route.continue_()
+
+        def response_status(response: Response) -> None:
+            status = response.status
+            if status < 400:
+                return
+            if (
+                lost_activity
+                and status == 503
+                and "/api/app-gallery-personal?" in response.url
+                and response.request.method == lost_activity
+            ):
+                activity_outages.append(status)
+            else:
+                errors.append(str(status))
+
         page.on("pageerror", lambda error: errors.append(error.message))
-        page.on(
-            "response",
-            lambda response: (
-                errors.append(str(response.status)) if response.status >= 400 else None
-            ),
-        )
+        page.on("response", response_status)
         page.clock.install()
         page.goto(app.url)
         page.get_by_role("navigation", name="Workspace").get_by_role(
@@ -157,8 +207,15 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
         page.get_by_role("button", name="Enable Daily Gallery").click()
         page.get_by_role("button", name="Open Daily Gallery").click()
         page.get_by_label("Gallery view").select_option("emerging")
+        if lost_activity:
+            page.route(personal_route, activity_request)
         page.get_by_role("button", name="Import follows and reactions").click()
-        page.get_by_role("button", name="Prepare recommendations", exact=True).click()
+        prepare = page.get_by_role("button", name="Prepare recommendations", exact=True)
+        if lost_activity:
+            expect(prepare).to_be_enabled(timeout=12_000)
+            assert injected_failures == 1 and activity_methods[0] == "PUT"
+            assert activity_methods.count("GET") >= (2 if lost_activity == "GET" else 1)
+        prepare.click()
         cards = page.locator(".gallery-card")
         expect(cards).to_have_count(1, timeout=12_000)
         assert (
@@ -170,7 +227,8 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
         assert observations == list(range(first, first + MAX_WIRE_COVERS))
         expect(cards.first.locator("img")).to_have_js_property("complete", True)
         assert cards.first.locator("img").evaluate("img => img.naturalWidth") > 0
-        page.screenshot(path=shots / f"cached-tail-{width}.png", full_page=True)
+        name = f"{width}-activity-{lost_activity.lower()}" if lost_activity else str(width)
+        page.screenshot(path=shots / f"cached-tail-{name}.png", full_page=True)
         refresh = page.get_by_role("button", name="Refresh recommendations", exact=True)
         expect(refresh).to_be_disabled()
         expect(
@@ -193,5 +251,8 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
             expect(preview_image).to_have_js_property("complete", True)
             assert preview_image.evaluate("img => img.naturalWidth") > 0
         assert not errors
-        page.screenshot(path=shots / f"continued-tail-{width}-{seen_first}.png", full_page=True)
+        if lost_activity:
+            assert activity_outages == [503]
+            assert activity_methods.count("PUT") == 1
+        page.screenshot(path=shots / f"continued-tail-{name}-{seen_first}.png", full_page=True)
         browser.close()

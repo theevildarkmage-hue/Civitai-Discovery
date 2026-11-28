@@ -42,6 +42,8 @@ Design links are not acceptance evidence. A dash means the implementation or reg
 
 The [reopened closure ledger](../audits/GOAL_1_CLOSURE.md) traces R03 real browser withdrawal, R08 isolated worker faults, R19 fail-closed cache rebuilding and toggle negatives, R20 durable package negatives, R24/R25 owner-bound archive recovery, and R33 corrected parity dispositions. The [evidence matrix](../audits/GOAL_1_EVIDENCE_MATRIX.md) keeps historical live, independent, fixture, hosted and unknown evidence separate.
 
+The Gallery activity handoff retains the R31 and parity R03 ownership boundaries. `test_large_lane_browser.py` drives the built workspace through a failed status read and an accepted import whose acknowledgement was lost, exercising renewed status reads, exact Emerging order, and zero repeated writes.
+
 For overlapping v3 functionality, use the [feature and control register](../V3_FEATURE_PARITY.md). A passed v4 module test is not evidence for a legacy behavior it did not exercise.
 
 Community presentation and reports use the shared carousel and an owner-scoped bounded core receipt. See M10/C13 and `test_community_browser.py` plus `test_community_presentation.py`. Time Machine search and tab re-entry use the shared typeahead, owner-scoped stored progress, and an independently authorized history thumbnail path. See T02/T03/T06 and the browser and store tests referenced there. Both checkpoints have desktop and tablet evidence in the [Foundation Preview gate](../roadmap/foundation-preview.md).
