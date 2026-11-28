@@ -8,6 +8,7 @@ AppId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{2,39}$")]
 Capability = Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]{2,49}$")]
 ShortText = Annotated[str, Field(min_length=1, max_length=80)]
 Description = Annotated[str, Field(min_length=1, max_length=400)]
+MAX_MODULE_PERMISSIONS = 15
 Permission = Literal[
     "archive.read",
     "archive.gallery",
@@ -131,7 +132,7 @@ class ModulePackage(Spec):
     version: Annotated[str, Field(pattern=r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")]
     summary: Description
     theme: Literal["mint", "amber", "violet"] = "mint"
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=15)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=MAX_MODULE_PERMISSIONS)
     capabilities: tuple[Capability, ...] = Field(default=(), max_length=8)
     subscriptions: tuple[Capability, ...] = Field(default=(), max_length=8)
     screen: tuple[Block, ...] = Field(min_length=1, max_length=12)
@@ -249,7 +250,7 @@ class ModulePackage(Spec):
 class ModuleCommand(Spec):
     op: Literal["enable", "disable", "settings", "publish"]
     app: AppId
-    permissions: tuple[Permission, ...] = Field(default=(), max_length=13)
+    permissions: tuple[Permission, ...] = Field(default=(), max_length=MAX_MODULE_PERMISSIONS)
     compact: bool | None = None
     topic: Capability | None = None
 

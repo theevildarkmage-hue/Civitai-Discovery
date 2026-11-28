@@ -6,6 +6,7 @@ import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
+from typing import get_args
 
 import httpx
 import pytest
@@ -14,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from discovery_core.app_catalog import AppCatalog
 from discovery_core.app_packages import PackageManager
 from discovery_core.main import LocalServices
+from discovery_core.module_contracts import Permission
 from discovery_core.modules import ModuleRegistry
 from discovery_core.package_format import ReleaseReader
 from playwright.sync_api import expect, sync_playwright
@@ -21,7 +23,7 @@ from playwright.sync_api import expect, sync_playwright
 DOWNLOAD = "https://github.com/example-org/fixture-app/releases/download/v1.1.0/package.cadapp"
 
 
-def build(version: str) -> bytes:
+def build(version: str, permissions: tuple[str, ...] = ("settings.write",)) -> bytes:
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as container:
         container.writestr(
@@ -33,7 +35,7 @@ def build(version: str) -> bytes:
                     "name": "Test Package",
                     "version": version,
                     "summary": "Synthetic local test app.",
-                    "permissions": ["settings.write"],
+                    "permissions": permissions,
                     "screen": [
                         {
                             "kind": "text",
@@ -45,6 +47,63 @@ def build(version: str) -> bytes:
             ),
         )
     return payload.getvalue()
+
+
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024)])
+def test_maximum_permission_manifest_grants_only_exact_consent_in_browser(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    choices = get_args(Permission)
+    requested = choices[:15]
+    payload = build("1.0.0", requested)
+
+    def registry(services: LocalServices) -> ModuleRegistry:
+        return ModuleRegistry(tmp_path, services.settings, services.recovery, lambda _: [])
+
+    with (
+        contextmanager(serve)(
+            tmp_path,
+            fixtures=True,
+            module_factory=registry,
+            package_factory=lambda reg: PackageManager(tmp_path, reg),
+        ) as app,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": height}, extra_http_headers=app.headers
+        )
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(error.message))
+        page.goto(app.url)
+        page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
+        page.get_by_text("Manage packages and reviewed releases").click()
+        page.get_by_label("Or choose a .cadapp file").set_input_files(
+            {"name": "fixture.cadapp", "mimeType": "application/zip", "buffer": payload}
+        )
+        page.get_by_label("Package SHA-256").fill(hashlib.sha256(payload).hexdigest())
+        page.get_by_role("button", name="Install or update package").click()
+        enable = page.get_by_role("button", name="Enable Test Package")
+        expect(enable).to_be_visible()
+        for invalid in (requested[:-1], choices[:16], (*requested[:-1], choices[15])):
+            reply = page.request.put(
+                app.url + "/api/apps",
+                headers={**app.headers, "Origin": app.url},
+                data={"app": "test-package", "op": "enable", "permissions": invalid},
+            )
+            assert reply.status in (409, 422)
+            expect(enable).to_be_visible()
+        enable.click()
+        opened = page.get_by_role("button", name="Open Test Package")
+        expect(opened).to_be_visible()
+        opened.click()
+        expect(page.get_by_text("Verified shell rendering.")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors
+        artifacts = Path("artifacts/p6/packages")
+        artifacts.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=artifacts / f"exact-grant-{width}.png", full_page=True)
+        browser.close()
 
 
 @pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024), (390, 844)])
