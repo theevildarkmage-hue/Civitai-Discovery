@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.routing import Match
 
 from .account_avatar import AccountAvatar
 from .action_transport import ActionWire
@@ -106,48 +107,15 @@ from .time_machine_jobs import TimeMachineJobs
 from .vault import VaultError
 
 WEB = Path(__file__).with_name("web")
-PRIVATE_ROUTES = (
-    "/api/local-shutdown",
-    "/api/legacy-viewing",
-    "/api/legacy-preferences",
-    "/api/legacy-caches",
-    "/api/core-update",
-    "/api/network-sharing",
-    "/api/account/avatar",
-    "/api/settings",
-    "/api/apps",
-    "/api/app-screen",
-    "/api/app-gallery",
-    "/api/gallery-display",
-    "/api/app-gallery-calendar",
-    "/api/app-gallery-build",
-    "/api/app-gallery-artwork",
-    "/api/app-gallery-creator",
-    "/api/app-gallery-decorations",
-    "/api/app-gallery-avatar",
-    "/api/app-gallery-personal",
-    "/api/app-gallery-tags",
-    "/api/app-gallery-actions",
-    "/api/app-artwork-collections",
-    "/api/app-artwork-facts",
-    "/api/app-hide-artist",
-    "/api/app-gallery-seen",
-    "/api/app-history",
-    "/api/app-profile",
-    "/api/local-discovery-reset",
-    "/api/app-community",
-    "/api/app-community-artwork",
-    "/api/content-controls",
-    "/api/app-gallery-recommendation",
-    "/api/app-media",
-    "/api/packages",
-    "/api/diagnostics",
-    "/api/recovery",
-    "/api/data",
-    "/api/data/duplicates",
-    "/api/data/integrity",
-    "/api/legacy-archive",
-    "/api/capture",
+PUBLIC_ROUTES = frozenset(
+    {
+        ("GET", "/"),
+        ("GET", "/healthz"),
+        ("GET", "/api/bootstrap"),
+        ("GET", CALLBACK_PATH),
+        ("POST", "/api/auth/start"),
+        ("POST", "/api/auth/logout"),
+    }
 )
 MAX_SETTINGS_BYTES = 4096
 
@@ -300,6 +268,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         raise RuntimeError("Build the browser shell with npm run build before starting Discovery.")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
+    asset_mount = app.routes[-1]
     if services.identity:
         services.identity.register(
             app, callback=services.identity.identity.provider.redirect_uri != LEGACY_CALLBACK
@@ -323,6 +292,18 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
 
     async def session(request: Request) -> SessionState:
         return await run_in_threadpool(validated_session, request)
+
+    def public_request(request: Request) -> bool:
+        method, path = request.method, request.url.path
+        if (method, path) in PUBLIC_ROUTES:
+            return True
+        if method not in ("GET", "HEAD") or not path.startswith("/assets/"):
+            return False
+        # Grant only the mounted static server, not a new handler sharing its path prefix.
+        for route in app.routes:
+            if route.matches(request.scope)[0] == Match.FULL:
+                return route is asset_mount
+        return False
 
     @app.middleware("http")
     async def protect(
@@ -350,7 +331,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             )
         ):
             response = JSONResponse({"error": "Request origin denied."}, status_code=403)
-        elif request.url.path in PRIVATE_ROUTES:
+        elif not public_request(request):
             viewer = await session(request)
             request.state.discovery_viewer = viewer
             if not viewer.authenticated:

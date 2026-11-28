@@ -1,0 +1,69 @@
+from dataclasses import replace
+from pathlib import Path
+
+from discovery_core.identity_http import BrowserIdentity
+from discovery_core.main import WEB, LocalServices, create_app
+from discovery_core.network import NetworkPolicy
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from identity_harness import ProviderFixture
+
+ORIGIN = "http://127.0.0.1:8907"
+PUBLIC = {
+    ("GET", "/"),
+    ("GET", "/healthz"),
+    ("GET", "/api/bootstrap"),
+    ("GET", "/oauth/callback"),
+    ("POST", "/api/auth/start"),
+    ("POST", "/api/auth/logout"),
+}
+
+
+def test_routes_require_identity_unless_explicitly_public(tmp_path: Path) -> None:
+    policy = NetworkPolicy.loopback(8907)
+    identity = ProviderFixture().build(tmp_path, f"{ORIGIN}/oauth/callback")
+    services = replace(
+        LocalServices.from_root(tmp_path, policy),
+        identity=BrowserIdentity(identity, secure=False),
+    )
+    app = create_app(services)
+    reached: set[str] = set()
+
+    @app.get("/api/unclassified")
+    def unclassified_read() -> dict[str, bool]:
+        reached.add("read")
+        return {"private": True}
+
+    @app.post("/healthz")
+    def unclassified_method() -> dict[str, bool]:
+        reached.add("new method")
+        return {"private": True}
+
+    @app.get("/assets/private")
+    def unclassified_under_mount() -> dict[str, bool]:
+        reached.add("asset prefix")
+        return {"private": True}
+
+    # Deliberately make the private route win the router, even under the public prefix.
+    app.routes.insert(0, app.routes.pop())
+
+    with TestClient(app, base_url=ORIGIN, follow_redirects=False) as client:
+        exercised = set()
+        for route in app.routes:
+            if not isinstance(route, APIRoute):
+                continue
+            for method in route.methods or ():
+                key = (method, route.path)
+                response = client.request(method, route.path, headers={"Origin": ORIGIN})
+                if key in PUBLIC:
+                    assert response.status_code != 401, key
+                    exercised.add(key)
+                else:
+                    assert response.status_code == 401, key
+        assert exercised == PUBLIC
+        name = next((WEB / "assets").glob("*.js")).name
+        assert client.get(f"/assets/{name}").status_code == 200
+        assert client.head(f"/assets/{name}").status_code == 200
+        assert client.get("/assets/missing-fixture").status_code == 404
+        assert client.post(f"/assets/{name}", headers={"Origin": ORIGIN}).status_code == 401
+    assert not reached
