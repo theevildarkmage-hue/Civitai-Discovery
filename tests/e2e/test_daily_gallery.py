@@ -374,7 +374,7 @@ def test_daily_gallery_popular_on_owned_browser(
         assert httpx.get(endpoint, headers=app.headers, trust_env=False).status_code == 404
         page.reload()
         action = "re-enable and reopen the module"
-        manager.click()
+        expect(page.get_by_role("heading", name="App Manager")).to_be_visible()
         page.get_by_role("button", name="Enable Daily Gallery").click()
         page.get_by_role("button", name="Open Daily Gallery").click()
         expect(card).to_be_visible()

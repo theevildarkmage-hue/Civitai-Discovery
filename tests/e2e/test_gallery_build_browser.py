@@ -18,7 +18,7 @@ from discovery_core.data_http import DataServices
 from discovery_core.main import LocalServices
 from discovery_core.modules import ModuleRegistry
 from discovery_core.state import CaptureUpdate, SettingsStore
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Route, expect, sync_playwright
 from social_fixture import OWNER
 
 
@@ -246,9 +246,32 @@ def test_gallery_build_stop_resume_and_safe_rebuild(
         page.reload()
         expect(old_card).to_be_visible()
         requested_full_day()
-        expect(shell.get_by_role("button", name="Continue building")).to_be_visible()
+        resume = shell.get_by_role("button", name="Continue building")
+        expect(resume).to_be_enabled()
         mode = "continue"
-        shell.get_by_role("button", name="Continue building").click()
+        held: list[Route] = []
+
+        def hold_continue(route: Route) -> None:
+            if route.request.method == "PUT" and route.request.post_data_json == {
+                "action": "continue"
+            }:
+                held.append(route)
+            else:
+                route.continue_()
+
+        build_route = f"**{endpoint}?*"
+        page.route(build_route, hold_continue)
+        with page.expect_request(lambda req: endpoint in req.url and req.method == "PUT"):
+            resume.click()
+        # The same gallery can reload before the explicit command answers.
+        # Wait for its real repaint, not just its response headers.
+        old_card.evaluate("node => { window.previousBuildCard = node; }")
+        requested_full_day()
+        page.wait_for_function("() => !window.previousBuildCard.isConnected")
+        expect(resume).to_be_disabled()
+        assert len(held) == 1
+        held.pop().continue_()
+        page.unroute(build_route, hold_continue)
         expect(page.get_by_text("Archive coverage complete", exact=False)).to_be_visible()
         expect(page.get_by_role("button", name="Open artwork by Evening Builder")).to_be_visible()
         assert calls[1:] == [("continue", 1, "earlier-listing"), ("continue", 2, None)]

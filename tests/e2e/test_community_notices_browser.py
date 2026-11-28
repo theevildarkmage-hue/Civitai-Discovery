@@ -150,6 +150,8 @@ def test_only_new_visible_items_get_a_notice_without_replacing_the_deck(
         expect(
             page.get_by_role("button", name="Open artwork by Creator 9", exact=True)
         ).to_be_visible()
+        # A progressive refresh paints its first cards before scheduling notices.
+        expect(deck).to_have_count(6)
         expect(box).to_be_hidden()
         assert page.evaluate("scrollY") == 0
         backend.rows = {

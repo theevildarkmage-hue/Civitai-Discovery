@@ -95,6 +95,8 @@ def test_running_settings_reports_damaged_file_without_overwriting_it(tmp_path: 
         page.get_by_role("button", name="Account menu").click()
         page.get_by_role("button", name="Settings", exact=True).click()
         theme = page.get_by_role("combobox", name="Theme", exact=True)
+        save = page.get_by_role("button", name="Save settings", exact=True)
+        expect(save).to_be_enabled()
         expect(theme).to_have_value("system")
         settings.write_bytes(damaged)
         reload = page.get_by_role("button", name="Reload saved settings")
@@ -104,7 +106,6 @@ def test_running_settings_reports_damaged_file_without_overwriting_it(tmp_path: 
             reload.click()
         assert result.value.status == 503 and "diagnostic-canary" not in result.value.text()
         expect(page.get_by_text("Local settings could not be read.", exact=False)).to_be_visible()
-        save = page.get_by_role("button", name="Save settings", exact=True)
         expect(save).to_be_disabled()
         assert settings.read_bytes() == damaged
         settings.write_bytes(previous)

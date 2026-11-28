@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -30,7 +31,10 @@ def test_workspace(local_app: Harness, width: int, height: int) -> None:
 
         page.route("**/*", loopback_only)
         page.on("pageerror", lambda error: failures.append(error.message))
-        page.on("requestfailed", lambda req: failures.append(req.failure or "network failure"))
+        page.on(
+            "requestfailed",
+            lambda req: failures.append(f"{req.method} {urlsplit(req.url).path}: {req.failure}"),
+        )
         page.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
         responses: list[int] = []
         page.on("response", lambda response: responses.append(response.status))
@@ -49,8 +53,17 @@ def test_workspace(local_app: Harness, width: int, height: int) -> None:
         page.get_by_label("Theme").select_option("light")
         page.get_by_label("Local port").fill("8991")
         page.get_by_role("checkbox", name="PG-13").uncheck()
-        page.get_by_role("button", name="Save settings").click()
+        # Wait for the refresh this save schedules before deliberately unloading the page.
+        with page.expect_response(
+            lambda response: (
+                response.url == f"{local_app.url}/api/content-controls"
+                and response.request.method == "GET"
+            )
+        ) as refreshed:
+            page.get_by_role("button", name="Save settings").click()
         expect(page.get_by_text("Settings saved.")).to_be_visible()
+        assert refreshed.value.ok
+        refreshed.value.finished()
         page.reload()
         expect(page.get_by_label("Local port")).to_have_value("8991")
         expect(page.get_by_label("Theme")).to_have_value("light")

@@ -120,21 +120,27 @@ def test_only_a_genuine_walk_pass_advances_the_exposed_creator(tmp_path: Path) -
         page.get_by_role("button", name="Open Time Machine").click()
         card = page.get_by_role("button", name="Open oldest unseen work by Studio_01", exact=False)
         first = page.locator(".artist-card", has=card)
-        jump = int(
-            card.evaluate("node => node.getBoundingClientRect().bottom + window.scrollY + 20")
+        # Place the first card in the observation area regardless of the space
+        # used by the toolbar and native fonts on this platform.
+        card.evaluate("node => node.scrollIntoView({block:'center', behavior:'instant'})")
+        start, end = card.evaluate(
+            """node => {
+                const box = node.getBoundingClientRect();
+                return [scrollY, Math.ceil(scrollY + box.bottom + 20)];
+            }"""
         )
-        assert jump > 500
+        assert end - start > 24
         expect(first.get_by_text("0 of 2 seen", exact=True)).to_be_visible()
 
         def dwell() -> None:
             page.evaluate("() => new Promise(resolve => setTimeout(resolve, 760))")
 
         dwell()
-        page.evaluate("top => window.scrollTo({ top, behavior:'instant' })", jump)
+        page.evaluate("top => window.scrollTo({ top, behavior:'instant' })", end)
         dwell()
         assert positions() == [(creator, 0) for creator in sorted(creators)]
         assert viewed.artwork(OWNER, [4511, 4521]) == set()
-        page.evaluate("window.scrollTo({ top: 0, behavior:'instant' })")
+        page.evaluate("top => window.scrollTo({ top, behavior:'instant' })", start)
         dwell()
         page.mouse.move(178, 560)
         with page.expect_response(
@@ -144,7 +150,7 @@ def test_only_a_genuine_walk_pass_advances_the_exposed_creator(tmp_path: Path) -
                 and json.loads(result.request.post_data or "{}").get("action") == "seen"
             )
         ) as accepted:
-            page.mouse.wheel(0, jump)
+            page.mouse.wheel(0, end - start)
         assert accepted.value.json()["viewed"] == [4511]
         assert positions() == [(creator, int(creator == 451)) for creator in sorted(creators)]
         assert viewed.artwork(OWNER, [4511, 4521]) == {4511}

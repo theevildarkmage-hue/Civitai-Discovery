@@ -7,6 +7,7 @@ from itertools import count
 from pathlib import Path
 from threading import Event
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -274,7 +275,7 @@ def test_gallery_append_retries_without_duplicates_or_reordering(
         cards.nth(12).scroll_into_view_if_needed()
         expect(recover).to_be_visible()
         page.wait_for_function(
-            "document.querySelectorAll('.artist-card')[12].querySelector('img').naturalWidth > 0"
+            "() => document.querySelectorAll('.artist-card')[12].querySelector('img').naturalWidth > 0"
         )
         assert any("/asset/" in path and "/original=true/" not in path for path in media_reads)
         assert any("/asset/original=true/" in path for path in media_reads)
@@ -351,8 +352,16 @@ def test_gallery_append_retries_without_duplicates_or_reordering(
         expect(limit).to_be_disabled()
         hide_volume.check()
         limit.select_option("100")
-        page.get_by_role("button", name="Save settings").click()
+        with page.expect_response(
+            lambda response: (
+                response.url == f"{app.url}/api/content-controls"
+                and response.request.method == "GET"
+            )
+        ) as refreshed:
+            page.get_by_role("button", name="Save settings").click()
         expect(page.get_by_text("Settings saved.")).to_be_visible()
+        assert refreshed.value.ok
+        refreshed.value.finished()
         assert page.request.get(f"{app.url}/api/app-gallery", params=pin).status == 409
         active = page.request.get(
             f"{app.url}/api/app-gallery", params={**scope, "preserve_order": "true"}
@@ -364,7 +373,7 @@ def test_gallery_append_retries_without_duplicates_or_reordering(
         page.screenshot(path=art / f"volume-setting-{theme}-{width}.png")
         assert all(
             "net::ERR_ABORTED" == reason and "/api/app-gallery?" in url for url, reason in failed
-        )
+        ), [(urlsplit(url).path, reason) for url, reason in failed]
         assert sorted(status for _, status in HTTP_errors) == [503], HTTP_errors
         assert not errors
         browser.close()

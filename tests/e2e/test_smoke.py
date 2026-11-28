@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Route, expect, sync_playwright
@@ -16,7 +17,12 @@ def test_built_shell(app_url: str, width: int, height: int) -> None:
             viewport={"width": width, "height": height}, service_workers="block"
         )
         page.on("pageerror", lambda error: failures.append(error.message))
-        page.on("requestfailed", lambda request: failures.append(request.failure or "network"))
+        page.on(
+            "requestfailed",
+            lambda request: failures.append(
+                f"{request.method} {urlsplit(request.url).path}: {request.failure}"
+            ),
+        )
         page.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
         page.on(
             "response",
@@ -39,6 +45,7 @@ def test_built_shell(app_url: str, width: int, height: int) -> None:
                 page.goto(app_url)
             assert health.value.ok and health.value.json() == {"status": "ok"}
             expect(page.get_by_role("heading", name="Civitai Discovery")).to_be_visible()
+            expect(page.get_by_role("heading", name="Sign in to get started")).to_be_visible()
             expect(page.get_by_role("status")).to_have_text("Local server is running")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=ARTIFACTS / f"ready-{width}.png")

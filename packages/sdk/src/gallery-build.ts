@@ -252,7 +252,8 @@ export function galleryBuildPanel(
       const state = await transport.command(value, action);
       if (generation !== revision || !host.isConnected) return;
       pending = false;
-      accept(state, false);
+      // A fast command may return complete before the first progress poll.
+      accept(state, action !== "stop");
     } catch (error) {
       if (generation !== revision || !host.isConnected) return;
       pending = false;
@@ -275,9 +276,10 @@ export function galleryBuildPanel(
     next: Pick<BuildSelection, "day" | "segment">,
     animate: boolean,
   ) {
-    if (!next.day || current?.phase === "working") return;
+    // A gallery reload can finish while Start or Continue is still in flight.
+    // Do not discard that command's reply or its polling lifecycle.
+    if (!next.day || pending || current?.phase === "working") return;
     clear();
-    pending = false;
     day = next.day;
     range.control.value = next.segment;
     title.textContent = `Build gallery · ${dateLabel(day)}`;
@@ -332,7 +334,7 @@ export function galleryBuildPanel(
       open(selection, !!focus);
     },
     hide: () => {
-      if (current?.phase !== "working") hide(false);
+      if (!pending && current?.phase !== "working") hide(false);
     },
     dispose: () => hide(false),
   };

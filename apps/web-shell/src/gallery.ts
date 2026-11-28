@@ -233,7 +233,10 @@ export function renderGallery(
   let painted: Omit<GalleryPosition, "viewport"> | undefined;
   let markReadingCounts: (() => void) | undefined;
   viewLabel.append(viewChoice);
-  if (views.length) controls.append(viewLabel);
+  const toolbar = element("div");
+  toolbar.className = "gallery-toolbar";
+  controls.append(toolbar);
+  if (views.length) toolbar.append(viewLabel);
   controls.className = "gallery-controls";
   const date = element("input");
   date.type = "date";
@@ -358,7 +361,7 @@ export function renderGallery(
     filterToggle.setAttribute("aria-expanded", String(modelPanelOpen));
   });
   filterToggle.setAttribute("aria-expanded", "false");
-  controls.append(datePair, segmentLabel, filterToggle, submit);
+  toolbar.append(datePair, segmentLabel, filterToggle, submit);
 
   const currentModels = models.selection;
   function updateModels(selected: string[], options: string[]): void {
@@ -419,8 +422,9 @@ export function renderGallery(
   const viewedControl = trackSeen
     ? viewingPreference(section, { app, initial: "dim", allowHide: false })
     : undefined;
-  if (viewedControl) controls.append(viewedControl);
-  controls.append(artworkAppearanceMenu(), filterPanel);
+  if (viewedControl) toolbar.append(viewedControl);
+  toolbar.append(artworkAppearanceMenu());
+  controls.append(filterPanel);
   let generation = 0;
   let clearCovers: ReturnType<typeof watchArtworkCovers> | undefined;
   let stopSeen: ReturnType<typeof watchSeen> | undefined;
