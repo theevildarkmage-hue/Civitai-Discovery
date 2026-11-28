@@ -158,49 +158,66 @@ class Identity:
                 raise IdentityDenied("Sign-in was canceled.")
             prior = self._load()
             grant, assertion = self.provider.redeem(code, flow.verifier)
-            member, username = self.provider.profile(grant)
-            if any(
-                owner is not None and owner != member
-                for owner in (prior.owner_id, flow.required_owner)
-            ):
-                raise IdentityDenied("This installation belongs to another Civitai account.")
-            now = int(self.clock())
-            session = secrets.token_urlsafe(32)
+            accepted = False
+            new_cloud: CloudGrant | None = None
             try:
-                self.on_provider_verified()
-            except OSError:
-                pass
-            denied = flow.enrollment_denied
-            if (
-                self.edge is not None
-                and flow.challenge is not None
-                and flow.challenge.expires_at > now
-            ):
+                member, username = self.provider.profile(grant)
+                if any(
+                    owner is not None and owner != member
+                    for owner in (prior.owner_id, flow.required_owner)
+                ):
+                    raise IdentityDenied("This installation belongs to another Civitai account.")
+                now = int(self.clock())
+                session = secrets.token_urlsafe(32)
                 try:
-                    cloud = self.edge.enroll(assertion, flow.challenge, member)
-                except IdentityUnavailable:
-                    # The write may have committed. Never replay a possibly consumed assertion.
+                    self.on_provider_verified()
+                except OSError:
                     pass
-                except IdentityDenied:
-                    denied = True
-                else:
-                    self._accept(member, username, grant, cloud, digest(session), now)
+                denied = flow.enrollment_denied
+                if (
+                    self.edge is not None
+                    and flow.challenge is not None
+                    and flow.challenge.expires_at > now
+                ):
+                    try:
+                        cloud = self.edge.enroll(assertion, flow.challenge, member)
+                    except IdentityUnavailable:
+                        # The write may have committed. Never replay a possibly consumed assertion.
+                        pass
+                    except IdentityDenied:
+                        denied = True
+                    else:
+                        new_cloud = cloud
+                        self._accept(member, username, grant, cloud, digest(session), now)
+                        accepted = True
+                        return session
+                if not denied and prior.cloud is not None and prior.owner_id == member:
+                    self._accept(
+                        member, username, grant, prior.cloud, digest(session), now, online=False
+                    )
+                    accepted = True
                     return session
-            if not denied and prior.cloud is not None and prior.owner_id == member:
-                self._accept(
-                    member, username, grant, prior.cloud, digest(session), now, online=False
+                if denied and prior.cloud is not None:
+                    self._clear_browser()
+                self.pending = PendingEnrollment(
+                    digest(session),
+                    member,
+                    now + PENDING_TTL,
+                    now + CLOUD_BACKOFF[0],
+                    denied=denied,
                 )
                 return session
-            if denied and prior.cloud is not None:
-                self._clear_browser()
-            self.pending = PendingEnrollment(
-                digest(session),
-                member,
-                now + PENDING_TTL,
-                now + CLOUD_BACKOFF[0],
-                denied=denied,
-            )
-            return session
+            finally:
+                if not accepted:
+                    # Rejected or pending flows never keep unused grants. Do not
+                    # revoke an unchanged token still backing the prior account.
+                    if (
+                        new_cloud is not None
+                        and self.edge is not None
+                        and (prior.cloud is None or prior.cloud.session != new_cloud.session)
+                    ):
+                        self.edge.revoke(new_cloud)
+                    self.provider.revoke(grant, preserve=prior.civitai)
 
     def _accept(
         self,

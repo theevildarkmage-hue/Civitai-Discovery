@@ -242,9 +242,10 @@ class Civitai:
             raise IdentityDenied("The account profile could not be verified.")
         return identity, username
 
-    def revoke(self, grant: CivitaiGrant) -> None:
+    def revoke(self, grant: CivitaiGrant, *, preserve: CivitaiGrant | None = None) -> None:
+        retained = (preserve.access, preserve.refresh) if preserve else ()
         for kind, value in (("refresh_token", grant.refresh), ("access_token", grant.access)):
-            if value is None:
+            if value is None or value in retained:
                 continue
             try:
                 self.transport.exchange(

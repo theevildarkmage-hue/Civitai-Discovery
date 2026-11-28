@@ -65,6 +65,7 @@ class ProviderFixture:
     profile_reads: int = 0
     challenge_calls: int = 0
     logout_calls: int = 0
+    revoked_tokens: list[str] = field(default_factory=list)
     code_redeems: int = 0
     rotation_receipts: list[tuple[str, str]] = field(default_factory=list)
     enrolled: set[int] = field(default_factory=set)
@@ -128,6 +129,7 @@ class ProviderFixture:
         assert form["client_id"] == [CLIENT]
         if request.url.path.endswith("/revoke"):
             self.logout_calls += 1
+            self.revoked_tokens.extend(form["token"])
             return httpx.Response(204)
         if form["grant_type"] == ["refresh_token"]:
             assert form["refresh_token"] == [REFRESH]

@@ -89,12 +89,39 @@ def test_pending_session_sign_out_ends_enrollment_retry(tmp_path: Path) -> None:
     auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
     pending = authorize(auth, fake)
     assert auth.status(pending).blocked == "enrollment-pending"
+    disposed = fake.logout_calls
+    assert disposed == 2
     auth.revoke(auth.logout("z" * 43))
     assert auth.status(pending).blocked == "enrollment-pending"
     auth.revoke(auth.logout(pending))
     assert auth.status(pending).blocked != "enrollment-pending"
     assert not auth.vault.path.exists()
-    assert fake.logout_calls == 0
+    assert fake.logout_calls == disposed
+
+
+def test_rejected_account_revokes_only_the_new_grant(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    browser = authorize(auth, fake)
+    old = auth.vault.load()
+    # The fixture normally reissues the same tokens, so bind a distinct prior grant.
+    assert old.civitai is not None
+    saved = old.model_copy(
+        update={
+            "civitai": old.civitai.model_copy(
+                update={"access": "prior-fixture-access", "refresh": "prior-fixture-refresh"}
+            )
+        }
+    )
+    auth.vault.save(saved)
+    fake.clock += 4
+    fake.member += 1
+    with pytest.raises(IdentityDenied, match="another Civitai"):
+        authorize(auth, fake)
+    assert fake.logout_calls == 2
+    assert set(fake.revoked_tokens) == {ACCESS, REFRESH}
+    assert auth.vault.load() == saved
+    assert digest(browser) in auth.vault.load().browser_sessions
 
 
 def test_outages_never_turn_denial_into_offline_access(tmp_path: Path) -> None:
