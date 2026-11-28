@@ -3,6 +3,7 @@
 import secrets
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -20,6 +21,9 @@ from .identity_transport import (
 from .vault import Vault, VaultError
 
 FLOW_TTL = 300
+FLOW_CAPACITY = 16
+FLOW_STARTS_PER_WINDOW = 4
+FLOW_START_WINDOW = 12
 SESSION_TTL = 8 * 3600
 CIVITAI_POSITIVE_TTL = 60
 CLOUD_POSITIVE_TTL = 900
@@ -35,6 +39,7 @@ class PendingFlow:
     challenge: Challenge | None = field(repr=False)
     expires_at: int
     required_owner: int | None = field(default=None, repr=False)
+    pending_browser: str | None = field(default=None, repr=False)
     enrollment_denied: bool = False
 
 
@@ -83,9 +88,9 @@ class Identity:
         self.vault = vault
         self.clock = clock
         self.lock = threading.Lock()
-        self.flow: PendingFlow | None = None
-        self.pending: PendingEnrollment | None = None
-        self.flow_limit = 0
+        self.flows: dict[str, PendingFlow] = {}
+        self.pending: dict[str, PendingEnrollment] = {}
+        self.flow_starts: deque[float] = deque()
         self.memory_update: VaultRecord | None = None
         self.civitai_until = 0
         self.civitai_retry = 0
@@ -97,11 +102,13 @@ class Identity:
     def begin(self, pending_session: str | None = None) -> tuple[str, str]:
         with self.lock:
             now = int(self.clock())
-            if self.flow is not None and self.flow.expires_at > now:
-                raise IdentityDenied("A sign-in is already in progress.")
-            if self.flow_limit > now:
+            self.flows = {key: flow for key, flow in self.flows.items() if flow.expires_at > now}
+            instant = self.clock()
+            while self.flow_starts and self.flow_starts[0] <= instant - FLOW_START_WINDOW:
+                self.flow_starts.popleft()
+            if len(self.flows) >= FLOW_CAPACITY or len(self.flow_starts) >= FLOW_STARTS_PER_WINDOW:
                 raise IdentityUnavailable("Please wait before trying sign-in again.")
-            self.flow_limit = now + 3
+            self.flow_starts.append(instant)
             pending = self._pending_for(pending_session, now)
             challenge = (
                 pending.ready
@@ -121,7 +128,9 @@ class Identity:
                 except IdentityDenied:
                     enrollment_denied = True
             if pending and challenge is not None:
-                self.pending = replace(pending, ready=None, retry_at=now + FLOW_TTL)
+                self.pending[pending.browser] = replace(
+                    pending, ready=None, retry_at=now + FLOW_TTL
+                )
             flow = PendingFlow(
                 secrets.token_urlsafe(32),
                 secrets.token_urlsafe(32),
@@ -129,9 +138,10 @@ class Identity:
                 challenge,
                 now + FLOW_TTL,
                 pending.owner if pending else None,
+                pending.browser if pending else None,
                 enrollment_denied,
             )
-            self.flow = flow
+            self.flows[flow.browser] = flow
             return self.provider.authorization_url(
                 flow.state,
                 flow.verifier,
@@ -142,20 +152,24 @@ class Identity:
         self, browser: str | None, state: str, code: str | None, *, canceled: bool = False
     ) -> str:
         with self.lock:
-            flow = self.flow
             if (
-                not flow
-                or not browser
+                not browser
                 or RANDOM_ID.fullmatch(browser) is None
                 or RANDOM_ID.fullmatch(state) is None
-                or not secrets.compare_digest(state, flow.state)
-                or not secrets.compare_digest(browser, flow.browser)
-                or flow.expires_at <= self.clock()
             ):
                 raise IdentityDenied("Sign-in did not match the initiating browser.")
-            self.flow = None
+            flow = self.flows.get(browser)
+            if not flow or not secrets.compare_digest(state, flow.state):
+                raise IdentityDenied("Sign-in did not match the initiating browser.")
+            del self.flows[browser]
+            if flow.expires_at <= self.clock():
+                raise IdentityDenied("Sign-in did not match the initiating browser.")
             if canceled or not code:
                 raise IdentityDenied("Sign-in was canceled.")
+            if flow.pending_browser is not None:
+                pending = self.pending.get(flow.pending_browser)
+                if pending is None or pending.expires_at <= self.clock():
+                    raise IdentityDenied("Enrollment consent is no longer active.")
             prior = self._load()
             grant, assertion = self.provider.redeem(code, flow.verifier)
             accepted = False
@@ -199,8 +213,16 @@ class Identity:
                     return session
                 if denied and prior.cloud is not None:
                     self._clear_browser()
-                self.pending = PendingEnrollment(
-                    digest(session),
+                self.pending = {
+                    key: entry for key, entry in self.pending.items() if entry.expires_at > now
+                }
+                if flow.pending_browser:
+                    self.pending.pop(flow.pending_browser, None)
+                if len(self.pending) >= FLOW_CAPACITY:
+                    raise IdentityUnavailable("Please wait before trying sign-in again.")
+                session_digest = digest(session)
+                self.pending[session_digest] = PendingEnrollment(
+                    session_digest,
                     member,
                     now + PENDING_TTL,
                     now + CLOUD_BACKOFF[0],
@@ -239,7 +261,7 @@ class Identity:
                 browser_sessions={session: now + SESSION_TTL},
             )
         )
-        self.pending = None
+        self.pending.clear()
         self.civitai_until = min(now + CIVITAI_POSITIVE_TTL, grant.expires_at)
         self.cloud_until = min(now + CLOUD_POSITIVE_TTL, cloud.expires_at) if online else 0
         self.civitai_retry = 0
@@ -247,18 +269,14 @@ class Identity:
         self.cloud_failures = 0 if online else 1
 
     def _pending_for(self, raw_session: str | None, now: int) -> PendingEnrollment | None:
-        pending = self.pending
-        if pending is not None and pending.expires_at <= now:
-            self.pending = None
+        if not raw_session or RANDOM_ID.fullmatch(raw_session) is None:
             return None
-        if (
-            pending
-            and raw_session
-            and RANDOM_ID.fullmatch(raw_session)
-            and secrets.compare_digest(digest(raw_session), pending.browser)
-        ):
-            return pending
-        return None
+        key = digest(raw_session)
+        pending = self.pending.get(key)
+        if pending is not None and pending.expires_at <= now:
+            del self.pending[key]
+            return None
+        return pending
 
     def _pending_status(self, pending: PendingEnrollment, now: int) -> SessionState:
         if pending.denied:
@@ -279,12 +297,12 @@ class Identity:
                 )
             except IdentityDenied:
                 # Never treat explicit denial as a cloud outage or grant local access.
-                self.pending = replace(pending, denied=True)
+                self.pending[pending.browser] = replace(pending, denied=True)
                 return SessionState(blocked="verification-required")
             else:
-                self.pending = replace(pending, ready=challenge)
+                self.pending[pending.browser] = replace(pending, ready=challenge)
                 return SessionState(cloud="unavailable", blocked="enrollment-ready")
-        self.pending = pending
+        self.pending[pending.browser] = pending
         return SessionState(cloud="unavailable", blocked="enrollment-pending")
 
     def status(self, raw_session: str | None) -> SessionState:
@@ -404,9 +422,14 @@ class Identity:
         if raw_session is None or RANDOM_ID.fullmatch(raw_session) is None:
             return None, None
         with self.lock:
-            if self._pending_for(raw_session, int(self.clock())) is not None:
-                self.pending = None
-                self.flow = None
+            pending = self._pending_for(raw_session, int(self.clock()))
+            if pending is not None:
+                del self.pending[pending.browser]
+                self.flows = {
+                    key: flow
+                    for key, flow in self.flows.items()
+                    if flow.pending_browser != pending.browser
+                }
                 return None, None
             record = self._load()
             # The current binding can withdraw its grant after expiry. Expiry still
@@ -414,7 +437,8 @@ class Identity:
             if digest(raw_session) not in record.browser_sessions:
                 return None, None
             self._save(VaultRecord(owner_id=record.owner_id))
-            self.flow = None
+            self.flows.clear()
+            self.pending.clear()
             self.civitai_until = self.civitai_retry = 0
             self.cloud_until = self.cloud_retry = self.cloud_failures = 0
             return record.civitai, record.cloud

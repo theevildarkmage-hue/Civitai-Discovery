@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from html import escape
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -15,6 +16,51 @@ from identity_harness import ACCESS, MEMBER, REFRESH, ProviderFixture
 from playwright.sync_api import Route, expect, sync_playwright
 
 ARTIFACTS = Path("artifacts/p3/identity")
+
+
+def test_isolated_browsers_can_start_and_finish_independent_sign_in(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    with (
+        contextmanager(serve)(
+            tmp_path,
+            fixtures=False,
+            identity_factory=lambda callback: BrowserIdentity(
+                fake.build(tmp_path, callback), secure=False
+            ),
+        ) as app,
+        sync_playwright() as play,
+    ):
+        browser = play.chromium.launch()
+        first = browser.new_page(viewport={"width": 1440, "height": 900})
+        second = browser.new_page(viewport={"width": 768, "height": 1024})
+
+        def consent(route: Route) -> None:
+            state, code = fake.issue_code(route.request.url)
+            target = app.url + "/oauth/callback?"
+            approve = escape(target + urlencode({"state": state, "code": code}))
+            cancel = escape(target + urlencode({"state": state, "error": "access_denied"}))
+            route.fulfill(
+                content_type="text/html",
+                body=f'<a href="{approve}">Approve fixture account</a><a href="{cancel}">Cancel</a>',
+            )
+
+        for page in (first, second):
+            page.route(AUTH + "/authorize?**", consent)
+            page.goto(app.url)
+            page.get_by_role("button", name="Sign in with Civitai").click()
+            expect(page.get_by_role("link", name="Approve fixture account")).to_be_visible()
+
+        second.get_by_role("link", name="Cancel").click()
+        expect(second.get_by_role("button", name="Sign in with Civitai")).to_be_visible()
+        assert fake.code_redeems == 0
+        first.get_by_role("link", name="Approve fixture account").click()
+        expect(first.get_by_role("heading", name="Ready for your apps")).to_be_visible()
+        assert fake.code_redeems == 1
+        assert not any("discovery-session" in item["name"] for item in second.context.cookies())
+        ARTIFACTS.mkdir(parents=True, exist_ok=True)
+        first.screenshot(path=ARTIFACTS / "independent-accepted-desktop.png")
+        second.screenshot(path=ARTIFACTS / "independent-canceled-tablet.png")
+        browser.close()
 
 
 @pytest.mark.parametrize(

@@ -5,7 +5,13 @@ from urllib.parse import urlencode
 import httpx
 import pytest
 from conftest import serve
-from discovery_core.identity import SESSION_TTL
+from discovery_core.identity import (
+    FLOW_CAPACITY,
+    FLOW_START_WINDOW,
+    FLOW_STARTS_PER_WINDOW,
+    FLOW_TTL,
+    SESSION_TTL,
+)
 from discovery_core.identity_http import LOCAL_SESSION, BrowserIdentity, make_identity
 from discovery_core.identity_transport import (
     COLLECTIONS_READ,
@@ -13,6 +19,7 @@ from discovery_core.identity_transport import (
     SOCIAL_WRITE,
     USER_WRITE,
     IdentityDenied,
+    IdentityUnavailable,
     digest,
 )
 from discovery_core.network import NetworkPolicy
@@ -52,6 +59,76 @@ def test_state_cancellation_replay_and_identity_lock(tmp_path: Path) -> None:
         authorize(auth, fake)
     assert auth.vault.load().owner_id == MEMBER
     assert fake.enrolled == {MEMBER}
+
+
+def test_separate_sign_in_flows_do_not_replace_or_consume_one_another(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    first_url, first = auth.begin()
+    second_url, second = auth.begin()
+    first_state, first_code = fake.issue_code(first_url)
+    second_state, second_code = fake.issue_code(second_url)
+    assert first != second and first_state != second_state
+    with pytest.raises(IdentityDenied):
+        auth.complete(second, first_state, first_code)
+    assert fake.code_redeems == 0
+    with pytest.raises(IdentityDenied, match="canceled"):
+        auth.complete(second, second_state, second_code, canceled=True)
+    browser = auth.complete(first, first_state, first_code)
+    assert auth.status(browser).authenticated
+    with pytest.raises(IdentityDenied):
+        auth.complete(first, first_state, first_code)
+    with pytest.raises(IdentityDenied):
+        auth.complete(second, second_state, second_code)
+    assert fake.code_redeems == 1
+
+
+def test_start_rate_expiration_and_pending_flow_capacity_are_bounded(tmp_path: Path) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    starts = [auth.begin() for _ in range(FLOW_STARTS_PER_WINDOW)]
+    with pytest.raises(IdentityUnavailable):
+        auth.begin()
+    assert fake.challenge_calls == FLOW_STARTS_PER_WINDOW
+    for index in range(FLOW_STARTS_PER_WINDOW, FLOW_CAPACITY):
+        if index % FLOW_STARTS_PER_WINDOW == 0:
+            fake.clock += FLOW_START_WINDOW
+        starts.append(auth.begin())
+    fake.clock += FLOW_START_WINDOW
+    with pytest.raises(IdentityUnavailable):
+        auth.begin()
+    assert fake.challenge_calls == FLOW_CAPACITY
+    fake.clock += FLOW_TTL
+    expired_url, expired_flow = starts[0]
+    state, code = fake.issue_code(expired_url)
+    with pytest.raises(IdentityDenied):
+        auth.complete(expired_flow, state, code)
+    assert fake.code_redeems == 0
+    assert auth.begin()
+
+
+def test_pending_enrollment_cancellation_keeps_another_browser_pending(tmp_path: Path) -> None:
+    fake = ProviderFixture(cloud_down=True)
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    first = authorize(auth, fake)
+    second = authorize(auth, fake)
+    for browser in (first, second):
+        assert auth.status(browser).blocked == "enrollment-pending"
+    fake.clock += 36
+    fake.cloud_down = False
+    assert auth.status(first).blocked == "enrollment-ready"
+    assert auth.status(second).blocked == "enrollment-ready"
+    url, flow = auth.begin(first)
+    state, code = fake.issue_code(url)
+    assert auth.logout(first) == (None, None)
+    with pytest.raises(IdentityDenied):
+        auth.complete(flow, state, code)
+    assert fake.code_redeems == 2
+    assert auth.status(second).blocked == "enrollment-ready"
+    url, flow = auth.begin(second)
+    state, code = fake.issue_code(url)
+    accepted = auth.complete(flow, state, code)
+    assert auth.status(accepted).authenticated
 
 
 @pytest.mark.parametrize("provider_down", [False, True])
