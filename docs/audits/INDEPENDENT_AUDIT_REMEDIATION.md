@@ -2,7 +2,7 @@
 
 Goal 1 is in progress. This ledger does not supersede the audits, the phase ledger, or earlier evidence receipts. Audits were performed at `c56ff76` (ChatGPT source review) and `fea7e52` (Claude independent execution). Remediation starts at `c1f741b`. Raw audit files and verification outputs are retained locally, not published.
 
-Use separate evidence scopes: source inspection, local integration, built browser with synthetic services, independently executed audit, previously reported live, hosted CI, and unverified. Only final-commit hosted runs count toward the three-run gate. Hosted CI tests use fixtures and do not establish hosted Supabase authority.
+Use separate evidence scopes: source inspection, local integration, built browser with synthetic services, independently executed audit, previously reported live, hosted CI, and unverified. Only final-commit hosted runs count toward the three-run gate. The [evidence index](GOAL_1_EVIDENCE_MATRIX.md) separates scope for all 33 product requirements and all 82 parity rows. Hosted CI tests use fixtures and do not establish hosted Supabase authority.
 
 ## Gate A
 
@@ -74,3 +74,5 @@ Retain the current fixed hosts, TLS, no redirects, and per-capability broker che
 - The full run on `5fe36ad` passed 533 tests and failed one unchanged health assertion. The new router policy returned 401 for disabled documentation paths that should return 404. The candidate now preserves those 404s without exempting an added handler on the same path. Six targeted cases passed. At `5fe36ad`, strict visual comparison again matched six of eight originals. Both dark desktop comparisons remained open.
 - Boot recovery, HTTP privacy, package revocation, OAuth grant disposal, tablet controls, and Community wire behavior have later targeted evidence above. The combined candidate still requires a full gate and the unchanged original visual check. Finish the remaining findings before counting hosted runs.
 - Current parity counts are in the [Foundation Preview tracker](../roadmap/foundation-preview.md). The lower passed count reflects corrected evidence dispositions, not the removal of tested functionality.
+
+The 557-test full gate passed at `87fd644`. The 568-test full gate passed at `934afe6` (local `run-a6_iw3w1`). Its first screenshot check differed by small raster edges in four light captures. After isolated light-theme recapture using the unchanged tests, all eight original references matched exactly at the same SHA (`run-didnrnhe`). The original references were not edited. The interim next build at `c88e5e4` exposed an omitted runtime source in the explicit distribution list. At `d386ffe`, both source-footprint tests and five launcher tests passed, including proving the package still excludes unapproved files. Current candidate still needs a combined gate.
