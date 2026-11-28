@@ -10,6 +10,7 @@ import httpx
 import pytest
 from conftest import serve
 from discovery_core.app_packages import PackageManager
+from discovery_core.archive import UPSERT, Artwork, Window
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.main import LocalServices
@@ -30,6 +31,22 @@ def test_content_controls_hide_metadata_and_media_until_verified(
         db.execute("UPDATE metadata SET thumbnail=NULL")
         db.execute("UPDATE metadata SET thumbnail=? WHERE id=3", (CDN,))
         db.execute("UPDATE metadata SET creator_id=500 WHERE id=4")
+        opening = Window.on(DAY, "morning").start_ms
+        db.executemany(
+            UPSERT,
+            (
+                Artwork(
+                    ident,
+                    opening + ident,
+                    "Bulk restricted",
+                    creator_id=130,
+                    media_type="image",
+                    rating=1,
+                    availability="available",
+                ).columns("synthetic", 1)
+                for ident in range(100, 340)
+            ),
+        )
     checked: list[int] = []
     media_calls: list[str] = []
     release = Event()
@@ -54,7 +71,7 @@ def test_content_controls_hide_metadata_and_media_until_verified(
         for control in batch.values():
             ident = control["json"]["id"]
             checked.append(ident)
-            tags = [{"id": 601, "name": "QUIET TOPIC"}] if ident == 3 else []
+            tags = [{"id": 601, "name": "QUIET TOPIC"}] if ident == 3 or ident >= 100 else []
             data.append({"result": {"data": {"json": tags}}})
         return httpx.Response(200, json=data)
 
@@ -148,8 +165,12 @@ def test_content_controls_hide_metadata_and_media_until_verified(
         page.get_by_role("button", name="Check artwork tags").click()
         expect(page.get_by_text("Checking artwork tags before showing previews.")).to_be_visible()
         release.set()
-        expect(page.get_by_role("button", name="Open artwork by DailyTotal")).to_be_visible()
+        expect(page.get_by_role("button", name="Open artwork by DailyTotal")).to_be_visible(
+            timeout=15_000
+        )
         assert 3 in checked and 4 not in checked and 5 not in checked
+        assert set(range(100, 340)) <= set(checked)
+        assert len(checked) == len(set(checked))
         for name in ("SingleHit", "NewestTie", "EveningCreator"):
             expect(page.get_by_role("button", name=f"Open artwork by {name}")).to_have_count(0)
         assert not media_calls

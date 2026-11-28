@@ -1,10 +1,15 @@
+import json
 import os
 import stat
+from datetime import date
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
-from discovery_core.content_mirror import ContentMirror
+from discovery_core.archive import UPSERT, Archive, Artwork, Window
+from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow
+from discovery_core.content_mirror import ContentMirror, TagCache
 from discovery_core.content_policy import (
     ArtworkTags,
     Audience,
@@ -12,6 +17,7 @@ from discovery_core.content_policy import (
     Switches,
     normalize_controls,
 )
+from discovery_core.content_tag_store import TagEntry
 from discovery_core.social_gateway import SocialGateway
 from social_fixture import OWNER, credentials, envelope
 
@@ -179,3 +185,128 @@ def test_verified_rating_is_exact_owner_bound_and_cannot_be_paused(tmp_path: Pat
     assert not other.allows(83, 130, "Safe")
     changed, _ = reopened.audience(OWNER, paused, 8, ratings=latest | {4})
     assert changed.allows(74, 130, "Safe")
+
+
+@pytest.mark.parametrize("total", [12_240, 30_000])
+def test_one_tag_request_finishes_large_window_without_eviction_or_repeat(
+    tmp_path: Path, total: int
+) -> None:
+    class FixtureClockEvent(Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            # Compress only the real provider spacing and inter-pass wait.
+            assert timeout in (0.15, 3.0)
+            return self.is_set()
+
+    calls: list[int] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("tag.getVotableTags")
+        values = json.loads(request.url.params["input"])
+        assert 0 < len(values) <= 12
+        ids = [entry["json"]["id"] for entry in values.values()]
+        calls.extend(ids)
+        return httpx.Response(200, json=[{"result": {"data": {"json": []}}} for _ in ids])
+
+    archive = Archive(tmp_path / "archive.sqlite")
+    gallery = ArchiveGallery(archive)
+    day = date(2026, 1, 2)
+    opening = Window.on(day, "morning").start_ms
+    with archive.write() as db:
+        db.executemany(
+            UPSERT,
+            (
+                Artwork(
+                    ident,
+                    opening + ident,
+                    "Synthetic creator",
+                    creator_id=130,
+                    media_type="image",
+                    rating=1,
+                    availability="available",
+                ).columns("synthetic", 1)
+                for ident in range(100, total + 100)
+            ),
+        )
+    wire = SocialGateway(credentials, httpx.MockTransport(provider))
+    mirror = ContentMirror(tmp_path, wire)
+    mirror.stop = FixtureClockEvent()
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+
+    def outstanding(attempted: set[int]) -> tuple[int, ...]:
+        audience = mirror.audience(OWNER, Switches(), 2)[0]
+        return gallery.unchecked_tags(
+            GalleryWindow(day, "all", audience=audience), ["PG"], attempted
+        )
+
+    with mirror.lifecycle():
+        mirror.start(OWNER, "tags", lambda: True, outstanding(set()), outstanding)
+        assert mirror.worker is not None
+        mirror.worker.join(timeout=45)
+        assert not mirror.worker.is_alive()
+        assert mirror.status(OWNER)["failed"] is False
+        assert not outstanding(set())
+    assert len(calls) == total
+    assert set(calls) == set(range(100, total + 100))
+    reopened = ContentMirror(tmp_path, wire)
+    audience = reopened.audience(OWNER, Switches(), 2)[0]
+    assert all(audience.allows(ident, 130, "Safe") for ident in calls)
+    assert not audience.allows(total + 100, 130, "Safe")
+    assert not reopened.audience(OWNER + 1, Switches(), 2)[0].allows(100, 130, "Safe")
+    reopened.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    assert not reopened.audience(OWNER, Switches(), 2)[0].allows(100, 130, "Safe")
+    assert (
+        not ContentMirror(tmp_path, wire).audience(OWNER, Switches(), 2)[0].allows(100, 130, "Safe")
+    )
+
+
+def test_legacy_tag_migration_does_not_extend_old_evidence(tmp_path: Path) -> None:
+    import time
+
+    wire = SocialGateway(credentials)
+    mirror = ContentMirror(tmp_path, wire)
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    assert mirror.rules is not None
+    now = int(time.time())
+    legacy = TagCache(
+        owner=OWNER,
+        rules=mirror.rules.generation,
+        entries={
+            30: TagEntry(ids=frozenset(), names=frozenset(), observed=now - 10),
+            31: TagEntry(ids=frozenset(), names=frozenset(), observed=now - 86_401),
+        },
+    )
+    prior = legacy.model_dump_json().encode()
+    mirror.legacy_tags_path.write_bytes(prior)
+    updated = ContentMirror(tmp_path, wire)
+    assert updated.legacy_tags_path.read_bytes() == prior
+    assert updated.tags_path.is_file()
+    for current in (updated, ContentMirror(tmp_path, wire)):
+        evidence = current.audience(OWNER, Switches(), 2)[0]
+        assert evidence.known(30) == ArtworkTags(observed=now - 10)
+        assert not evidence.allows(31, 130, "Safe")
+
+
+def test_tag_campaign_revalidates_before_accepting_wire_results(
+    tmp_path: Path,
+) -> None:
+    permitted = True
+
+    def provider(_: httpx.Request) -> httpx.Response:
+        nonlocal permitted
+        permitted = False
+        return httpx.Response(200, json=[{"result": {"data": {"json": []}}}])
+
+    mirror = ContentMirror(tmp_path, SocialGateway(credentials, httpx.MockTransport(provider)))
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+
+    def next_tags(_: set[int]) -> tuple[int, ...]:
+        pytest.fail("A retired tag campaign requested another batch.")
+
+    with mirror.lifecycle():
+        mirror.start(OWNER, "tags", lambda: permitted, (30,), next_tags)
+        assert mirror.worker is not None
+        mirror.worker.join(timeout=4)
+        assert not mirror.worker.is_alive()
+        assert mirror.status(OWNER)["failed"] is True
+        assert not mirror.audience(OWNER, Switches(), 2)[0].allows(30, 130, "Safe")
+    assert not mirror.tags_path.exists()

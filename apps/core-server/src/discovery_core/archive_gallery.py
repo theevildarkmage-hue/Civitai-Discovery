@@ -470,7 +470,9 @@ class ArchiveGallery:
             for row in rows
         ]
 
-    def unchecked_tags(self, window: GalleryWindow, ratings: Sequence[str]) -> tuple[int, ...]:
+    def unchecked_tags(
+        self, window: GalleryWindow, ratings: Sequence[str], attempted: set[int] | None = None
+    ) -> tuple[int, ...]:
         audience = window.audience
         if audience is None or not audience.needs_tag_evidence or window.day is None or not ratings:
             return ()
@@ -482,7 +484,8 @@ class ArchiveGallery:
                 "needs_check",
                 3,
                 lambda ident, owner, name: (
-                    ident not in audience.evidence
+                    (attempted is None or ident not in attempted)
+                    and audience.can_check(ident)
                     and audience.allows(ident, owner, name, skip_tags=True)
                 ),
                 deterministic=True,

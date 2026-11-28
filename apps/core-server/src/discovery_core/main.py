@@ -1224,6 +1224,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 app_id,
                 GalleryWindow(day, segment, tuple(model or ()), media_type=media_filter),
                 request.state.discovery_viewer,
+                lambda: validated_session(request),
             )
         except ModuleUnavailable:
             raise HTTPException(status_code=404, detail="App gallery is unavailable.") from None

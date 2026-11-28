@@ -1,6 +1,7 @@
 """Owner-bound, read-only content controls and conservative artwork tag evidence."""
 
 import math
+import sqlite3
 import threading
 import time
 import uuid
@@ -20,18 +21,22 @@ from .content_policy import (
     ContentShape,
     ProviderID,
     Rules,
-    SafeLabel,
     Switches,
     normalize_artwork_tags,
     normalize_controls,
 )
+from .content_tag_store import ContentTagStore, TagEntry
 from .social_gateway import SocialError, SocialGateway
 from .state import atomic_write
 
 MAX_FILE = 16 * 1024 * 1024
 MAX_TAGS = 12_000
+TAG_PASS_SIZE = 240
+TAG_PASS_DELAY = 3.0
+TAG_CAMPAIGN_PASSES = 500
 MAX_RATING_OWNERS = 4
 BatchKind = Literal["import", "tags"]
+NextTags = Callable[[set[int]], tuple[int, ...]]
 
 
 def rule_counts(rules: Rules | None) -> dict[str, int] | None:
@@ -44,13 +49,6 @@ def rule_counts(rules: Rules | None) -> dict[str, int] | None:
             rules.images | rules.unknown_images | {image for image, _ in rules.implicit}
         ),
     }
-
-
-class TagEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-    ids: frozenset[ProviderID] = Field(max_length=512)
-    names: frozenset[SafeLabel] = Field(max_length=512)
-    observed: int = Field(ge=0)
 
 
 class TagCache(BaseModel):
@@ -69,7 +67,10 @@ class RatingCache(BaseModel):
 
 class ContentMirror:
     def __init__(self, root: Path, gateway: SocialGateway):
-        self.rules_path, self.tags_path = root / "content-controls.json", root / "content-tags.json"
+        self.rules_path = root / "content-controls.json"
+        self.tags_path = root / "content-tags.sqlite"
+        self.legacy_tags_path = root / "content-tags.json"
+        self.tag_store = ContentTagStore(self.tags_path)
         self.ratings_path = root / "content-verified-ratings.json"
         self.gateway = gateway
         self.lock = threading.Lock()
@@ -92,6 +93,7 @@ class ContentMirror:
         self.last_kind: BatchKind | None = None
         self.provider_retry_at = 0.0
         self.deferred: dict[int, float] = {}
+        self.tags_checked = 0
 
     @staticmethod
     def _bytes(path: Path) -> bytes:
@@ -109,14 +111,26 @@ class ContentMirror:
             rules = Rules.model_validate_json(self._bytes(self.rules_path))
         except ValidationError:
             return None, {}
+        now = int(time.time())
         try:
-            cached = TagCache.model_validate_json(self._bytes(self.tags_path))
+            return rules, self.tag_store.read(rules.owner, rules.generation, now)
+        except FileNotFoundError:
+            pass
+        except OSError, sqlite3.Error, ContentShape:
+            # A corrupt optional cache is never accepted as known-empty evidence.
+            return rules, {}
+        try:
+            cached = TagCache.model_validate_json(self._bytes(self.legacy_tags_path))
             if (cached.owner, cached.rules) == (rules.owner, rules.generation):
-                return rules, {
+                items = {
                     ident: ArtworkTags(item.ids, item.names, item.observed)
                     for ident, item in cached.entries.items()
+                    if 0 <= now - item.observed < EVIDENCE_TTL
                 }
-        except ValidationError:
+                if items:
+                    self.tag_store.write(rules.owner, rules.generation, items, now)
+                return rules, items
+        except OSError, sqlite3.Error, ValueError:
             pass
         return rules, {}
 
@@ -185,6 +199,7 @@ class ContentMirror:
                 "imported": rules is not None,
                 "importState": import_state,
                 "running": running[1] if running and running[0] == owner else None,
+                "tagsChecked": self.tags_checked if running == (owner, "tags") else None,
                 "failed": self.failed_for == owner,
                 "generation": self.serial if rules is not None else None,
                 "counts": self.rule_counts if rules is not None else None,
@@ -206,6 +221,7 @@ class ContentMirror:
         kind: BatchKind,
         allowed: Callable[[], bool],
         ids: Sequence[int] = (),
+        next_tags: NextTags | None = None,
     ) -> None:
         with self.lock:
             if (
@@ -218,9 +234,10 @@ class ContentMirror:
                 return
             self.running_for = (owner, kind)
             self.failed_for = None
+            self.tags_checked = 0
             self.worker = threading.Thread(
                 target=self._refresh,
-                args=(owner, kind, allowed, tuple(ids)[:240]),
+                args=(owner, kind, allowed, tuple(ids)[:TAG_PASS_SIZE], next_tags),
                 daemon=True,
                 name="content-control-refresh",
             )
@@ -284,14 +301,18 @@ class ContentMirror:
             self.importing.release()
 
     def _refresh(
-        self, owner: int, kind: BatchKind, allowed: Callable[[], bool], ids: tuple[int, ...]
+        self,
+        owner: int,
+        kind: BatchKind,
+        allowed: Callable[[], bool],
+        ids: tuple[int, ...],
+        next_tags: NextTags | None,
     ) -> None:
-        delay = 3.0
+        delay = TAG_PASS_DELAY
         try:
             deadline = time.monotonic() + 90
             if self.stop.is_set() or not allowed():
                 raise ContentShape("owner-changed")
-            rules: Rules | None
             if kind == "import":
                 self.import_snapshot(
                     owner,
@@ -303,31 +324,8 @@ class ContentMirror:
                     rules = self.rules
                 if rules is None or rules.owner != owner:
                     raise ContentShape("controls-unavailable")
-                fresh: dict[int, ArtworkTags] = {}
-                missing = []
-                for offset in range(0, len(ids), 12):
-                    batch = ids[offset : offset + 12]
-                    observed = self.gateway.trait_batch(
-                        "tag.getVotableTags", batch, owner, self.stop, deadline, allowed
-                    )
-                    for ident, raw in zip(batch, observed, strict=True):
-                        if (known := normalize_artwork_tags(raw)) is not None:
-                            fresh[ident] = replace(known, observed=int(time.time()))
-                        else:
-                            missing.append(ident)
-                if not self._authorized(owner, allowed):
-                    raise ContentShape("owner-changed")
-                with self.lock:
-                    now = time.monotonic()
-                    retained = {
-                        ident: until for ident, until in self.deferred.items() if until > now
-                    }
-                    self.deferred = dict(
-                        list({**retained, **dict.fromkeys(missing, now + 300)}.items())[-MAX_TAGS:]
-                    )
-                if fresh:
-                    self.accept_tags(owner, rules.generation, fresh)
-        except (SocialError, ContentShape, ValidationError, OSError) as error:
+                self._check_tags(owner, rules.generation, allowed, ids, next_tags)
+        except (SocialError, ContentShape, ValidationError, OSError, sqlite3.Error) as error:
             if isinstance(error, SocialError):
                 delay = max(delay, error.retry)
             with self.lock:
@@ -339,6 +337,55 @@ class ContentMirror:
                 self.running_for = None
                 self.retry_at = time.monotonic() + delay
                 self.last_kind = kind
+
+    def _check_tags(
+        self,
+        owner: int,
+        generation: str,
+        allowed: Callable[[], bool],
+        ids: tuple[int, ...],
+        next_tags: NextTags | None,
+    ) -> None:
+        attempted: set[int] = set()
+        had_missing = False
+        for _ in range(TAG_CAMPAIGN_PASSES):
+            deadline = time.monotonic() + 90
+            fresh: dict[int, ArtworkTags] = {}
+            missing = []
+            for offset in range(0, len(ids), 12):
+                batch = ids[offset : offset + 12]
+                observed = self.gateway.trait_batch(
+                    "tag.getVotableTags", batch, owner, self.stop, deadline, allowed
+                )
+                for ident, raw in zip(batch, observed, strict=True):
+                    if (known := normalize_artwork_tags(raw)) is not None:
+                        fresh[ident] = known
+                    else:
+                        missing.append(ident)
+            if not self._authorized(owner, allowed):
+                raise ContentShape("owner-changed")
+            if fresh:
+                self.accept_tags(owner, generation, fresh)
+            with self.lock:
+                now = time.monotonic()
+                retained = {ident: until for ident, until in self.deferred.items() if until > now}
+                self.deferred = dict(
+                    list({**retained, **dict.fromkeys(missing, now + 300)}.items())[-MAX_TAGS:]
+                )
+                self.tags_checked += len(fresh)
+            attempted.update(ids)
+            had_missing = had_missing or bool(missing)
+            if next_tags is None or self.stop.is_set():
+                break
+            if not allowed():
+                raise ContentShape("owner-changed")
+            ids = next_tags(attempted)[:TAG_PASS_SIZE]
+            if not ids or self.stop.wait(TAG_PASS_DELAY):
+                break
+        else:
+            raise ContentShape("tag-check-budget")
+        if had_missing:
+            raise ContentShape("tag-check-incomplete")
 
     def accept_tags(
         self,
@@ -355,24 +402,18 @@ class ContentMirror:
             ):
                 raise ContentShape("rules-changed")
             now = int(time.time())
-            entries = dict(
-                list(
-                    {
-                        **self.tag_cache,
-                        **{ident: replace(value, observed=now) for ident, value in fresh.items()},
-                    }.items()
-                )[-MAX_TAGS:]
-            )
-            record = TagCache(
-                owner=owner,
-                rules=generation,
-                entries={
-                    ident: TagEntry(ids=item.ids, names=item.names, observed=item.observed or 0)
-                    for ident, item in entries.items()
-                },
-            )
-            self._write(self.tags_path, record)
-            self.tag_cache, self.serial = entries, uuid.uuid4().hex
+            updates = {ident: replace(value, observed=now) for ident, value in fresh.items()}
+            try:
+                self.tag_store.write(owner, generation, updates, now)
+            except sqlite3.Error:
+                raise OSError("The local tag evidence could not be saved.") from None
+            # Existing Audience objects retain their exact evidence snapshot.
+            self.tag_cache = {
+                ident: item
+                for ident, item in self.tag_cache.items()
+                if item.observed is not None and 0 <= now - item.observed < EVIDENCE_TTL
+            } | updates
+            self.serial = uuid.uuid4().hex
 
     def _authorized(self, owner: int, allowed: Callable[[], bool]) -> bool:
         if self.stop.is_set() or not allowed():

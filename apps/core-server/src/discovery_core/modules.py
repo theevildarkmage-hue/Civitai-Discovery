@@ -406,6 +406,7 @@ class ModuleRegistry:
         app: str,
         window: GalleryWindow,
         viewer: SessionState,
+        fresh: Callable[[], SessionState],
     ) -> dict[str, object]:
         owner = viewer.owner_id
         content = self.content
@@ -419,21 +420,34 @@ class ModuleRegistry:
             resolved = window.resolved(overview)
             ids = gallery.unchecked_tags(resolved, ratings)
             expected = self._approval(self.packages[app])
+            scope = self._ranking_window(window).policy_key
 
-            def allowed() -> bool:
+            def current_window() -> GalleryWindow | None:
+                current = fresh()
+                if not current.authenticated or current.owner_id != owner:
+                    return None
                 with self.lock:
                     try:
                         self._gallery_for(app)
-                        return (
+                        updated = self._scoped_window(resolved, current)
+                        if (
                             self._approval(self.packages[app]) == expected
-                            and self._audience(viewer)[1] == window.policy_key
+                            and self._ranking_window(updated).policy_key == scope
                             and self.settings.read().core.preview_ratings == ratings
-                        )
+                        ):
+                            return updated
                     except ModuleUnavailable:
-                        return False
+                        pass
+                return None
+
+            def next_tags(attempted: set[int]) -> tuple[int, ...]:
+                current = current_window()
+                if current is None:
+                    raise ContentShape("controls-changed")
+                return gallery.unchecked_tags(current, ratings, attempted)
 
             if ids:
-                content.start(owner, "tags", allowed, ids)
+                content.start(owner, "tags", lambda: current_window() is not None, ids, next_tags)
             return {"queued": bool(ids), **content.status(owner)}
 
     def _has_seen(self, app: str, viewer: SessionState | None) -> bool:

@@ -65,6 +65,7 @@ type PersonalStatus = {
 type GateStatus = {
   needsTags?: boolean;
   running: "import" | "tags" | null;
+  tagsChecked?: number | null;
   failed: boolean;
   queued?: boolean;
   generation: string | null;
@@ -520,6 +521,8 @@ export function renderGallery(
             : data.queued === false
               ? "No additional artwork in this window needs a tag check."
               : "Tag filtering is on. Discovery hides artwork until its tags are checked.";
+    if (data.running === "tags" && data.tagsChecked)
+      contentInfo.textContent += ` ${data.tagsChecked.toLocaleString()} checked so far.`;
     window.clearTimeout(tagPoll);
     if (data.running) {
       tagPoll = window.setTimeout(async () => {
