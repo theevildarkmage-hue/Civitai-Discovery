@@ -102,3 +102,13 @@ def test_creator_suggestions_are_local_ordered_and_count_only_eligible_work(tmp_
     ]
     with pytest.raises(HistoryCreatorUnavailable):
         store.creator_page(OWNER, frozenset({11}), ("PG",), None, 22, None)
+
+
+def test_history_advance_cannot_select_another_owners_first_work(tmp_path: Path) -> None:
+    store = TimeMachine(tmp_path / "history.sqlite")
+    store.put(HistoryCursor(OWNER, 11, "Aster", None, False, 0), (item(2),), None)
+    store.put(HistoryCursor(OWNER + 1, 11, "Aster", None, False, 0), (item(1),), None)
+    following = frozenset({11})
+    assert not store.advance(OWNER, following, ("PG",), None, 1)
+    assert store.advance(OWNER, following, ("PG",), None, 2)
+    assert store.advance(OWNER + 1, following, ("PG",), None, 1)

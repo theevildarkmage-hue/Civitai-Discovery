@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import httpx
+from discovery_core.profile_import import ImportProgress, ProfileImport
 from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import REFRESH_AGE, SocialSnapshots
 from social_fixture import OWNER, credentials, envelope, reacted_work
@@ -86,3 +87,13 @@ def test_profile_schedule_survives_restart_and_reuses_only_committed_pages(tmp_p
         now[0] += 30
         restarted.schedule(OWNER, APP, APPROVAL, lambda: True)
         assert restarted.worker is worker and calls == [None, 7, 7]
+
+
+def test_legacy_profile_journal_neither_displays_nor_resumes_another_owner(tmp_path: Path) -> None:
+    journal = ProfileImport(tmp_path / "legacy-profile.sqlite")
+    old = ImportProgress(1, 1, 2)
+    journal.append(OWNER, old, 100, ([(12, 56, "Synthetic creator", frozenset({"Heart"}))], 7))
+    assert journal.progress(OWNER, 101) == old
+    assert journal.progress(OWNER + 1, 101) is None
+    assert journal.load(OWNER + 1, 101) == []
+    assert journal.progress(OWNER, 101) is None

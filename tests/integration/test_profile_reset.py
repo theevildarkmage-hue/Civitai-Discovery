@@ -3,9 +3,13 @@ from pathlib import Path
 from threading import Event
 
 import httpx
+import pytest
 from discovery_core.follower_counts import FollowerCounts
+from discovery_core.identity import SessionState
+from discovery_core.modules import ModuleRegistry, ModuleUnavailable
 from discovery_core.social_gateway import SocialGateway
 from discovery_core.social_snapshots import SocialSnapshot, SocialSnapshots
+from discovery_core.state import Recovery, SettingsStore
 from social_fixture import OWNER, credentials, envelope
 
 
@@ -114,3 +118,23 @@ def test_cleared_followers_cannot_be_restored_by_an_earlier_observation(tmp_path
     counts.record(OWNER, [(451, "Aster", 25)], 101)
     assert counts.resolve(OWNER, ["Aster"]) == {"aster": 451}
     assert counts.lookup(OWNER, [451])[451].count == 25
+
+
+def test_reset_rechecks_owner_and_clears_the_matching_pending_scan(tmp_path: Path) -> None:
+    snapshots = SocialSnapshots(tmp_path / "signals.json", SocialGateway(credentials))
+    snapshots.scan.begin(OWNER, "fixture-approval", 100)
+    broker = ModuleRegistry(
+        tmp_path,
+        SettingsStore(tmp_path / "settings.json"),
+        Recovery(tmp_path / "boot.json"),
+        lambda _: [],
+        social=snapshots,
+    )
+    original = SessionState(authenticated=True, owner_id=OWNER)
+    other = SessionState(authenticated=True, owner_id=OWNER + 1)
+    with pytest.raises(ModuleUnavailable, match="Local discovery data is unavailable"):
+        broker.erase_private_discovery(original, fresh=lambda: other)
+    assert snapshots.scan.progress(OWNER, 101) is not None
+    assert snapshots.scan.progress(OWNER + 1, 101) is None
+    broker.erase_private_discovery(original, fresh=lambda: original)
+    assert snapshots.scan.progress(OWNER, 101) is None
