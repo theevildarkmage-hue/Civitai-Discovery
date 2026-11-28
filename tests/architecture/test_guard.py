@@ -1,4 +1,6 @@
 import re
+import struct
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from scripts.guard import (
     ROOT,
     examine,
     history_findings,
+    pixel_only_png,
     read_denylist,
     valid_staged_identity,
 )
@@ -18,6 +21,17 @@ from scripts.parity_progress import summary
 def test_synthetic_secret() -> None:
     fake = "gh" + "p_" + "x" * 36
     assert examine("example.txt", fake, []) == ["credential token"]
+
+
+def test_reviewed_header_rejects_ancillary_chunks_bad_crc_and_trailers() -> None:
+    header = (ROOT / "apps/web-shell/src/discovery-header.png").read_bytes()
+    assert pixel_only_png(header)
+    kind_and_data = b"caBXsynthetic"
+    extra = struct.pack(">I", len(kind_and_data) - 4) + kind_and_data
+    extra += struct.pack(">I", zlib.crc32(kind_and_data))
+    assert not pixel_only_png(header[:33] + extra + header[33:])
+    assert not pixel_only_png(header[:-1] + bytes([header[-1] ^ 1]))
+    assert not pixel_only_png(header + b"synthetic")
 
 
 def test_module_import_boundary() -> None:

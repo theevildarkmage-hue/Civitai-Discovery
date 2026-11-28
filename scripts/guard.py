@@ -5,9 +5,11 @@ import ast
 import hashlib
 import os
 import re
+import struct
 import subprocess  # noqa: S404
 import sys
 import unicodedata
+import zlib
 from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
@@ -39,9 +41,9 @@ PRIVATE_STATE = {
     "boot-state.json",
 }
 PSEUDONYMOUS = re.compile(r"^[^<>\r\n]+ <[^<>@\s]+@users\.noreply\.github\.com>$")
-# Exact approved v3 artwork, inspected for PNG metadata. No other binary is exempt.
+# Exact approved v3 artwork with ancillary provenance removed. No other binary is exempt.
 REVIEWED_BINARY = {
-    "apps/web-shell/src/discovery-header.png": "987d15db1efa6d3bf37a0150d0f57a35cb782134672c2fea0c9115ffd9eee0ec",
+    "apps/web-shell/src/discovery-header.png": "131fa1b393321ce42b771d29805e60d3ce8ffff577b27f995efc3f51a4d65c74",
 }
 IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"]([^'"]+)['"]""")
 ARTWORK_DOM = re.compile(
@@ -260,6 +262,28 @@ def candidates(staged: bool) -> list[str]:
     return [x.decode("utf-8") for x in entries.split(b"\x00") if x]
 
 
+def pixel_only_png(data: bytes) -> bool:
+    """The reviewed RGBA header needs no ancillary chunks or trailing bytes."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    pos = 8
+    chunks: list[bytes] = []
+    while pos + 12 <= len(data):
+        size, kind = struct.unpack_from(">I4s", data, pos)
+        end = pos + 12 + size
+        if end > len(data) or kind not in (b"IHDR", b"IDAT", b"IEND"):
+            return False
+        if zlib.crc32(data[pos + 4 : end - 4]) != struct.unpack_from(">I", data, end - 4)[0]:
+            return False
+        if kind == b"IHDR" and (chunks or size != 13):
+            return False
+        if kind == b"IEND":
+            return size == 0 and end == len(data) and chunks[0:2] == [b"IHDR", b"IDAT"]
+        chunks.append(kind)
+        pos = end
+    return False
+
+
 def examine(path: str, source: str, values: list[str]) -> list[str]:
     problems = privacy(path, source, values)
     name = PurePosixPath(path).name.lower()
@@ -310,6 +334,7 @@ def main() -> int:
             if (
                 path in REVIEWED_BINARY
                 and hashlib.sha256(data).hexdigest() == REVIEWED_BINARY[path]
+                and pixel_only_png(data)
                 and not privacy(path, "", values)
             ):
                 continue

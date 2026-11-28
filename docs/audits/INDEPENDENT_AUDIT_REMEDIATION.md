@@ -34,12 +34,12 @@ Use separate evidence scopes: source inspection, local integration, built browse
 | L-01, L-02 | A delayed settings read can neither overwrite a permitted edit nor allow misleading success. Verify responsive, keyboard, focus and sizing workflows. | Open, some toolbar fixes predate intake |
 | SP-04, DP-08 | Recover owned abandoned staging after termination without removing live work or user backups. | Open |
 | PV-01–03, PV-06–12, PV-14, PV-16, ChatGPT A04 | Match synthetic privacy variants, historical paths and refs. Redact errors. Keep the private denylist out of hosted CI and all published objects. Separate owner-controlled repository settings. | Open |
-| PV-04 | Remove unnecessary current header metadata, preserve decoded pixels and repin the hash without rewriting history. | Owner approved, open |
+| PV-04 | Remove unnecessary current header metadata, preserve decoded pixels and repin the hash without rewriting history. | Owner approved removal from the current tree. Removed only the ancillary provenance chunk. The before and after decoded RGBA bytes matched exactly at 2172 × 724. The pinned hash and structural check reject ancillary chunks, bad checksums and trailing bytes. 36 privacy and architecture cases and the local history scan passed. The old blob remains in history by design. Final visual gate pending. |
 | PV-15 | Keep current authorized asset and document branding decision separately. | Owner decision if branding changes are needed |
 | SP-02, SP-03, ChatGPT A06 | Repacking cannot bypass known security revocation. Persist it before accepting, and test write failure and lost receipt/restart. | Open |
 | ChatGPT A05 | Reproduce controlled job selection/replacement before claiming a stale-generation defect. Stale receipts must not affect a new package generation. | Unverified hypothesis |
 | SH-02, SH-05, SH-08, SH-09 | Verify bounded browser flows, replay exclusion, cleanup of rejected grants, safe TLS/validation responses. | Open for reconciliation |
-| SH-07 | Establish provider ownership and intended OAuth access-token routing from public first-party sources before considering any change. No live token probe. | Evidence review in progress, routing unchanged |
+| SH-07 | Establish provider ownership and intended OAuth access-token routing from public first-party sources before considering any change. No live token probe. | First-party evidence supports retaining the existing fixed API host and separate OAuth issuer. See below. No account or production access. |
 | PA-04, PA-05, PA-07–09, SP-13, PB-05 | Map available mutation evidence to requirements, add meaningful negative controls and distinguish equivalent or unreachable cases. | Open |
 
 ## Gate C tracking
@@ -55,3 +55,9 @@ Use separate evidence scopes: source inspection, local integration, built browse
 | AR-10, AR-11, DP-09 | Owner decisions for official package availability and manual multi-store backup scope. |
 | AR-01, AR-04–09, ChatGPT A02, A07, A10 | Current data-only contracts are not the final architecture. Goal 2 implementation and broader runtime remain out of scope. Improve Goal 1 boundary assurance without expanding extension authority. |
 | SP-11, SP-12, SP-14–16, AR-13–19, DP-12, DP-15–17, PB-04, PB-06–08, PA-10, PV-13, PV-17–18 | Reconcile each informational item with local evidence, classify hypotheses distinctly and track unresolved gates. Do not infer findings from IDs alone. |
+
+## SH-07 provider trust boundary
+
+Civitai identifies `civitai.red` as its own separately registered service domain. Its MCP implementation uses it as the default for authenticated REST and tRPC calls. Its official CLI specifically documents selecting that domain for a workflow that accepts OAuth access tokens. These sources support the intended recipient, not blanket authorization for every OAuth client or endpoint. Civitai's developer guide separately identifies `auth.civitai.com` as the issuer and documents site API/tRPC bearer use. [Civitai domain documentation](https://github.com/civitai/civitai/blob/main/docs/auth/auth-login-simplification.md) · [Civitai MCP implementation documentation](https://github.com/civitai/civitai-mcp-server/blob/main/README.md) · [Civitai CLI](https://github.com/civitai/cli/blob/main/README.md) · [Civitai OAuth guide](https://github.com/civitai/civitai/blob/main/docs/auth/oauth-developer-docs.md)
+
+Retain the current fixed hosts, TLS, no redirects, and per-capability broker checks. Do not add an alternate destination on denial, infer broader v4 scopes or pass Civitai credentials to media relays or Supabase. This is provider-source evidence, not a live probe of Discovery's scopes.

@@ -103,3 +103,5 @@ Artwork redistribution is independent of privacy validation. Both checks must pa
 On November 27, 2026, the owner confirmed the necessary rights to publicly redistribute the inherited header, including copies in Git history, and explicitly authorized the initial source-only publication of `main` to the designated public GitHub repository. The artwork remains unchanged. This closes the earlier artwork decision and supersedes the earlier publication holds, subject to the final source and history checks.
 
 The authorized transfer is the single `main` branch, with its existing history. It excludes other local refs, ignored review material, runtime data, private metadata, built packages, and releases. Hosted Supabase, actual remote-device acceptance and native release compliance remain outside this source publication.
+
+The later, owner-approved [Foundation Stabilization audit](INDEPENDENT_AUDIT_REMEDIATION.md) removes ancillary provenance from the current header without changing its decoded pixels. This does not remove the older header blob from the authorized published history or change redistribution rights.
