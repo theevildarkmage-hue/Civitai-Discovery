@@ -16,6 +16,22 @@ from discovery_core.recommendations import recent_weights
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures/legacy-recommendation-golden.json"
 
 
+def test_exact_pinned_v3_rank_order_on_seeded_creator_populations() -> None:
+    oracle = json.loads(
+        GOLDEN.with_name("legacy-seeded-rank-oracle.json").read_text(encoding="utf-8")
+    )
+    assert oracle["revision"] == "6a4f87afa32cd92d824c54a5af802fdf2d01350b"
+    assert [case["seed"] for case in oracle["cases"]] == [104729, 130363, 207073, 314159]
+    for case in oracle["cases"]:
+        rows = [Candidate(**row) for row in case["items"]]
+        assert len(rows) == 50
+        for key, emerging in (("forYou", False), ("emerging", True)):
+            assert [row.artwork for row in order_for_you(rows, emerging=emerging)] == case[key], (
+                case["seed"],
+                key,
+            )
+
+
 def test_same_mixed_reactions_recent_uploads_and_a_population_baseline() -> None:
     corpus = json.loads(GOLDEN.read_text(encoding="utf-8"))
     assert corpus["revision"] == "6a4f87afa32cd92d824c54a5af802fdf2d01350b"

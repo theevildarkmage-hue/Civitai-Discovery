@@ -28,6 +28,7 @@ class ReviewFeed(Feed):
         self.lose_reply = True
         self.limit = False
         self.unlimited = False
+        self.deny_submit = False
 
     def request(
         self,
@@ -47,6 +48,8 @@ class ReviewFeed(Feed):
         if operation == "recommend":
             ident, key = fields["artwork"], fields["idempotencyKey"]
             self.attempts.append((ident, key))
+            if self.deny_submit:
+                raise CommunityError("denied")
             self.accepted.setdefault(key, ident)
             if self.lose_reply:
                 self.lose_reply = False
@@ -217,6 +220,20 @@ def test_visible_review_requires_media_and_retries_the_same_confirmed_intent(
         expect(page.get_by_text("Recommendation submitted.", exact=False)).to_be_visible()
         assert edge.attempts[0] == edge.attempts[1] and len(edge.accepted) == 1
 
+        edge.deny_submit = True
+        field.fill("3")
+        review.click()
+        expect(submit).to_be_enabled()
+        submit.click()
+        expect(
+            page.get_by_text("This verified account cannot access this Community operation.")
+        ).to_be_visible()
+        expect(retry).to_have_count(0)
+        expect(submit).to_be_disabled()
+        assert len(edge.attempts) == 3 and len(edge.accepted) == 1
+        page.screenshot(path=captures / f"denied-{width}.png")
+        edge.deny_submit = False
+
         field.fill("2")
         review.click()
         expect(page.get_by_text("This artwork has already been recommended.")).to_be_visible()
@@ -248,7 +265,7 @@ def test_visible_review_requires_media_and_retries_the_same_confirmed_intent(
         assert dialog.locator("video").evaluate("source => source.videoWidth") > 0
         assert dialog.locator("video").evaluate("source => source.paused")
         assert dialog.evaluate("element => element.scrollWidth <= element.clientWidth + 1")
-        assert len(edge.attempts) == 2 and not problems, problems
+        assert len(edge.attempts) == 3 and not problems, problems
         dialog.get_by_role("button", name="Close").click()
         edge.unlimited = True
         page.reload()
@@ -257,7 +274,7 @@ def test_visible_review_requires_media_and_retries_the_same_confirmed_intent(
                 "4 recommendations this UTC week. No personal weekly limit.", exact=False
             )
         ).to_be_visible()
-        assert len(edge.attempts) == 2 and not problems, problems
+        assert len(edge.attempts) == 3 and not problems, problems
         output = Path("artifacts/foundation/community-quota")
         output.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=output / f"unlimited-{width}.png")

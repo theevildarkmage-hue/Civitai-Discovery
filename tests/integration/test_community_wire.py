@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -21,6 +22,8 @@ from identity_harness import CLIENT, EDGE, MEMBER, ProviderFixture, authorize
         (403, {}, "denied"),
         (401, {}, "reconnect"),
         (400, {"apiVersion": 1, "code": "INVALID_ARTWORK"}, "artwork-unavailable"),
+        (422, {"apiVersion": 1, "code": "CONTENT_FILTERED"}, "artwork-unavailable"),
+        (400, {"apiVersion": 1, "code": "INVALID_REQUEST"}, "invalid-request"),
         (409, {"apiVersion": 1, "code": "MEMBER_QUOTA"}, "member-quota"),
         (409, {"apiVersion": 1, "code": "DUPLICATE"}, "duplicate"),
         (503, {"apiVersion": 1, "code": "BETA_DISABLED"}, "unavailable"),
@@ -47,6 +50,49 @@ def test_community_wire_preserves_definitive_errors(
     assert calls == 1
 
 
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (403, b"Forbidden", "denied"),
+        (403, b'{"code":"READ_ONLY"}', "denied"),
+        (403, b'{"apiVersion":2,"code":"READ_ONLY"}', "denied"),
+        (200, b"[" * 2_048 + b"]" * 2_048, "unavailable"),
+    ],
+)
+def test_community_wire_rejects_invalid_application_envelopes(
+    tmp_path: Path, status: int, body: bytes, expected: str
+) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    authorize(auth, fake)
+    engine = httpx.MockTransport(lambda _: httpx.Response(status, content=body))
+    edge = DiscoveryEdge(EDGE, CLIENT, Transport(engine))
+    wire = CommunityWire(edge, lambda owner: auth.vault.load().cloud if owner == MEMBER else None)
+    with pytest.raises(CommunityError, match=f"^{expected}$"):
+        wire.request(MEMBER, "status", {})
+
+
+def test_community_wire_normalizes_a_decoder_depth_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    authorize(auth, fake)
+
+    def bounded_decoder(body: bytes) -> None:
+        assert body == b"[]"
+        raise RecursionError("fixture decoder depth limit")
+
+    monkeypatch.setattr(
+        "discovery_core.identity_transport.json", SimpleNamespace(loads=bounded_decoder)
+    )
+    engine = httpx.MockTransport(lambda _: httpx.Response(200, content=b"[]"))
+    edge = DiscoveryEdge(EDGE, CLIENT, Transport(engine))
+    wire = CommunityWire(edge, lambda owner: auth.vault.load().cloud if owner == MEMBER else None)
+    with pytest.raises(CommunityError, match="^unavailable$"):
+        wire.request(MEMBER, "status", {})
+
+
 def test_quota_normalizes_v3_unlimited_and_rejects_unconfirmed_exceptions() -> None:
     reset = "2026-11-30T00:00:00+00:00"
     assert _quota({"used": 3, "limit": 5, "resetsAt": reset})["limit"] == 5
@@ -60,6 +106,10 @@ def test_quota_normalizes_v3_unlimited_and_rejects_unconfirmed_exceptions() -> N
         {"used": 999_999_999, "limit": None, "unlimited": True},
         {"used": 6, "limit": 5},
         {"used": 1, "limit": True},
+        {"used": 1, "limit": None, "unlimited": "true"},
+        {"used": 1, "limit": 10_001},
+        {"used": 1, "limit": None, "unlimited": True, "remaining": 0},
+        {"used": 1, "limit": 5, "unlimited": True},
     ):
         with pytest.raises(CommunityError):
             _quota({**impossible, "resetsAt": reset})

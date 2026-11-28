@@ -1,11 +1,14 @@
 """Replay synthetic recommendation evidence in the pinned, read-only v3.0.2 source."""
 
 import argparse
+import hashlib
 import json
 import os
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import TypedDict
 
 REFERENCE = "6a4f87afa32cd92d824c54a5af802fdf2d01350b"
 
@@ -145,7 +148,45 @@ RANK = (
 )
 
 
-def legacy_order(rows: tuple[dict[str, object], ...], view: str) -> list[int]:
+class SeededCandidate(TypedDict):
+    key: str
+    artwork: int
+    works: int
+    quality: float
+    reaction_match: float
+    recent_match: float
+    model_share: float
+    followers: int | None
+    followed: bool
+    reacted: int
+    seen: bool
+    own: bool
+
+
+def seeded_rank(seed: int) -> tuple[SeededCandidate, ...]:
+    result: list[SeededCandidate] = []
+    for artwork in range(1, 51):
+        case = hashlib.sha256(f"{seed}:{artwork}".encode()).digest()
+        result.append(
+            {
+                "key": "person-own" if artwork == 1 else f"creator-{artwork:03d}",
+                "artwork": artwork,
+                "works": (1, 4, 15, 20, 39, 50, 51, 85, 120)[case[0] % 9],
+                "quality": (0.0, 1.5, 2.0, 9.0, 15.0)[case[1] % 5],
+                "reaction_match": (0.0, 0.0, 0.25, 2.0, 8.0)[case[2] % 5],
+                "recent_match": (0.0, 0.0, 0.2, 2.5, 9.0)[case[3] % 5],
+                "model_share": (0.0, 0.09, 0.1, 0.25, 0.7)[case[4] % 5],
+                "followers": (None, 0, 20, 499, 999, 1_000, 2_000)[case[5] % 7],
+                "followed": case[6] % 7 == 0,
+                "reacted": (0, 0, 0, 1, 5, 9)[case[7] % 6],
+                "seen": case[8] % 3 == 0,
+                "own": artwork == 1,
+            }
+        )
+    return tuple(result)
+
+
+def legacy_order(rows: Sequence[Mapping[str, object]], view: str) -> list[int]:
     import server
 
     names = {row["key"]: row["artwork"] for row in rows}
@@ -210,6 +251,25 @@ def legacy_order(rows: tuple[dict[str, object], ...], view: str) -> list[int]:
     )
     assert total == len(order)
     return [names[key] for key in order]
+
+
+def compute_seeded(source: Path) -> dict[str, object]:
+    with tempfile.TemporaryDirectory(prefix="discovery-v3-seeded-") as scratch:
+        os.environ["CIVITAI_HISTORY_DATA_DIR"] = scratch
+        os.environ["CAD_DISABLE_TELEMETRY"] = "1"
+        sys.path.insert(0, str(source))
+        cases = []
+        for seed in (104729, 130363, 207073, 314159):
+            rows = seeded_rank(seed)
+            cases.append(
+                {
+                    "seed": seed,
+                    "items": rows,
+                    "forYou": legacy_order(rows, "foryou"),
+                    "emerging": legacy_order(rows, "emerging"),
+                }
+            )
+        return {"revision": REFERENCE, "cases": cases}
 
 
 def compute(source: Path) -> dict[str, object]:
@@ -282,8 +342,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pinned_source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--seeded", action="store_true")
     arguments = parser.parse_args()
+    replay = compute_seeded if arguments.seeded else compute
     arguments.output.write_text(
-        json.dumps(compute(arguments.pinned_source.resolve()), indent=2, sort_keys=True) + "\n",
+        json.dumps(replay(arguments.pinned_source.resolve()), indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )

@@ -79,6 +79,13 @@ def test_import_publishes_legacy_membership_once_and_repairs_missing_destination
         assert duplicate.already_imported and duplicate.memberships == 1
 
     with archive.write() as db:
+        db.execute("DELETE FROM membership")
+    restored_rows = migrate_legacy(source, archive, plan, Event(), lambda: True)
+    assert not restored_rows.already_imported and restored_rows.memberships == 1
+    with archive.connection() as db:
+        assert db.execute("SELECT image_id FROM membership").fetchall()[0][0] == 1
+
+    with archive.write() as db:
         db.execute("DROP TABLE membership")
         db.execute("UPDATE metadata SET reactions=91 WHERE id=1")
     repaired = migrate_legacy(source, archive, plan, Event(), lambda: True)
