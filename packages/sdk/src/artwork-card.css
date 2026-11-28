@@ -472,6 +472,17 @@
   color: #f0dfff;
 }
 
+@media (pointer: coarse) {
+  .artist-footer a {
+    position: relative;
+  }
+  .artist-footer a::before {
+    content: "";
+    position: absolute;
+    inset: -0.35rem 0;
+  }
+}
+
 :is(
     [data-viewed-preference="dim"] .artist-card,
     .artist-card[data-seen-display="dim"]

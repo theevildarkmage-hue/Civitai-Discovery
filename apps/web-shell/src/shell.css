@@ -1203,6 +1203,12 @@ input[type="date"] {
   .gallery-toolbar > :is(button, .gallery-date-pair, .sdk-artwork-appearance) {
     flex-shrink: 0;
   }
+  .gallery-toolbar:has(> .viewed-control) {
+    flex-wrap: wrap;
+  }
+  .gallery-toolbar:has(> .viewed-control) > label {
+    min-inline-size: max-content;
+  }
 }
 
 .daily-gallery .artist-deck {

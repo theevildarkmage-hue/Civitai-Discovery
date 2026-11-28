@@ -19,6 +19,77 @@ from playwright.sync_api import expect, sync_playwright
 from social_fixture import OWNER
 
 
+def test_tablet_seen_toolbar_keeps_labels_and_external_link_targets_usable(tmp_path: Path) -> None:
+    archive = gallery_fixture(tmp_path)
+    manifest = tmp_path / "modules" / "daily-gallery" / "app.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_bytes(Path("modules/daily-gallery/app.json").read_bytes())
+    seen = SeenStore(tmp_path / "views.sqlite")
+
+    def registry(services: LocalServices) -> ModuleRegistry:
+        return ModuleRegistry(
+            tmp_path,
+            services.settings,
+            services.recovery,
+            lambda _: [],
+            ArchiveGallery(archive),
+            seen=seen,
+        )
+
+    with (
+        contextmanager(serve)(
+            tmp_path, fixtures=True, fixture_owner=OWNER, module_factory=registry
+        ) as app,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": 768, "height": 1024},
+            has_touch=True,
+            extra_http_headers=app.headers,
+            color_scheme="light",
+        )
+        page.goto(app.url)
+        page.get_by_role("navigation").get_by_role("button", name="App Manager").click()
+        page.get_by_role("button", name="Enable Daily Gallery").click()
+        page.get_by_role("button", name="Open Daily Gallery").click()
+        time = page.get_by_label("Chicago time")
+        viewed = page.get_by_label("Previously viewed artwork")
+        expect(viewed).to_be_visible()
+        for select in (time, viewed):
+            assert select.evaluate(
+                """el => {
+                    const css = getComputedStyle(el);
+                    const context = document.createElement('canvas').getContext('2d');
+                    context.font = css.font;
+                    const needed = context.measureText(el.selectedOptions[0].label).width +
+                        parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + 12;
+                    return el.getBoundingClientRect().width >= needed;
+                }"""
+            )
+        target = page.get_by_role("link", name="Open on Civitai", exact=False).first
+        expect(target).to_be_visible()
+        assert target.evaluate(
+            """el => {
+                const r = el.getBoundingClientRect();
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                return [-11, 11].every(offset => document.elementFromPoint(x, y + offset) === el);
+            }"""
+        )
+        account = page.get_by_role("button", name="Account menu")
+        account.focus()
+        page.keyboard.press("Enter")
+        expect(account).to_have_attribute("aria-expanded", "true")
+        page.keyboard.press("Escape")
+        expect(account).to_have_attribute("aria-expanded", "false")
+        expect(account).to_be_focused()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        output = Path("artifacts/foundation/gallery-seen")
+        output.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=output / "tablet-toolbar.png")
+        browser.close()
+
+
 def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path) -> None:
     archive = gallery_fixture(tmp_path)
     previous_day = Window.on(DAY - timedelta(days=1), "morning")
