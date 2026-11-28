@@ -8,7 +8,65 @@ import pytest
 from conftest import serve
 from discovery_core.state import CorePreferences, CoreSettingsUpdate, SettingsStore
 from gallery_fixture import gallery_fixture
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Route, expect, sync_playwright
+
+
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024)])
+def test_delayed_settings_read_never_discards_an_allowed_edit(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    with contextmanager(serve)(tmp_path, fixtures=True) as app, sync_playwright() as play:
+        browser = play.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": height},
+            extra_http_headers=app.headers,
+            service_workers="block",
+        )
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(error.message))
+        page.goto(app.url)
+        page.get_by_role("button", name="Account menu").click()
+        held: list[Route] = []
+
+        def wait_for_settings(route: Route) -> None:
+            if route.request.method == "GET":
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/settings", wait_for_settings)
+        with page.expect_request(
+            lambda req: req.url.endswith("/api/settings") and req.method == "GET"
+        ):
+            page.get_by_role("button", name="Settings", exact=True).click()
+        theme = page.get_by_role("combobox", name="Theme", exact=True)
+        port = page.get_by_role("spinbutton", name="Local port")
+        save = page.get_by_role("button", name="Save settings")
+        expect(theme).to_be_disabled(timeout=1000)
+        expect(port).to_be_disabled()
+        expect(page.get_by_role("checkbox", name="Collect automatically")).to_be_disabled()
+        expect(page.get_by_role("combobox", name="Collection interval")).to_be_disabled()
+        expect(
+            page.get_by_role("checkbox", name="Check for application updates automatically")
+        ).to_be_disabled()
+        expect(save).to_be_disabled()
+        expect(page.get_by_text("Loading saved settings…")).to_be_visible()
+        assert len(held) == 1
+        output = Path("artifacts/foundation/settings-recovery/captures")
+        output.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=output / f"loading-{width}.png")
+        held[0].continue_()
+        expect(theme).to_be_enabled()
+        expect(port).to_be_enabled()
+        expect(page.get_by_text("Loading saved settings…")).to_be_hidden()
+        expect(theme).to_have_value("system")
+        theme.select_option("dark")
+        save.click()
+        expect(page.get_by_text("Settings saved.", exact=True)).to_be_visible()
+        assert app.services.settings.read().core.theme == "dark"
+        assert not errors
+        page.screenshot(path=output / f"loaded-save-{width}.png")
+        browser.close()
 
 
 @pytest.mark.parametrize(("width", "height", "scheme"), [(1440, 900, "dark"), (768, 1024, "light")])

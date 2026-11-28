@@ -67,12 +67,16 @@ export function captureFields(prefix = "collection") {
   const time = node("input");
   time.type = "time";
   time.step = "60";
+  let editable = true;
   const spread = button("Use a spread-out time", () => {
     time.value = "";
     spread.disabled = true;
     time.focus();
   });
-  time.addEventListener("input", () => (spread.disabled = !time.value));
+  time.addEventListener(
+    "input",
+    () => (spread.disabled = !editable || !time.value),
+  );
   const control = node("label");
   enabled.id = `${prefix}-enabled`;
   control.className = "capture-opt-in";
@@ -95,6 +99,12 @@ export function captureFields(prefix = "collection") {
   spread.disabled = true;
   return {
     root,
+    setEditable(value: boolean) {
+      editable = value;
+      for (const field of [enabled, interval, coverage, time])
+        field.disabled = !value;
+      spread.disabled = !value || !time.value;
+    },
     apply(values: CaptureValues) {
       enabled.checked = values.enabled;
       interval.value = String(values.hours);
@@ -103,7 +113,7 @@ export function captureFields(prefix = "collection") {
         values.minute === null
           ? ""
           : `${String(Math.floor(values.minute / 60)).padStart(2, "0")}:${String(values.minute % 60).padStart(2, "0")}`;
-      spread.disabled = values.minute === null;
+      spread.disabled = !editable || values.minute === null;
     },
     values(): CaptureValues {
       const coverageValue = coverage.value;

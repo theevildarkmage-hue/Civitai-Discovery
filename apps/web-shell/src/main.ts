@@ -127,6 +127,7 @@ const save = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 const reload = element<HTMLButtonElement>("reload-settings");
 const closeLocalApp = element<HTMLButtonElement>("close-local-app");
 const settingsMessage = element("settings-message");
+const settingsLoading = element("settings-loading");
 closeLocalApp.addEventListener("click", () =>
   confirmAction(form, closeLocalApp, {
     title: "Close Civitai Discovery",
@@ -288,6 +289,27 @@ const levelInputs = [
 ];
 
 let preferenceRevision = -1;
+let settingsBusy = false;
+
+function setSettingsEditable(editable: boolean): void {
+  for (const control of [
+    theme,
+    port,
+    playbackSound,
+    autoUpdates,
+    hideHighVolume,
+    accountFilter,
+    artworkFilter,
+    tagFilter,
+    ...levelInputs,
+  ])
+    control.disabled = !editable;
+  highVolumeLimit.disabled = !editable || !hideHighVolume.checked;
+  capture.setEditable(editable);
+  save.disabled = !editable;
+}
+setSettingsEditable(false);
+
 function applyPreferences(snapshot: Settings): void {
   if (snapshot.revision < preferenceRevision) return;
   preferenceRevision = snapshot.revision;
@@ -302,9 +324,12 @@ function clearPortError(): void {
 port.addEventListener("input", clearPortError);
 
 async function loadSettings(): Promise<void> {
+  if (settingsBusy) return;
+  settingsBusy = true;
+  setSettingsEditable(false);
+  settingsLoading.hidden = false;
+  settingsMessage.textContent = "";
   clearPortError();
-  save.disabled = true;
-  for (const input of levelInputs) input.disabled = true;
   reload.disabled = true;
   try {
     settings = await request<Settings>("/api/settings");
@@ -321,10 +346,8 @@ async function loadSettings(): Promise<void> {
     configureUpdates(managedUpdates);
     hideHighVolume.checked = settings.values.hide_high_volume_creators;
     highVolumeLimit.value = String(settings.values.high_volume_threshold);
-    highVolumeLimit.disabled = !hideHighVolume.checked;
     for (const input of levelInputs) {
       input.checked = settings.values.preview_ratings.includes(input.value);
-      input.disabled = false;
     }
     accountFilter.checked = settings.values.apply_account_filters;
     artworkFilter.checked = settings.values.apply_artwork_filters;
@@ -332,7 +355,6 @@ async function loadSettings(): Promise<void> {
     void contentSummary.load();
     applyPreferences(settings);
     settingsMessage.textContent = "";
-    save.disabled = false;
   } catch (error) {
     settings = undefined;
     settingsMessage.textContent =
@@ -341,18 +363,22 @@ async function loadSettings(): Promise<void> {
         ? error.message
         : "Settings could not be loaded.";
   } finally {
+    settingsLoading.hidden = true;
+    settingsBusy = false;
+    setSettingsEditable(settings !== undefined);
     reload.disabled = false;
   }
 }
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (settings) void saveSettings(settings);
+  if (!settingsBusy && settings) void saveSettings(settings);
 });
 reload.addEventListener("click", () => void loadSettings());
 
 async function saveSettings(snapshot: Settings): Promise<void> {
-  save.disabled = true;
+  settingsBusy = true;
+  setSettingsEditable(false);
   reload.disabled = true;
   clearPortError();
   settingsMessage.textContent = "";
@@ -411,13 +437,14 @@ async function saveSettings(snapshot: Settings): Promise<void> {
     if (port.valueAsNumber === 8765) {
       port.setAttribute("aria-invalid", "true");
       portError.textContent = "Port 8765 is reserved for OAuth.";
-      port.focus();
     } else {
       settingsMessage.textContent =
         error instanceof Error ? error.message : "Settings could not be saved.";
     }
   } finally {
-    save.disabled = false;
+    settingsBusy = false;
+    setSettingsEditable(settings !== undefined);
+    if (port.getAttribute("aria-invalid") === "true") port.focus();
     reload.disabled = false;
   }
 }
