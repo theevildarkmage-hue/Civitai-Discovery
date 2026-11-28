@@ -23,6 +23,14 @@ PRIVACY = {
     "credential token": re.compile(
         r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[\w]{30,}|sb_secret_[\w-]{12,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,})\b"
     ),
+    "literal credential assignment": re.compile(
+        r"(?i)\b(?:client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|"
+        r"password|passwd|service_role(?:_key)?)\b[\x22\x27]?\s*[:=]\s*"
+        r"([\x22\x27])[A-Za-z0-9+/_.-]{24,1024}\1"
+    ),
+    "JWT-shaped credential": re.compile(
+        r"\beyJ[A-Za-z0-9_-]{12,1024}\.eyJ[A-Za-z0-9_-]{12,4096}\.[A-Za-z0-9_-]{24,1024}\b"
+    ),
     "private absolute path": re.compile(
         r"(?i)(?:[a-z]:[\\/]+(?:users|documents and settings)[\\/]+|/(?:home|users)/)[\w.@-]+"
     ),

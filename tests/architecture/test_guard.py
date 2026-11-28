@@ -26,6 +26,16 @@ def test_synthetic_secret() -> None:
     assert examine("example.txt", fake, []) == ["credential token"]
 
 
+def test_literal_credential_findings_use_categories_without_echoing_data() -> None:
+    synthetic = "fixture-secret-" + "q" * 26
+    for key in ("access_token", "client_secret", "password", "service_role_key"):
+        value = f'"{key}": "{synthetic}"'
+        assert examine("sample.txt", value, []) == ["literal credential assignment"]
+    encoded = ".".join("eyJ" + "A" * 26 if i < 2 else "B" * 32 for i in range(3))
+    assert examine("sample.txt", encoded, []) == ["JWT-shaped credential"]
+    assert examine("sample.txt", "client_secret = settings.client_secret", []) == []
+
+
 def test_reviewed_header_rejects_ancillary_chunks_bad_crc_and_trailers() -> None:
     header = (ROOT / "apps/web-shell/src/discovery-header.png").read_bytes()
     assert pixel_only_png(header)
