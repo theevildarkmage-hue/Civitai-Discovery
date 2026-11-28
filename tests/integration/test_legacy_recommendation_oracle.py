@@ -58,3 +58,24 @@ def test_exact_v3_slot_order_with_qualified_model_matches_ties_and_fallback() ->
     assert [row.artwork for row in order_for_you(candidates, emerging=True)] == corpus["emerging"]
     fallback = [replace(row, reaction_match=0, recent_match=0) for row in candidates]
     assert [row.artwork for row in order_for_you(fallback)] == corpus["noMatchesOrder"]
+
+
+@pytest.mark.parametrize("case", ("similar", "familiar", "new", "emerging", "quality"))
+def test_lane_weights_and_quality_match_pinned_v3_edge_corpus(case: str) -> None:
+    # Produced by the pinned v3 server.py day_view_order and balance_posting_volume
+    # with synthetic archive and taste adapters, without starting v3 services.
+    oracle = json.loads(
+        GOLDEN.with_name("legacy-lane-weight-oracle.json").read_text(encoding="utf-8")
+    )
+    assert oracle["revision"] == "6a4f87afa32cd92d824c54a5af802fdf2d01350b"
+    assert {entry["case"] for entry in oracle["cases"]} == {
+        "similar",
+        "familiar",
+        "new",
+        "emerging",
+        "quality",
+    }
+    entry = next(item for item in oracle["cases"] if item["case"] == case)
+    candidates = [Candidate(**item) for item in entry["items"]]
+    result = order_for_you(candidates, emerging=entry["view"] == "emerging")
+    assert [item.key for item in result] == entry["expected"], case

@@ -73,9 +73,9 @@ Local status mirrors the register on this checkpoint. An entry marked Browser re
 | R02 | passed | Built-browser and related local evidence listed. | Independent baseline Followed and New to You mutations. |
 | R03 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |
 | R04 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |
-| R05 | passed | Built-browser and related local evidence listed. | Independent baseline slot and tie mutations. Weights not yet certified. |
-| R06 | passed | Built-browser and related local evidence listed. | Independent baseline spacing and volume mutations. Quality share not yet certified. |
-| R07 | passed | Built-browser and related local evidence listed. | Independent baseline Emerging thresholds and uncertainty exercised. See PA-03. |
+| R05 | passed | Built-browser and related local evidence listed. | Independent baseline slot and tie mutations. Exact v3 lane order and three weight mutations independently checked locally. |
+| R06 | passed | Built-browser and related local evidence listed. | Independent baseline spacing and volume mutations. Exact v3 quality tie and its mutation checked locally. |
+| R07 | passed | Built-browser and related local evidence listed. | Independent baseline Emerging thresholds and uncertainty exercised. The pinned v3 and v4 Emerging lane edge case also matched locally. See PA-03. |
 | R08 | passed | Built-browser and related local evidence listed. | Independent baseline provider evidence checks. Known-tag replacement mutation detected locally. |
 | R09 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |
 | R10 | passed | Built-browser and related local evidence listed. | No separate prior live or independent claim. |

@@ -1,0 +1,223 @@
+{
+  "revision": "6a4f87afa32cd92d824c54a5af802fdf2d01350b",
+  "cases": [
+    {
+      "case": "similar",
+      "view": "foryou",
+      "items": [
+        {
+          "key": "z-priority",
+          "artwork": 1,
+          "works": 1,
+          "reaction_match": 0.3,
+          "recent_match": 0.9,
+          "model_share": 0.1
+        },
+        {
+          "key": "a-alternative",
+          "artwork": 2,
+          "works": 1,
+          "reaction_match": 0.3,
+          "recent_match": 0.4,
+          "model_share": 0.9
+        },
+        {
+          "key": "reaction-high",
+          "artwork": 3,
+          "works": 1,
+          "reaction_match": 1,
+          "recent_match": 0,
+          "followers": null
+        },
+        {
+          "key": "recent-high",
+          "artwork": 4,
+          "works": 1,
+          "reaction_match": 0,
+          "recent_match": 1,
+          "followers": null
+        }
+      ],
+      "expected": [
+        "z-priority",
+        "a-alternative",
+        "reaction-high",
+        "recent-high"
+      ]
+    },
+    {
+      "case": "familiar",
+      "view": "foryou",
+      "items": [
+        {
+          "key": "z-priority",
+          "artwork": 1,
+          "works": 1,
+          "reaction_match": 0.8,
+          "recent_match": 0.2,
+          "followed": true
+        },
+        {
+          "key": "a-alternative",
+          "artwork": 2,
+          "works": 1,
+          "reaction_match": 0.2,
+          "recent_match": 0.8,
+          "followed": true
+        },
+        {
+          "key": "reaction-high",
+          "artwork": 3,
+          "works": 1,
+          "reaction_match": 1,
+          "recent_match": 0,
+          "followers": null
+        },
+        {
+          "key": "recent-high",
+          "artwork": 4,
+          "works": 1,
+          "reaction_match": 0,
+          "recent_match": 1,
+          "followers": null
+        }
+      ],
+      "expected": [
+        "reaction-high",
+        "recent-high",
+        "z-priority",
+        "a-alternative"
+      ]
+    },
+    {
+      "case": "new",
+      "view": "foryou",
+      "items": [
+        {
+          "key": "z-priority",
+          "artwork": 1,
+          "works": 1,
+          "reaction_match": 0.8,
+          "recent_match": 0.2
+        },
+        {
+          "key": "a-alternative",
+          "artwork": 2,
+          "works": 1,
+          "reaction_match": 0.2,
+          "recent_match": 0.8
+        },
+        {
+          "key": "reaction-high",
+          "artwork": 3,
+          "works": 1,
+          "reaction_match": 1,
+          "recent_match": 0,
+          "followers": null
+        },
+        {
+          "key": "recent-high",
+          "artwork": 4,
+          "works": 1,
+          "reaction_match": 0,
+          "recent_match": 1,
+          "followers": null
+        }
+      ],
+      "expected": [
+        "reaction-high",
+        "z-priority",
+        "a-alternative",
+        "recent-high"
+      ]
+    },
+    {
+      "case": "emerging",
+      "view": "emerging",
+      "items": [
+        {
+          "key": "z-priority",
+          "artwork": 1,
+          "works": 1,
+          "reaction_match": 0.8,
+          "recent_match": 0.2,
+          "followers": 999
+        },
+        {
+          "key": "a-alternative",
+          "artwork": 2,
+          "works": 1,
+          "reaction_match": 0.2,
+          "recent_match": 0.8,
+          "followers": 999
+        },
+        {
+          "key": "reaction-high",
+          "artwork": 3,
+          "works": 1,
+          "reaction_match": 1,
+          "recent_match": 0,
+          "followers": 100
+        },
+        {
+          "key": "recent-high",
+          "artwork": 4,
+          "works": 1,
+          "reaction_match": 0,
+          "recent_match": 1,
+          "followers": 100
+        }
+      ],
+      "expected": [
+        "reaction-high",
+        "z-priority",
+        "a-alternative",
+        "recent-high"
+      ]
+    },
+    {
+      "case": "quality",
+      "view": "foryou",
+      "items": [
+        {
+          "key": "z-priority",
+          "artwork": 1,
+          "works": 1,
+          "reaction_match": 0.5,
+          "recent_match": 0.5,
+          "quality": 3
+        },
+        {
+          "key": "a-alternative",
+          "artwork": 2,
+          "works": 1,
+          "reaction_match": 0.5,
+          "recent_match": 0.5,
+          "quality": 0
+        },
+        {
+          "key": "reaction-high",
+          "artwork": 3,
+          "works": 1,
+          "reaction_match": 1,
+          "recent_match": 0,
+          "followers": null
+        },
+        {
+          "key": "recent-high",
+          "artwork": 4,
+          "works": 1,
+          "reaction_match": 0,
+          "recent_match": 1,
+          "followers": null
+        }
+      ],
+      "expected": [
+        "reaction-high",
+        "z-priority",
+        "a-alternative",
+        "recent-high"
+      ]
+    }
+  ]
+}
