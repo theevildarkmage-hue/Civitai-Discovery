@@ -304,12 +304,17 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         method, path = request.method, request.url.path
         if (method, path) in PUBLIC_ROUTES:
             return True
-        if method not in ("GET", "HEAD") or not path.startswith("/assets/"):
+        if method not in ("GET", "HEAD"):
             return False
-        # Grant only the mounted static server, not a new handler sharing its path prefix.
-        for route in app.routes:
-            if route.matches(request.scope)[0] == Match.FULL:
-                return route is asset_mount
+        if path.startswith("/assets/"):
+            # Grant only the mounted static server, not a new handler sharing its path prefix.
+            for route in app.routes:
+                if route.matches(request.scope)[0] == Match.FULL:
+                    return route is asset_mount
+        # Preserve 404 for deliberately disabled documentation endpoints, not for
+        # a handler that someone later adds at one of those names.
+        if path in ("/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"):
+            return not any(route.matches(request.scope)[0] != Match.NONE for route in app.routes)
         return False
 
     @app.middleware("http")

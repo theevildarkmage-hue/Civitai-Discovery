@@ -40,6 +40,11 @@ def test_routes_require_identity_unless_explicitly_public(tmp_path: Path) -> Non
         reached.add("new method")
         return {"private": True}
 
+    @app.get("/openapi.json")
+    def unclassified_at_disabled_documentation_path() -> dict[str, bool]:
+        reached.add("docs path")
+        return {"private": True}
+
     @app.get("/assets/private")
     def unclassified_under_mount() -> dict[str, bool]:
         reached.add("asset prefix")
