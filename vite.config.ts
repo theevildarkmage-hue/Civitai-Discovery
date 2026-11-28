@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+﻿import { defineConfig } from "vite";
 
 export default defineConfig({
   root: "apps/web-shell",
@@ -6,5 +6,6 @@ export default defineConfig({
     outDir: "../core-server/src/discovery_core/web",
     emptyOutDir: true,
     sourcemap: false,
+    manifest: "release-manifest.json",
   },
 });

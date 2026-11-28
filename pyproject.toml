@@ -24,16 +24,15 @@ windows-tray = ["pillow==13.0.0; sys_platform == 'win32'", "pystray==0.19.5; sys
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
-[tool.hatch.build.targets.wheel]
-packages = ["apps/core-server/src/discovery_core"]
-artifacts = ["apps/core-server/src/discovery_core/web"]
+[tool.hatch.build.hooks.custom]
 
-[tool.hatch.build.targets.wheel.force-include]
-"docs/third-party/civitai-artist-discovery-MIT.txt" = "discovery_core/licenses/civitai-artist-discovery-MIT.txt"
+[tool.hatch.build.targets.wheel]
+only-include = ["apps/core-server/src/discovery_core/__init__.py"]
+sources = ["apps/core-server/src"]
+dev-mode-dirs = ["apps/core-server/src"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/apps/core-server/src", "/pyproject.toml", "/README.md", "/LICENSE", "/docs/third-party", "/THIRD_PARTY_NOTICES.md"]
-artifacts = ["apps/core-server/src/discovery_core/web"]
+only-include = ["pyproject.toml"]
 
 [dependency-groups]
 dev = [

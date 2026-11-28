@@ -1,5 +1,14 @@
 # Running the Foundation verification gate
 
+Source distribution checks build a wheel and sdist from an isolated directory
+with synthetic unapproved files. The distribution hook uses
+`package-source.txt` for the reviewed core source files and the build-generated
+Vite release manifest for browser assets. It never traverses package directories
+to discover output. Update the tracked inventory when adding or removing a core
+source file. Run `npm ci --ignore-scripts` and `npm run build` before
+`uv build --no-sources`. Editable development installs may precede the browser
+build. No test publishes the archives.
+
 Run `uv run --locked python scripts/verify.py` from the repository root. This runs the privacy and architecture guard, parity validation, formatting, type checks, the production browser build and the complete pytest suite. It does not use a production account or hosted Supabase. After a local run, compare the capture set with `uv run --locked python scripts/verify.py --visual` when the approved, untracked reference images are available. This runs the same byte-for-byte comparison in a separately bounded 30-second stage with its own receipt and never replaces the baseline.
 
 Every command runs with a wall-clock deadline. The acceptance suite gets 25 minutes in total, including collection and teardown, and each test gets three minutes including its setup and teardown. The gate names the current case and prints a heartbeat every 15 seconds. On Windows a Job Object owns the stage and its descendants. On Linux a dedicated subreaper also owns detached descendants such as browser processes that leave the stage's group. It reaps children under a separate cleanup deadline. Other POSIX hosts use the stage's process group. Normal exit, failure, timeout and interruption close only the owned tree. Interactive development servers and browsers started outside it are left alone. [Microsoft's Job Object documentation](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects). [Linux process subreaping](https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html).

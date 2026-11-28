@@ -25,7 +25,7 @@ Use separate evidence scopes: source inspection, local integration, built browse
 
 | Findings | Acceptance | Intake state |
 |---|---|---|
-| PV-05 | Isolated source-only reproducible build excludes planted untracked or ignored runtime state. Inspect exact wheel and sdist entries and notices. | Open |
+| PV-05 | Isolated source-only reproducible build excludes planted untracked or ignored runtime state. Inspect exact wheel and sdist entries and notices. | Independent isolated replay found all three planted files in both baseline archives. The reviewed Python inventory and generated Vite manifest now determine the archive contents. The same build excluded five canaries, including unlisted Python and plausible hashed JavaScript, and verified exact payloads and inherited notices. Editable installation still worked. Two repository packaging regressions passed locally. Final gate pending. |
 | AR-03, SP-05 | Fifteen-permission manifest installs and enables with exact grant. Reject a subset or superset. | Open |
 | AR-02, SP-01 | Reserve privileged official provenance. Equivalent allowed manifests work under different IDs and untrusted lookalikes cannot acquire core authority. | Open |
 | DP-03, SH-04 | Corrupt auxiliary stores and boot receipts enter explicit safe recovery. Retain source bytes. Corrupt archive remains restorable with authorization. | Open |
