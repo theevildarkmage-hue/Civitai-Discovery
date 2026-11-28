@@ -322,7 +322,7 @@ class Recovery:
             return BootReceipt.model_validate_json(data)
         except FileNotFoundError:
             return BootReceipt()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             # Preserve the original receipt for recovery. A restart must recheck it.
             self.damaged = True
             return BootReceipt(safe_mode=True)
