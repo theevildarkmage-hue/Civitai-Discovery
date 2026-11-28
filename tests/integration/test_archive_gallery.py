@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
+from discovery_core.archive import UPSERT, Artwork
 from discovery_core.archive_gallery import (
     ArchiveGallery,
     GalleryNavigation,
@@ -98,6 +99,22 @@ def test_popular_page_keeps_viewed_top_creator_after_all_unseen_creators(tmp_pat
     assert all(row["creator"] != "NewestTie" for row in first + last[:-1])
     assert last[-1]["creator"] == "NewestTie"
     assert observed == [DAY, DAY]
+
+
+def test_archived_model_metadata_is_available_past_one_local_batch(tmp_path: Path) -> None:
+    archive = gallery_fixture(tmp_path)
+    model_ids = list(range(1000, 1110))
+    with archive.write() as db:
+        db.executemany(
+            UPSERT,
+            (
+                Artwork(ident, ident, "Fixture", model_versions=(ident + 1,)).columns("fixture", 1)
+                for ident in model_ids
+            ),
+        )
+    assert ArchiveGallery(archive).cover_models(tuple(model_ids)) == {
+        ident: (ident + 1,) for ident in model_ids
+    }
 
 
 def test_carousel_is_scoped_to_current_creator_window_and_policy(tmp_path: Path) -> None:

@@ -229,6 +229,19 @@ def art(ident: int, offset: int, rating: int | None = 1, *, available: bool = Tr
     )
 
 
+def test_chicago_midnight_and_noon_use_literal_transition_instants() -> None:
+    for chicago_day, opening, noon, end_of_day in (
+        ("2024-11-03", "2024-11-03T05:00:00", "2024-11-03T18:00:00", "2024-11-04T06:00:00"),
+        ("2025-03-09", "2025-03-09T06:00:00", "2025-03-09T17:00:00", "2025-03-10T05:00:00"),
+    ):
+        day = date.fromisoformat(chicago_day)
+        morning, evening = Window.on(day, "morning"), Window.on(day, "evening")
+        assert (morning.start_ms, morning.end_ms, evening.start_ms, evening.end_ms) == tuple(
+            int(datetime.fromisoformat(stamp + "+00:00").timestamp() * 1000)
+            for stamp in (opening, noon, noon, end_of_day)
+        )
+
+
 def test_chicago_days_keep_dst_and_never_collect_open_windows() -> None:
     spring = Window.on(date(2026, 3, 8), "morning")
     fall = Window.on(date(2026, 11, 1), "morning")

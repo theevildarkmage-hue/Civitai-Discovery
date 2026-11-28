@@ -331,6 +331,30 @@ def test_legacy_tag_migration_does_not_extend_old_evidence(tmp_path: Path) -> No
         assert not evidence.allows(31, 130, "Safe")
 
 
+def test_legacy_tag_migration_preserves_more_than_one_small_batch(tmp_path: Path) -> None:
+    import time
+
+    gateway = SocialGateway(credentials)
+    mirror = ContentMirror(tmp_path, gateway)
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    assert mirror.rules is not None
+    observed = int(time.time()) - 5
+    fixture = {
+        "owner": OWNER,
+        "rules": mirror.rules.generation,
+        "entries": {
+            str(item): {"ids": [], "names": [], "observed": observed} for item in range(101, 231)
+        },
+    }
+    data = json.dumps(fixture)
+    mirror.legacy_tags_path.write_text(data, encoding="utf-8")
+    reopened = ContentMirror(tmp_path, gateway)
+    audience, _ = reopened.audience(OWNER, Switches(), 2)
+    assert all(audience.allows(item, 130, "Safe") for item in range(101, 231))
+    assert not audience.allows(231, 130, "Safe")
+    assert reopened.legacy_tags_path.read_text(encoding="utf-8") == data
+
+
 def test_tag_campaign_revalidates_before_accepting_wire_results(
     tmp_path: Path,
 ) -> None:

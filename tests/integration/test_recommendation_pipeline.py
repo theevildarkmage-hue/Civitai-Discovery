@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -8,6 +9,7 @@ import pytest
 from discovery_core.archive import UPSERT, Archive, Artwork, Window
 from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow
 from discovery_core.follower_counts import CREATOR_TTL, RETRY_TTL, FollowerCounts, follower_count
+from discovery_core.gallery_taste import Candidate, order_for_you
 from discovery_core.recommendation_tags import RecommendationTags
 from discovery_core.recommendations import (
     PAGE_TTL,
@@ -17,6 +19,7 @@ from discovery_core.recommendations import (
     Recommendations,
     Scope,
     model_versions,
+    prepare_candidates,
     tag_names,
 )
 from discovery_core.social_gateway import SocialError, SocialGateway
@@ -270,3 +273,74 @@ def test_recommendation_uses_only_fresh_count_but_retains_stale_observation(tmp_
     now[0] += 1
     assert context.cover_features((cover,), counts)[1] == {3: 0}
     assert len(requests) == 2
+
+
+def test_quick_preview_does_not_use_a_stale_count_for_placement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = ArchiveGallery(archive_with_recommendations(tmp_path))
+    now = 86_500
+    store = FollowerCounts(tmp_path / "followers.sqlite", lambda: now)
+    cover = next(
+        row for row in archive.covers(GalleryWindow(DAY, "all"), ("PG",)) if row.artwork == 3
+    )
+    assert cover.author is not None
+    store.record(OWNER, [(cover.author, cover.creator, 1)], 100)
+    observed: list[Candidate] = []
+
+    def present(candidates: Sequence[Candidate], *, emerging: bool = False) -> list[Candidate]:
+        observed.extend(candidates)
+        return order_for_you(candidates, emerging=emerging)
+
+    def forbid(_request: httpx.Request) -> httpx.Response:
+        pytest.fail("A quick archive preview must not call the provider.")
+
+    monkeypatch.setattr("discovery_core.recommendations.order_for_you", present)
+    service = Recommendations(
+        archive, SocialGateway(credentials, httpx.MockTransport(forbid)), store
+    )
+    snap = SocialSnapshot(
+        owner=OWNER,
+        generation="a" * 32,
+        completed=0,
+        followed=frozenset(),
+        reacted=frozenset(),
+        names=frozenset(),
+        works=0,
+    )
+    scope = Scope(
+        "daily-gallery", "approved", OWNER, snap.generation, GalleryWindow(DAY, "all"), ("PG",)
+    )
+    service.prepare_preview(scope, snap, None, frozenset())
+    assert next(row for row in observed if row.artwork == 3).followers is None
+    assert not service.status(scope, "emerging")["provisional"]
+    assert service.status(scope, "for-you")["provisional"] is True
+
+
+def test_personal_ranking_uses_self_alias_only_when_creator_id_is_absent(tmp_path: Path) -> None:
+    gallery = ArchiveGallery(archive_with_recommendations(tmp_path))
+    base = next(
+        row for row in gallery.covers(GalleryWindow(DAY, "all"), ("PG",)) if row.artwork == 3
+    )
+    snapshot = SocialSnapshot(
+        owner=OWNER,
+        generation="a" * 32,
+        completed=0,
+        followed=frozenset(),
+        reacted=frozenset(),
+        names=frozenset(),
+        works=0,
+    )
+    scope = Scope(
+        "daily-gallery", "approved", OWNER, snapshot.generation, GalleryWindow(DAY, "all"), ("PG",)
+    )
+    gateway = SocialGateway(credentials, httpx.MockTransport(recommendation_provider))
+    context = Context(gateway, OWNER, Event(), lambda: True)
+    store = FollowerCounts(tmp_path / "followers.sqlite")
+    owner_alias = base.key.upper()
+    for author, own in ((None, True), (OWNER, True), (OWNER + 2, False)):
+        sample = replace(base, author=author)
+        results, _ = prepare_candidates(
+            (sample,), gallery, context, store, scope, snapshot, owner_alias, frozenset()
+        )
+        assert len(results) == 1 and results[0].own is own

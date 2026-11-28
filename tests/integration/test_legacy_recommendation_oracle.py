@@ -60,7 +60,9 @@ def test_exact_v3_slot_order_with_qualified_model_matches_ties_and_fallback() ->
     assert [row.artwork for row in order_for_you(fallback)] == corpus["noMatchesOrder"]
 
 
-@pytest.mark.parametrize("case", ("similar", "familiar", "new", "emerging", "quality"))
+@pytest.mark.parametrize(
+    "case", ("similar", "familiar", "new", "emerging", "quality", "fallback", "volume-cap")
+)
 def test_lane_weights_and_quality_match_pinned_v3_edge_corpus(case: str) -> None:
     # Produced by the pinned v3 server.py day_view_order and balance_posting_volume
     # with synthetic archive and taste adapters, without starting v3 services.
@@ -74,6 +76,8 @@ def test_lane_weights_and_quality_match_pinned_v3_edge_corpus(case: str) -> None
         "new",
         "emerging",
         "quality",
+        "fallback",
+        "volume-cap",
     }
     entry = next(item for item in oracle["cases"] if item["case"] == case)
     candidates = [Candidate(**item) for item in entry["items"]]

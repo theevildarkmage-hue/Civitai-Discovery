@@ -25,10 +25,16 @@ def test_paging_receipt_keeps_exact_order_and_fails_closed_on_scope_change() -> 
         "popular",
     )
     candidates = [{"id": n, "creator": f"Synthetic {n}"} for n in range(40, 0, -1)]
-    token = paging.begin(scope, [*candidates, *candidates], {"counts": {"artists": 40}})
+    impostor = {"id": 28, "creator": "Late replacement"}
+    token = paging.begin(
+        scope, [*candidates, impostor, *candidates[:12]], {"counts": {"artists": 40}}
+    )
     page, meta, more = paging.page(token, scope, 12)
     assert [card["id"] for card in page] == list(range(28, 16, -1))
     assert meta == {"counts": {"artists": 40}} and more
+    assert page[0] == {"id": 28, "creator": "Synthetic 28"}
+    last, _, further = paging.page(token, scope, 36)
+    assert [card["id"] for card in last] == [4, 3, 2, 1] and not further
     for change in (
         replace(scope, owner=4),
         replace(scope, approval="changed"),
