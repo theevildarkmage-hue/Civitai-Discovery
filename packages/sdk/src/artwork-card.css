@@ -470,17 +470,13 @@
 }
 .artist-footer a {
   color: #f0dfff;
+  position: relative;
 }
 
-@media (pointer: coarse) {
-  .artist-footer a {
-    position: relative;
-  }
-  .artist-footer a::before {
-    content: "";
-    position: absolute;
-    inset: -0.35rem 0;
-  }
+.artist-footer a::before {
+  content: "";
+  position: absolute;
+  inset: -0.35rem 0;
 }
 
 :is(

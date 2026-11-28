@@ -98,7 +98,7 @@ def test_first_civitai_login_stays_pending_then_resumes_enrollment(
             page.clock.fast_forward(36_001)
         assert retry.value.json()["blocked"] == "enrollment-pending"
         expect(page.get_by_text("We’ll retry automatically.", exact=False)).to_be_visible()
-        page.wait_for_function("() => window.enrollmentRetryScheduled")
+        page.wait_for_function("() => window.enrollmentRetryScheduled", timeout=5_000)
         assert fake.edge_operations.count("identityChallenge") == retry_count + 1
         assert not fake.enrolled
         fake.clock += 66

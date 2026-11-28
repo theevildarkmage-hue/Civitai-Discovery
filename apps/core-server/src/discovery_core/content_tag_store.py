@@ -2,6 +2,8 @@
 
 import os
 import sqlite3
+import stat
+import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -15,6 +17,11 @@ CAPACITY = 120_000
 PAGE_LIMIT = 32_768
 MAX_BYTES = PAGE_LIMIT * 4096
 ENTRY_LIMIT = 384 * 1024
+TAG_SCHEMA = (
+    "CREATE TABLE tags(owner INTEGER NOT NULL, scope TEXT NOT NULL, "
+    "id INTEGER NOT NULL, observed INTEGER NOT NULL, payload TEXT NOT NULL, "
+    "PRIMARY KEY(owner,scope,id)) STRICT"
+)
 
 
 class TagEntry(BaseModel):
@@ -27,6 +34,59 @@ class TagEntry(BaseModel):
 class ContentTagStore:
     def __init__(self, path: Path) -> None:
         self.path = path
+
+    @staticmethod
+    def corrupt(error: Exception) -> bool:
+        if isinstance(error, sqlite3.Error):
+            return getattr(error, "sqlite_errorcode", 0) & 0xFF in (
+                sqlite3.SQLITE_CORRUPT,
+                sqlite3.SQLITE_NOTADB,
+            )
+        return isinstance(error, ContentShape) and str(error) == "invalid-tag-store"
+
+    def prepare(self, *, known_corrupt: bool = False) -> bool:
+        candidates = tuple(
+            self.path.with_name(self.path.name + suffix)
+            for suffix in ("", "-wal", "-shm", "-journal")
+        )
+        if not known_corrupt and not self.path.exists() and not self.path.is_symlink():
+            if not any(path.exists() or path.is_symlink() for path in candidates[1:]):
+                return False
+            known_corrupt = True
+        if not known_corrupt and self.path.is_file() and self.path.stat().st_size == 0:
+            known_corrupt = True
+        if not known_corrupt:
+            try:
+                with self._open(write=True) as db:
+                    db.execute("SELECT owner,scope,id,observed,payload FROM tags LIMIT 0")
+                return False
+            except (ContentShape, sqlite3.Error) as error:
+                if not self.corrupt(error):
+                    raise
+        paths = []
+        for path in candidates:
+            try:
+                mode = path.lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(mode) or path.is_symlink() or path.is_junction():
+                raise ContentShape("invalid-tag-store")
+            paths.append(path)
+        if paths:
+            retained = Path(tempfile.mkdtemp(prefix="retained-content-tags-", dir=self.path.parent))
+            moved: list[Path] = []
+            try:
+                for path in paths:
+                    os.replace(path, retained / path.name)
+                    moved.append(path)
+            except OSError:
+                for path in reversed(moved):
+                    os.replace(retained / path.name, path)
+                retained.rmdir()
+                raise
+        with self._open(write=True):
+            pass
+        return True
 
     @contextmanager
     def _open(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -60,15 +120,15 @@ class ContentTagStore:
                 if (application, version) == (0, 0) and db.execute(
                     "SELECT 1 FROM sqlite_master LIMIT 1"
                 ).fetchone() is None:
-                    db.execute(
-                        "CREATE TABLE tags(owner INTEGER NOT NULL, scope TEXT NOT NULL, "
-                        "id INTEGER NOT NULL, observed INTEGER NOT NULL, payload TEXT NOT NULL, "
-                        "PRIMARY KEY(owner,scope,id)) STRICT"
-                    )
+                    db.execute(TAG_SCHEMA)
                     db.execute(f"PRAGMA application_id={APPLICATION}")
                     db.execute("PRAGMA user_version=1")
                     application, version = APPLICATION, 1
             if (application, version) != (APPLICATION, 1):
+                raise ContentShape("invalid-tag-store")
+            if db.execute(
+                "SELECT sql FROM sqlite_schema WHERE name='tags' AND type='table'"
+            ).fetchone() != (TAG_SCHEMA,):
                 raise ContentShape("invalid-tag-store")
             yield db
 

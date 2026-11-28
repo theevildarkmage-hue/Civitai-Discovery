@@ -50,3 +50,5 @@ class VaultRecord(IdentityRecord):
     civitai: CivitaiGrant | None = Field(default=None, repr=False)
     cloud: CloudGrant | None = Field(default=None, repr=False)
     browser_sessions: dict[str, int] = Field(default_factory=dict, repr=False)
+    withdrawal_digest: str | None = Field(default=None, repr=False)
+    withdrawal_expires_at: int = Field(default=0, ge=0)

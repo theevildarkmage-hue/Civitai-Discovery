@@ -24,7 +24,9 @@ FLOW_TTL = 300
 FLOW_CAPACITY = 16
 FLOW_STARTS_PER_WINDOW = 4
 FLOW_START_WINDOW = 12
+KNOWN_FLOW_CAPACITY = 2
 SESSION_TTL = 8 * 3600
+WITHDRAWAL_TTL = 30 * 24 * 3600
 CIVITAI_POSITIVE_TTL = 60
 CLOUD_POSITIVE_TTL = 900
 CLOUD_BACKOFF = (30, 60, 120, 300, 900)
@@ -41,6 +43,7 @@ class PendingFlow:
     required_owner: int | None = field(default=None, repr=False)
     pending_browser: str | None = field(default=None, repr=False)
     enrollment_denied: bool = False
+    reserved: bool = False
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,12 @@ class SessionState:
     recovery_session: bool = False
 
 
+@dataclass(frozen=True)
+class Withdrawal:
+    outcome: Literal["withdrawn", "pending-canceled", "no-matching-session"]
+    grants: tuple[CivitaiGrant | None, CloudGrant | None] = field(default=(None, None), repr=False)
+
+
 class Identity:
     def __init__(
         self,
@@ -91,6 +100,7 @@ class Identity:
         self.flows: dict[str, PendingFlow] = {}
         self.pending: dict[str, PendingEnrollment] = {}
         self.flow_starts: deque[float] = deque()
+        self.known_flow_starts: deque[float] = deque()
         self.memory_update: VaultRecord | None = None
         self.civitai_until = 0
         self.civitai_retry = 0
@@ -98,18 +108,26 @@ class Identity:
         self.cloud_retry = 0
         self.cloud_failures = 0
         self.on_provider_verified: Callable[[], None] = lambda: None
+        self.collection_epoch = object()
 
     def begin(self, pending_session: str | None = None) -> tuple[str, str]:
         with self.lock:
             now = int(self.clock())
             self.flows = {key: flow for key, flow in self.flows.items() if flow.expires_at > now}
             instant = self.clock()
-            while self.flow_starts and self.flow_starts[0] <= instant - FLOW_START_WINDOW:
-                self.flow_starts.popleft()
-            if len(self.flows) >= FLOW_CAPACITY or len(self.flow_starts) >= FLOW_STARTS_PER_WINDOW:
-                raise IdentityUnavailable("Please wait before trying sign-in again.")
-            self.flow_starts.append(instant)
             pending = self._pending_for(pending_session, now)
+            known = pending is not None
+            if not known and pending_session and RANDOM_ID.fullmatch(pending_session):
+                known = self._load().browser_sessions.get(digest(pending_session), 0) > now
+            starts = self.known_flow_starts if known else self.flow_starts
+            capacity = KNOWN_FLOW_CAPACITY if known else FLOW_CAPACITY
+            rate = KNOWN_FLOW_CAPACITY if known else FLOW_STARTS_PER_WINDOW
+            while starts and starts[0] <= instant - FLOW_START_WINDOW:
+                starts.popleft()
+            in_progress = sum(flow.reserved == known for flow in self.flows.values())
+            if in_progress >= capacity or len(starts) >= rate:
+                raise IdentityUnavailable("Please wait before trying sign-in again.")
+            starts.append(instant)
             challenge = (
                 pending.ready
                 if pending and pending.ready and pending.ready.expires_at > now
@@ -140,6 +158,7 @@ class Identity:
                 pending.owner if pending else None,
                 pending.browser if pending else None,
                 enrollment_denied,
+                known,
             )
             self.flows[flow.browser] = flow
             return self.provider.authorization_url(
@@ -149,7 +168,13 @@ class Identity:
             ), flow.browser
 
     def complete(
-        self, browser: str | None, state: str, code: str | None, *, canceled: bool = False
+        self,
+        browser: str | None,
+        state: str,
+        code: str | None,
+        *,
+        canceled: bool = False,
+        withdrawal: str | None = None,
     ) -> str:
         with self.lock:
             if (
@@ -202,12 +227,27 @@ class Identity:
                         denied = True
                     else:
                         new_cloud = cloud
-                        self._accept(member, username, grant, cloud, digest(session), now)
+                        self._accept(
+                            member,
+                            username,
+                            grant,
+                            cloud,
+                            digest(session),
+                            now,
+                            withdrawal=withdrawal,
+                        )
                         accepted = True
                         return session
                 if not denied and prior.cloud is not None and prior.owner_id == member:
                     self._accept(
-                        member, username, grant, prior.cloud, digest(session), now, online=False
+                        member,
+                        username,
+                        grant,
+                        prior.cloud,
+                        digest(session),
+                        now,
+                        online=False,
+                        withdrawal=withdrawal,
                     )
                     accepted = True
                     return session
@@ -251,6 +291,7 @@ class Identity:
         now: int,
         *,
         online: bool = True,
+        withdrawal: str | None = None,
     ) -> None:
         self._save(
             VaultRecord(
@@ -259,9 +300,12 @@ class Identity:
                 civitai=grant,
                 cloud=cloud,
                 browser_sessions={session: now + SESSION_TTL},
+                withdrawal_digest=digest(withdrawal) if withdrawal is not None else None,
+                withdrawal_expires_at=now + WITHDRAWAL_TTL if withdrawal is not None else 0,
             )
         )
         self.pending.clear()
+        self.collection_epoch = object()
         self.civitai_until = min(now + CIVITAI_POSITIVE_TTL, grant.expires_at)
         self.cloud_until = min(now + CLOUD_POSITIVE_TTL, cloud.expires_at) if online else 0
         self.civitai_retry = 0
@@ -418,11 +462,14 @@ class Identity:
         self.cloud_retry = self.cloud_failures = 0
         return True
 
-    def logout(self, raw_session: str | None) -> tuple[CivitaiGrant | None, CloudGrant | None]:
-        if raw_session is None or RANDOM_ID.fullmatch(raw_session) is None:
-            return None, None
+    def logout(self, raw_session: str | None, withdrawal: str | None = None) -> Withdrawal:
+        session = digest(raw_session) if raw_session and RANDOM_ID.fullmatch(raw_session) else None
+        proof = digest(withdrawal) if withdrawal and RANDOM_ID.fullmatch(withdrawal) else None
+        if session is None and proof is None:
+            return Withdrawal("no-matching-session")
         with self.lock:
-            pending = self._pending_for(raw_session, int(self.clock()))
+            now = int(self.clock())
+            pending = self._pending_for(raw_session, now)
             if pending is not None:
                 del self.pending[pending.browser]
                 self.flows = {
@@ -430,18 +477,23 @@ class Identity:
                     for key, flow in self.flows.items()
                     if flow.pending_browser != pending.browser
                 }
-                return None, None
+                return Withdrawal("pending-canceled")
             record = self._load()
-            # The current binding can withdraw its grant after expiry. Expiry still
-            # forbids authentication, and replacement removes the previous binding.
-            if digest(raw_session) not in record.browser_sessions:
-                return None, None
+            verified_withdrawal = (
+                proof is not None
+                and record.withdrawal_digest is not None
+                and record.withdrawal_expires_at > now
+                and secrets.compare_digest(proof, record.withdrawal_digest)
+            )
+            if session not in record.browser_sessions and not verified_withdrawal:
+                return Withdrawal("no-matching-session")
             self._save(VaultRecord(owner_id=record.owner_id))
+            self.collection_epoch = object()
             self.flows.clear()
             self.pending.clear()
             self.civitai_until = self.civitai_retry = 0
             self.cloud_until = self.cloud_retry = self.cloud_failures = 0
-            return record.civitai, record.cloud
+            return Withdrawal("withdrawn", (record.civitai, record.cloud))
 
     def collection_credential(self, *, require_social: bool = False) -> tuple[int, str] | None:
         """Trusted collection can run after the browser closes, until sign-out or denial."""
@@ -530,6 +582,7 @@ class Identity:
             self.provider.revoke(civitai)
 
     def _clear_browser(self) -> None:
+        self.collection_epoch = object()
         try:
             record = self._load()
             self._save(VaultRecord(owner_id=record.owner_id))
@@ -537,6 +590,7 @@ class Identity:
             return
 
     def _clear_provider(self) -> None:
+        self.collection_epoch = object()
         try:
             record = self._load()
             self._save(

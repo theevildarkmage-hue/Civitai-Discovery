@@ -1211,7 +1211,12 @@ class ModuleRegistry:
             return service.status(scope, view)
 
     def prepare_gallery(
-        self, app: str, window: GalleryWindow, view: PlanView, viewer: SessionState
+        self,
+        app: str,
+        window: GalleryWindow,
+        view: PlanView,
+        viewer: SessionState,
+        fresh: Callable[[], SessionState] | None = None,
     ) -> None:
         with self.lock:
             service, social, snap, scope = self._ranking_context(
@@ -1220,6 +1225,10 @@ class ModuleRegistry:
             owner = scope.owner
 
             def allowed() -> bool:
+                if fresh is not None:
+                    current = fresh()
+                    if not current.authenticated or current.owner_id != owner:
+                        return False
                 with self.lock:
                     try:
                         return (

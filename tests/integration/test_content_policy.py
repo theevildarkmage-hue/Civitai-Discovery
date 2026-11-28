@@ -1,12 +1,15 @@
 import json
 import os
 import stat
+from contextlib import contextmanager
 from datetime import date
+from itertools import product
 from pathlib import Path
 from threading import Event
 
 import httpx
 import pytest
+from conftest import serve
 from discovery_core.archive import UPSERT, Archive, Artwork, Window
 from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow
 from discovery_core.content_mirror import ContentMirror, TagCache
@@ -19,6 +22,8 @@ from discovery_core.content_policy import (
     normalize_controls,
 )
 from discovery_core.content_tag_store import TagEntry
+from discovery_core.main import LocalServices
+from discovery_core.modules import ModuleRegistry
 from discovery_core.social_gateway import SocialGateway
 from social_fixture import OWNER, credentials, envelope
 
@@ -40,6 +45,99 @@ PAYLOAD = {
         {"id": 89, "name": "Rating Gate", "nsfwLevel": 16, "hidden": False},
     ],
 }
+
+
+def test_http_filter_switches_independently_control_actual_gallery_projection(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "modules/daily-gallery/app.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_bytes(Path("modules/daily-gallery/app.json").read_bytes())
+    archive = Archive(tmp_path / "archive.sqlite")
+    day = date(2026, 1, 2)
+    window = Window.on(day, "morning")
+    creators = {21: 130, 30: 111, 31: 131, 35: 132, 36: 133}
+    with archive.write() as db:
+        db.executemany(
+            UPSERT,
+            (
+                Artwork(
+                    ident,
+                    window.start_ms + ident,
+                    f"Fixture {ident}",
+                    creator_id=creator,
+                    rating=1,
+                    media_type="image",
+                    availability="available",
+                ).columns("fixture", 1)
+                for ident, creator in creators.items()
+            ),
+        )
+    mirror = ContentMirror(tmp_path, SocialGateway(credentials))
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    assert mirror.rules is not None
+    mirror.accept_tags(
+        OWNER,
+        mirror.rules.generation,
+        {
+            21: ArtworkTags(),
+            30: ArtworkTags(),
+            31: ArtworkTags(frozenset({88})),
+            35: ArtworkTags(),
+        },
+    )
+
+    def registry(services: LocalServices) -> ModuleRegistry:
+        return ModuleRegistry(
+            tmp_path,
+            services.settings,
+            services.recovery,
+            lambda _: [],
+            ArchiveGallery(archive),
+            content=mirror,
+        )
+
+    with (
+        contextmanager(serve)(
+            tmp_path, fixtures=True, fixture_owner=OWNER, module_factory=registry, content=mirror
+        ) as app,
+        httpx.Client(
+            base_url=app.url, headers={**app.headers, "Origin": app.url}, trust_env=False
+        ) as api,
+    ):
+        catalog = api.get("/api/apps").json()
+        choices = next(row for row in catalog["optional"] if row["id"] == "daily-gallery")
+        assert api.put(
+            "/api/apps",
+            json={"op": "enable", "app": "daily-gallery", "permissions": choices["permissions"]},
+        ).is_success
+        for accounts, artwork, tags in product((False, True), repeat=3):
+            summary = api.get("/api/settings").json()
+            values = summary["values"]
+            values.update(
+                apply_account_filters=accounts,
+                apply_artwork_filters=artwork,
+                apply_tag_filters=tags,
+            )
+            assert api.put(
+                "/api/settings", json={"revision": summary["revision"], "values": values}
+            ).is_success
+            assert api.get("/api/content-controls").json()["switches"] == {
+                "accounts": accounts,
+                "artwork": artwork,
+                "tags": tags,
+            }
+            response = api.get(
+                "/api/app-gallery", params={"app_id": "daily-gallery", "day": day.isoformat()}
+            )
+            assert response.is_success
+            expected = (
+                {35}
+                | (set() if accounts else {30})
+                | (set() if artwork else {21})
+                | (set() if tags else {31, 36})
+            )
+            assert {card["id"] for card in response.json()["cards"]} == expected
 
 
 def test_switches_keep_unknown_and_higher_rating_exclusions() -> None:
@@ -302,6 +400,69 @@ def test_one_tag_request_finishes_large_window_without_eviction_or_repeat(
     assert (
         not ContentMirror(tmp_path, wire).audience(OWNER, Switches(), 2)[0].allows(100, 130, "Safe")
     )
+
+
+@pytest.mark.parametrize("damage_while_running", [False, True])
+def test_damaged_tag_evidence_is_quarantined_and_rebuilt_without_opening_unknown_rows(
+    tmp_path: Path,
+    damage_while_running: bool,
+) -> None:
+    requests: list[int] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        values = json.loads(request.url.params["input"])
+        requests.extend(entry["json"]["id"] for entry in values.values())
+        return httpx.Response(200, json=[{"result": {"data": {"json": []}}} for _ in values])
+
+    wire = SocialGateway(credentials, httpx.MockTransport(provider))
+    mirror = ContentMirror(tmp_path, wire)
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    damaged = b"synthetic non-database"
+    mirror.tags_path.write_bytes(damaged)
+    if not damage_while_running:
+        mirror = ContentMirror(tmp_path, wire)
+    assert not mirror.audience(OWNER, Switches(), 2)[0].allows(103, 130, "Safe")
+    assert not requests
+    with mirror.lifecycle():
+        mirror.start(OWNER, "tags", lambda: True, (103,))
+        assert mirror.worker is not None
+        mirror.worker.join(timeout=5)
+        assert not mirror.worker.is_alive()
+        assert mirror.status(OWNER)["failed"] is False
+    assert requests == [103]
+    preserved = list(tmp_path.glob("retained-content-tags-*/content-tags.sqlite"))
+    assert len(preserved) == 1 and preserved[0].read_bytes() == damaged
+    reopened = ContentMirror(tmp_path, wire).audience(OWNER, Switches(), 2)[0]
+    assert reopened.allows(103, 130, "Safe") and not reopened.allows(104, 130, "Safe")
+
+
+def test_tag_progress_distinguishes_unavailable_evidence_from_checked_exclusions(
+    tmp_path: Path,
+) -> None:
+    def provider(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[
+                {"result": {"data": {"json": None}}},
+                {"result": {"data": {"json": [{"id": 88, "name": "Private Topic"}]}}},
+                {"result": {"data": {"json": []}}},
+            ],
+        )
+
+    mirror = ContentMirror(tmp_path, SocialGateway(credentials, httpx.MockTransport(provider)))
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    with mirror.lifecycle():
+        mirror.start(OWNER, "tags", lambda: True, (103, 104, 105))
+        assert mirror.worker is not None
+        mirror.worker.join(timeout=5)
+        assert not mirror.worker.is_alive()
+    summary = mirror.status(OWNER)
+    assert summary["tagsUnavailable"] == 1 and summary["tagsExcluded"] == 1
+    assert mirror.status(OWNER + 1)["tagsUnavailable"] is None
+    audience = mirror.audience(OWNER, Switches(), 2)[0]
+    assert not audience.allows(103, 130, "Unknown")
+    assert not audience.allows(104, 130, "Excluded")
+    assert audience.allows(105, 130, "Clear")
 
 
 def test_legacy_tag_migration_does_not_extend_old_evidence(tmp_path: Path) -> None:

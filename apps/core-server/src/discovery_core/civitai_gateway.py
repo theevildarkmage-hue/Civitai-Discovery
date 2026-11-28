@@ -204,6 +204,8 @@ class ListingGateway:
             if cancel.wait(wait) or (allowed is not None and not allowed()):
                 raise GatewayError("request-canceled")
             result = self._load(member, rating, cursor, access, cancel, allowed)
+            if cancel.is_set() or (allowed is not None and not allowed()):
+                raise GatewayError("request-canceled")
             with self.condition:
                 self.interval = max(0.15, self.interval * 0.9)
                 self.cache[key] = (self.clock() + 20, result)

@@ -2,6 +2,7 @@
 
 import sqlite3
 import threading
+import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -49,6 +50,7 @@ class DataServices:
         self.snapshots = Snapshots(self.archive, root / "backups")
         self.settings = settings
         self.credential = credential
+        self.authority_epoch: Callable[[], object | None] = lambda: None
         self.clock = clock
         self.diagnostics: Diagnostics | None = None
         try:
@@ -70,7 +72,10 @@ class DataServices:
         self.worker: threading.Thread | None = None
         self.worker_backoff = threading.Event()
         self.module_tick: Callable[[int], object] | None = None
+        self.catalog_tick: Callable[[], object] | None = None
+        self.package_tick: Callable[[int], object] | None = None
         self.idle_tick: Callable[[], None] | None = None
+        self.auxiliary_faults: dict[Event, tuple[int, float]] = {}
         self.manual_lock = threading.Lock()
         self.manual_windows: tuple[Window, ...] = ()
         self.gallery_builder: GalleryBuilder | None = None
@@ -85,13 +90,13 @@ class DataServices:
             grant = self.credential()
             return grant is not None and grant[0] == scope.owner and approved(scope)
 
-        def scope_fetch(scope: BuildScope) -> PeriodFetch:
+        def scope_fetch(scope: BuildScope, authority: object | None) -> PeriodFetch:
             def fetch(feed: Feed, cancel: threading.Event) -> Page:
                 return self.gateway.fetch_period(
                     feed,
                     cancel,
                     expected_owner=scope.owner,
-                    allowed=lambda: permitted(scope),
+                    allowed=lambda: self.authority_epoch() is authority and permitted(scope),
                 )
 
             return fetch
@@ -105,6 +110,7 @@ class DataServices:
             clock=self.clock,
             on_retry=lambda: self.capture_event("capture_retry_wait"),
             scope_fetch=scope_fetch if self.fetch_override is None else None,
+            authority_epoch=lambda: self.authority_epoch(),
         )
 
     def collection_ratings(self) -> tuple[int, ...]:
@@ -114,9 +120,9 @@ class DataServices:
         if self.diagnostics is not None:
             try:
                 self.diagnostics.append(code)
-            except OSError:
+            except Exception:
                 # A failed diagnostic write cannot invalidate the completed local command.
-                pass
+                return
 
     def overview(self) -> dict[str, object]:
         return {
@@ -176,7 +182,14 @@ class DataServices:
         self.wake.set()
         return self.capture_status()
 
-    def perform(self, action: DataAction, *, manual_worker: bool) -> dict[str, object]:
+    def perform(
+        self,
+        action: DataAction,
+        *,
+        manual_worker: bool,
+        owner: int | None = None,
+        allowed: Callable[[], bool] = lambda: True,
+    ) -> dict[str, object]:
         from datetime import date
 
         if (
@@ -215,7 +228,7 @@ class DataServices:
                 self.manual_windows = ()
             return {"paused": self.collection.pause()}
         if action.action == "backup":
-            return {"backup": self.snapshots.create()}
+            return {"backup": self.snapshots.create(owner)}
         if action.action == "delete-backup":
             if not action.name or not action.confirmation:
                 raise ValueError("Confirm the snapshot name to delete.")
@@ -229,7 +242,7 @@ class DataServices:
             if not self.collection.active.acquire(blocking=False):
                 raise ValueError("Pause collection before restoring a backup.")
             try:
-                self.snapshots.restore(action.name, action.confirmation)
+                self.snapshots.restore(action.name, action.confirmation, owner, allowed=allowed)
             finally:
                 self.collection.active.release()
             return {"restored": True}
@@ -265,15 +278,12 @@ class DataServices:
         while not self.shutdown.is_set():
             try:
                 now = int(self.clock().timestamp())
-                fault = False
                 if self.module_tick is not None:
-                    try:
-                        self.module_tick(now)
-                    except ArchiveError, sqlite3.Error, ValueError, OSError:
-                        # An expected module receipt failure cannot stall core collection.
-                        pass
-                    except Exception:
-                        fault = True
+                    self._auxiliary("module_job_worker_fault", self.module_tick, now)
+                if self.catalog_tick is not None:
+                    self._auxiliary("module_catalog_worker_fault", self.catalog_tick)
+                if self.package_tick is not None:
+                    self._auxiliary("module_update_worker_fault", self.package_tick, now)
                 activity = 0
                 try:
                     activity = self.capture_step(now)
@@ -282,22 +292,27 @@ class DataServices:
                         and self.idle_tick is not None
                         and not self.collection.active.locked()
                     ):
-                        self.idle_tick()
+                        self._auxiliary("module_idle_worker_fault", self.idle_tick)
                 except ArchiveError, sqlite3.Error, ValueError, OSError, SocialError:
                     # Known failures retry from durable state.
                     pass
-                if not fault:
-                    faults = 0
-                    if not activity:
-                        self.wake.wait(5)
-                        self.wake.clear()
-                    continue
+                faults = 0
+                if not activity:
+                    delay = min(
+                        (
+                            until - time.monotonic()
+                            for event, (_, until) in self.auxiliary_faults.items()
+                            if event != "module_idle_worker_fault"
+                            or not self.collection.active.locked()
+                        ),
+                        default=5.0,
+                    )
+                    self.wake.wait(min(5.0, max(0.05, delay)))
+                    self.wake.clear()
+                continue
             except Exception:
                 # The scheduler is a last-resort exception boundary. Never persist
                 # the exception or provider data, and do not catch process-exit signals.
-                # Fall through to recovery instead of exiting the owned thread.
-                fault = True
-            if fault:
                 faults = min(faults + 1, 5)
                 self.worker_backoff.set()
                 try:
@@ -306,6 +321,26 @@ class DataServices:
                     self.shutdown.wait(min(30, 2**faults))
                 finally:
                     self.worker_backoff.clear()
+
+    def _auxiliary[**Args](
+        self,
+        event: Event,
+        operation: Callable[Args, object],
+        *args: Args.args,
+        **kwargs: Args.kwargs,
+    ) -> None:
+        failures, until = self.auxiliary_faults.get(event, (0, 0.0))
+        if time.monotonic() < until:
+            return
+        try:
+            operation(*args, **kwargs)
+        except Exception:
+            failures = min(failures + 1, 5)
+            self.auxiliary_faults[event] = (failures, time.monotonic() + min(30, 2**failures))
+            if failures == 1:
+                self.capture_event(event)
+        else:
+            self.auxiliary_faults.pop(event, None)
 
     def capture_step(self, now: int) -> int:
         if self.legacy_migration is not None and self.legacy_migration.running:
@@ -333,8 +368,9 @@ class DataServices:
             and self.archive.due(now, ratings=self.collection_ratings(), windows=windows) is None
         ):
             return 0
+        epoch = self.authority_epoch()
         grant = self.credential()
-        if grant is None:
+        if grant is None or self.authority_epoch() is not epoch:
             return 0
         owner = grant[0]
         if slot is not None:
@@ -342,15 +378,29 @@ class DataServices:
             self.capture_event("capture_scheduled")
 
         def still_enabled() -> bool:
+            if self.authority_epoch() is not epoch:
+                return False
             current = self.credential()
-            if current is None or current[0] != owner:
+            if current is None or current[0] != owner or self.authority_epoch() is not epoch:
                 return False
             if windows is None:
                 return self.settings.read().core.collection_auto
             with self.manual_lock:
                 return bool(windows) and self.manual_windows == windows
 
-        return self.collection.tick(windows=windows, allowed=still_enabled, review_commit=True)
+        def scoped_period(feed: Feed, cancel: threading.Event) -> Page:
+            return self.gateway.fetch_period(
+                feed, cancel, expected_owner=owner, allowed=still_enabled
+            )
+
+        return self.collection.tick(
+            windows=windows,
+            allowed=still_enabled,
+            review_commit=True,
+            scoped_period=scoped_period
+            if self.collection.period_fetch == self.gateway.fetch_period
+            else None,
+        )
 
 
 def register_data(
@@ -360,6 +410,7 @@ def register_data(
     *,
     manual_worker: bool = False,
     diagnostics: Diagnostics | None = None,
+    current_owner: Callable[[Request], int | None] | None = None,
 ) -> None:
     services.diagnostics = diagnostics
 
@@ -400,8 +451,19 @@ def register_data(
             update = DataAction.model_validate_json(await bounded_json(request))
         except ValidationError:
             raise HTTPException(status_code=422, detail="Provide a valid data action.") from None
+        owner = request.state.discovery_viewer.owner_id
+
+        def allowed() -> bool:
+            return current_owner is None or (owner is not None and current_owner(request) == owner)
+
         try:
-            return await run_in_threadpool(services.perform, update, manual_worker=manual_worker)
+            return await run_in_threadpool(
+                services.perform,
+                update,
+                manual_worker=manual_worker,
+                owner=owner,
+                allowed=allowed,
+            )
         except RestoreUnavailable:
             raise HTTPException(
                 status_code=503,

@@ -61,6 +61,24 @@ def test_state_cancellation_replay_and_identity_lock(tmp_path: Path) -> None:
     assert fake.enrolled == {MEMBER}
 
 
+def test_rotated_provider_grant_is_persisted_before_a_restart_can_read_it(tmp_path: Path) -> None:
+    pair = ("synthetic-rotated-access", "synthetic-rotated-refresh")
+    fake = ProviderFixture(rotated_pair=pair)
+    callback = "http://localhost:8907/oauth/callback"
+    auth = fake.build(tmp_path, callback)
+    browser = authorize(auth, fake)
+    before = auth.vault.load()
+    assert before.civitai is not None
+    fake.clock = before.civitai.expires_at + 1
+    assert auth.status(browser).authenticated
+    assert fake.refreshes == 1
+    reopened = fake.build(tmp_path, callback)
+    durable = reopened.vault.load().civitai
+    assert durable is not None and (durable.access, durable.refresh) == pair
+    assert reopened.status(browser).authenticated and fake.refreshes == 1
+    assert reopened.collection_credential() == (MEMBER, pair[0])
+
+
 def test_separate_sign_in_flows_do_not_replace_or_consume_one_another(tmp_path: Path) -> None:
     fake = ProviderFixture()
     auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
@@ -81,6 +99,26 @@ def test_separate_sign_in_flows_do_not_replace_or_consume_one_another(tmp_path: 
     with pytest.raises(IdentityDenied):
         auth.complete(second, second_state, second_code)
     assert fake.code_redeems == 1
+
+
+def test_known_browser_keeps_a_bounded_sign_in_slot_when_public_slots_are_full(
+    tmp_path: Path,
+) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    known = authorize(auth, fake)
+    for offset in range(0, FLOW_CAPACITY, FLOW_STARTS_PER_WINDOW):
+        fake.clock += FLOW_START_WINDOW + 1
+        for _ in range(min(FLOW_STARTS_PER_WINDOW, FLOW_CAPACITY - offset)):
+            auth.begin()
+    with pytest.raises(IdentityUnavailable):
+        auth.begin()
+    with pytest.raises(IdentityUnavailable):
+        auth.begin("z" * 43)
+    assert auth.begin(known)[0]
+    assert auth.begin(known)[0]
+    with pytest.raises(IdentityUnavailable):
+        auth.begin(known)
 
 
 def test_start_rate_expiration_and_pending_flow_capacity_are_bounded(tmp_path: Path) -> None:
@@ -120,7 +158,7 @@ def test_pending_enrollment_cancellation_keeps_another_browser_pending(tmp_path:
     assert auth.status(second).blocked == "enrollment-ready"
     url, flow = auth.begin(first)
     state, code = fake.issue_code(url)
-    assert auth.logout(first) == (None, None)
+    assert auth.logout(first).outcome == "pending-canceled"
     with pytest.raises(IdentityDenied):
         auth.complete(flow, state, code)
     assert fake.code_redeems == 2
@@ -146,19 +184,21 @@ def test_expired_current_session_can_withdraw_but_cannot_authenticate(
     assert not auth.active_local_owner()
 
     for unbound in (None, "invalid", "z" * 43, displaced):
-        auth.revoke(auth.logout(unbound))
+        assert auth.logout(unbound).outcome == "no-matching-session"
         assert auth.vault.load().civitai is not None
         assert fake.logout_calls == 0
 
     fake.civitai_down = fake.cloud_down = provider_down
-    auth.revoke(auth.logout(browser))
+    result = auth.logout(browser)
+    assert result.outcome == "withdrawn"
+    auth.revoke(result.grants)
     record = auth.vault.load()
     assert record.owner_id == MEMBER
     assert record.civitai is None and record.cloud is None
     assert not record.browser_sessions
     assert auth.collection_credential() is None
     assert fake.logout_calls == (0 if provider_down else 3)
-    assert auth.logout(browser) == (None, None)
+    assert auth.logout(browser).outcome == "no-matching-session"
 
 
 def test_pending_session_sign_out_ends_enrollment_retry(tmp_path: Path) -> None:
@@ -168,35 +208,42 @@ def test_pending_session_sign_out_ends_enrollment_retry(tmp_path: Path) -> None:
     assert auth.status(pending).blocked == "enrollment-pending"
     disposed = fake.logout_calls
     assert disposed == 2
-    auth.revoke(auth.logout("z" * 43))
+    assert auth.logout("z" * 43).outcome == "no-matching-session"
     assert auth.status(pending).blocked == "enrollment-pending"
-    auth.revoke(auth.logout(pending))
+    assert auth.logout(pending).outcome == "pending-canceled"
     assert auth.status(pending).blocked != "enrollment-pending"
     assert not auth.vault.path.exists()
     assert fake.logout_calls == disposed
 
 
-def test_rejected_account_revokes_only_the_new_grant(tmp_path: Path) -> None:
+@pytest.mark.parametrize("provider_reissues", [False, True])
+def test_rejected_account_revokes_only_the_new_grant(
+    tmp_path: Path, provider_reissues: bool
+) -> None:
     fake = ProviderFixture()
     auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
     browser = authorize(auth, fake)
     old = auth.vault.load()
     # The fixture normally reissues the same tokens, so bind a distinct prior grant.
     assert old.civitai is not None
-    saved = old.model_copy(
-        update={
-            "civitai": old.civitai.model_copy(
-                update={"access": "prior-fixture-access", "refresh": "prior-fixture-refresh"}
-            )
-        }
+    saved = (
+        old
+        if provider_reissues
+        else old.model_copy(
+            update={
+                "civitai": old.civitai.model_copy(
+                    update={"access": "prior-fixture-access", "refresh": "prior-fixture-refresh"}
+                )
+            }
+        )
     )
     auth.vault.save(saved)
     fake.clock += 4
     fake.member += 1
     with pytest.raises(IdentityDenied, match="another Civitai"):
         authorize(auth, fake)
-    assert fake.logout_calls == 2
-    assert set(fake.revoked_tokens) == {ACCESS, REFRESH}
+    assert fake.logout_calls == (0 if provider_reissues else 2)
+    assert set(fake.revoked_tokens) == (set() if provider_reissues else {ACCESS, REFRESH})
     assert auth.vault.load() == saved
     assert digest(browser) in auth.vault.load().browser_sessions
 
@@ -313,7 +360,8 @@ def test_serialized_refresh_and_device_retry_identity(tmp_path: Path) -> None:
     assert fake.rotation_receipts[0][1] != fake.rotation_receipts[1][1]
     credentials = auth.logout(browser)
     assert not auth.status(browser).authenticated
-    auth.revoke(credentials)
+    assert credentials.outcome == "withdrawn"
+    auth.revoke(credentials.grants)
     assert fake.logout_calls == 3
     assert auth.vault.load().owner_id == MEMBER
     assert auth.vault.load().civitai is None
@@ -459,5 +507,8 @@ def test_auth_http_rejects_spoofed_account_csrf_duplicate_state_and_replay(tmp_p
             assert client.get(path).headers["location"] == "/?signin=failed"
             assert fake.code_redeems == 1
             assert client.post("/api/auth/logout").status_code == 403
-            assert client.post("/api/auth/logout", headers=valid).status_code == 204
+            assert client.post("/api/auth/logout", headers=valid).json() == {"outcome": "withdrawn"}
+            unmatched = client.post("/api/auth/logout", headers=valid)
+            assert unmatched.status_code == 409
+            assert unmatched.json() == {"outcome": "no-matching-session"}
             assert client.get("/api/settings").status_code == 401

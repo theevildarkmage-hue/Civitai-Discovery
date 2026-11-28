@@ -1,5 +1,7 @@
 """User-initiated, validated SQLite snapshots. Credentials are never part of the archive."""
 
+import hashlib
+import hmac
 import os
 import re
 import shutil
@@ -21,6 +23,31 @@ from .archive import (
     Archive,
     ArchiveError,
 )
+from .state import atomic_write
+
+SnapshotProof = Callable[[int, str, str], str]
+
+
+def snapshot_proof(path: Path, owner: int | None, proof: SnapshotProof) -> str:
+    if owner is None:
+        raise ArchiveError("Verified archive ownership required.")
+    with path.open("rb") as content:
+        digest = hashlib.file_digest(content, "sha256").hexdigest()
+    return proof(owner, path.name, digest)
+
+
+def check_snapshot_owner(path: Path, owner: int | None, proof: SnapshotProof | None) -> None:
+    if proof is None:
+        return
+    receipt = path.with_suffix(".owner-proof")
+    if receipt.is_symlink() or receipt.is_junction() or not receipt.is_file():
+        raise ArchiveError("The backup does not have an owner-bound receipt.")
+    with receipt.open("rb") as record:
+        saved = record.read(66)
+    if len(saved) != 65 or not hmac.compare_digest(
+        saved, (snapshot_proof(path, owner, proof) + "\n").encode("ascii")
+    ):
+        raise ArchiveError("Backup integrity or ownership verification failed.")
 
 
 class RestoreUnavailable(ArchiveError):
@@ -33,11 +60,53 @@ IMPORT_FILES = frozenset(
     {"staging.sqlite", "staging.sqlite-journal", "staging.sqlite-wal", "staging.sqlite-shm"}
 )
 RECOVERY_STAGE = re.compile(r"archive-recovery-stage-[a-z0-9_]{8}")
+ARCHIVE_SIDE_SUFFIXES = ("-wal", "-shm", "-journal")
 RECOVERY_FILES = frozenset(
     name + suffix
-    for name in ("schema.sqlite", "restored.sqlite")
+    for name in ("schema.sqlite", "restored.sqlite", "archive.sqlite")
     for suffix in ("", "-journal", "-wal", "-shm")
 )
+
+
+def archive_evidence(source: Path) -> list[Path]:
+    files: list[Path] = []
+    for path in (source, *(source.with_name(source.name + s) for s in ARCHIVE_SIDE_SUFFIXES)):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode) or path.is_symlink() or path.is_junction():
+            raise ArchiveError("The archive evidence location is unsafe.")
+        files.append(path)
+    if files and files[0] != source:
+        raise ArchiveError("The archive is missing but journal evidence remains.")
+    return files
+
+
+def preflight_archive(source: Path) -> None:
+    """Under the installation lock, verify an existing archive without opening its evidence."""
+    evidence = archive_evidence(source)
+    if not evidence:
+        return
+    if source.stat().st_size == 0:
+        raise ArchiveError("The existing archive is empty and requires recovery.")
+    # Opening a live file can checkpoint its WAL, even if startup later fails.
+    # Only the private disposable image is passed to SQLite before validation.
+    with tempfile.TemporaryDirectory(prefix="archive-recovery-stage-", dir=source.parent) as stage:
+        target = Path(stage)
+        for path in evidence:
+            if path.name.endswith("-shm"):
+                continue  # SQLite rebuilds the transient index for the copied WAL.
+            shutil.copyfile(path, target / path.name)
+        with closing(sqlite3.connect(target / source.name, timeout=1.5)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            if (
+                db.execute("PRAGMA application_id").fetchone()[0] != APP_ID
+                or db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION
+                or db.execute("PRAGMA integrity_check(1)").fetchone()[0] != "ok"
+                or db.execute("PRAGMA foreign_key_check").fetchone() is not None
+            ):
+                raise ArchiveError("The archive requires recovery.")
 
 
 def clear_abandoned_archive_staging(root: Path) -> None:
@@ -113,6 +182,7 @@ class RecoverySnapshots:
         self.backups = root / "backups"
         self.lock = threading.Lock()
         self.restored = False
+        self.proof: SnapshotProof | None = None
 
     def status(self) -> dict[str, object]:
         with self.lock:
@@ -125,7 +195,9 @@ class RecoverySnapshots:
                 "archiveRecovery": "restored" if self.restored else "required",
             }
 
-    def restore(self, name: str, confirmation: str, allowed: Callable[[], bool]) -> None:
+    def restore(
+        self, name: str, confirmation: str, allowed: Callable[[], bool], owner: int | None = None
+    ) -> None:
         if not BACKUP_NAME.fullmatch(name) or name != confirmation:
             raise ArchiveError("Explicit confirmation of a saved backup is required.")
         with self.lock:
@@ -144,6 +216,7 @@ class RecoverySnapshots:
             ):
                 raise ArchiveError("Backup not found.")
             try:
+                check_snapshot_owner(part, owner, self.proof)
                 with tempfile.TemporaryDirectory(
                     prefix="archive-recovery-stage-", dir=self.root
                 ) as temporary:
@@ -187,47 +260,57 @@ class RecoverySnapshots:
         with candidate.open("r+b") as handle:
             os.fsync(handle.fileno())
         held = Path(tempfile.mkdtemp(prefix="retained-archive-", dir=root))
-        for path in retained:
-            fd = os.open(held / path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as target, path.open("rb") as original:
-                shutil.copyfileobj(original, target, length=256 * 1024)
-                target.flush()
-                os.fsync(target.fileno())
-        if not allowed():
-            raise ArchiveError("Archive recovery authorization changed.")
         relocated: list[tuple[Path, Path]] = []
         try:
+            for path in retained:
+                fd = os.open(held / path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as target, path.open("rb") as original:
+                    shutil.copyfileobj(original, target, length=256 * 1024)
+                    target.flush()
+                    os.fsync(target.fileno())
+            if not allowed():
+                raise ArchiveError("Archive recovery authorization changed.")
             for path in retained:
                 if path != source:
                     shadow = held / (path.name + ".detached")
                     os.replace(path, shadow)
                     relocated.append((path, shadow))
             os.replace(candidate, source)
-        except OSError:
+        except ArchiveError, OSError:
+            recovered = True
             for path, shadow in reversed(relocated):
                 try:
                     os.replace(shadow, path)
                 except OSError:
-                    # The preserved copy remains available for another recovery attempt.
-                    continue
+                    recovered = False
+            if recovered:
+                shutil.rmtree(held, ignore_errors=True)
             raise
+        for _, shadow in relocated:
+            try:
+                shadow.unlink()
+            except OSError:
+                # Restoration already succeeded, and the original copy remains intact.
+                continue
 
 
 class Snapshots:
     def __init__(self, archive: Archive, root: Path) -> None:
         self.archive = archive
         self.root = root
+        self.proof: SnapshotProof | None = None
 
     def names(self) -> list[str]:
         return snapshot_names(self.root)
 
-    def create(self) -> str:
+    def create(self, owner: int | None = None) -> str:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         name = f"snapshot-{uuid.uuid4().hex}.sqlite"
         target = self.root / name
         staging = target.with_suffix(".tmp")
         fd = os.open(staging, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
+        receipt = target.with_suffix(".owner-proof")
         try:
             with (
                 self.archive.writing,
@@ -237,18 +320,34 @@ class Snapshots:
                 current.backup(snapshot, pages=256)
                 snapshot.execute("PRAGMA journal_mode=DELETE")
                 self._validate(snapshot, self._schema(current))
+            if self.proof is not None:
+                if owner is None:
+                    raise ArchiveError("Verified archive ownership required.")
+                with staging.open("rb") as content:
+                    digest = hashlib.file_digest(content, "sha256").hexdigest()
+                atomic_write(receipt, self.proof(owner, name, digest))
             os.replace(staging, target)
         finally:
             staging.unlink(missing_ok=True)
+            if self.proof is not None and not target.exists():
+                receipt.unlink(missing_ok=True)
         return name
 
-    def restore(self, name: str, confirmation: str) -> None:
+    def restore(
+        self,
+        name: str,
+        confirmation: str,
+        owner: int | None = None,
+        *,
+        allowed: Callable[[], bool] = lambda: True,
+    ) -> None:
         if not BACKUP_NAME.fullmatch(name) or confirmation != name:
             raise ArchiveError("Explicit confirmation of a saved backup is required.")
         source = self.root / name
         if source.is_symlink() or not source.is_file():
             raise ArchiveError("Backup not found.")
         try:
+            check_snapshot_owner(source, owner, self.proof)
             with (
                 self.archive.writing,
                 self.archive.connection() as current,
@@ -259,6 +358,8 @@ class Snapshots:
                 ) as snapshot,
             ):
                 self._validate(snapshot, self._schema(current))
+                if not allowed():
+                    raise ArchiveError("Archive recovery authorization changed.")
                 snapshot.backup(current, pages=256)
         except sqlite3.Error, OSError:
             raise RestoreUnavailable("Backup restore unavailable.") from None
@@ -271,6 +372,7 @@ class Snapshots:
             if target.is_symlink() or not target.is_file():
                 raise ArchiveError("Backup not found.")
             target.unlink()
+            target.with_suffix(".owner-proof").unlink(missing_ok=True)
 
     @staticmethod
     def _schema(db: sqlite3.Connection) -> list[tuple[str, str, str]]:

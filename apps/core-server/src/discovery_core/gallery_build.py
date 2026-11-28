@@ -53,6 +53,7 @@ class Active:
     receipt: Receipt
     collector: Collection
     windows: tuple[Window, ...]
+    authority: object | None
 
 
 class GalleryBuilder:
@@ -66,7 +67,8 @@ class GalleryBuilder:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         on_retry: Callable[[], None] = lambda: None,
-        scope_fetch: Callable[[BuildScope], PeriodFetch] | None = None,
+        scope_fetch: Callable[[BuildScope, object | None], PeriodFetch] | None = None,
+        authority_epoch: Callable[[], object | None] = lambda: None,
     ) -> None:
         self.root = root / "gallery-build"
         self.archive = archive
@@ -74,6 +76,7 @@ class GalleryBuilder:
         self.scope_fetch = scope_fetch
         self.reservation = reservation
         self.permitted = permitted
+        self.authority_epoch = authority_epoch
         self.clock = clock
         self.on_retry = on_retry
         self.lock = threading.RLock()
@@ -178,7 +181,8 @@ class GalleryBuilder:
         windows = scope.selection.windows(now)
         ratings = scope.selection.ratings
         with self.lock:
-            if not self.permitted(scope):
+            authority = self.authority_epoch()
+            if not self.permitted(scope) or self.authority_epoch() is not authority:
                 raise BuildBusy("The current account or app cannot collect this gallery.")
             receipt = self._read(scope)
             if command.action == "stop":
@@ -231,13 +235,14 @@ class GalleryBuilder:
                 Collection(
                     work,
                     self.fetch,
-                    period_fetch=self.scope_fetch(scope) if self.scope_fetch else None,
+                    period_fetch=self.scope_fetch(scope, authority) if self.scope_fetch else None,
                     peer_archive=self.archive,
                     clock=self.clock,
                     ratings=lambda: ratings,
                     on_retry=self.on_retry,
                 ),
                 windows,
+                authority,
             )
             return self._status(scope)
 
@@ -268,7 +273,9 @@ class GalleryBuilder:
                 return (
                     not active.collector.cancel.is_set()
                     and self.active is active
+                    and self.authority_epoch() is active.authority
                     and self.permitted(active.receipt.scope)
+                    and self.authority_epoch() is active.authority
                 )
 
             performed = active.collector.tick(

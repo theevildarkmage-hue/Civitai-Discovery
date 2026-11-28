@@ -242,9 +242,81 @@ def test_capture_worker_reports_fault_then_recovers_and_stops(tmp_path: Path) ->
     with data.running():
         assert recovered.wait(4)
         assert data.capture_status()["workerState"] == "running"
-        assert [event["code"] for event in data.diagnostics.export()] == ["capture_worker_fault"]
+        assert [event["code"] for event in data.diagnostics.export()] == [
+            "module_idle_worker_fault"
+        ]
         assert "private fixture detail" not in data.diagnostics.latest.read_text(encoding="utf-8")
     assert data.capture_status()["workerState"] == "stopped"
     assert data.capture_status()["nextRunAt"] is None
     with pytest.raises(ValueError, match="Restart Discovery"):
         data.perform(DataAction(action="refresh"), manual_worker=False)
+
+
+@pytest.mark.parametrize("faulting", ["job", "catalog", "update"])
+def test_background_lane_fault_does_not_slow_collection_or_skip_other_lanes(
+    tmp_path: Path,
+    faulting: str,
+) -> None:
+    now = datetime(2026, 11, 26, 12, tzinfo=CHICAGO)
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update_capture(
+        CaptureUpdate(
+            revision=0,
+            values=CapturePreferences(enabled=False, hours=12, coverage="safe", minute=90),
+        )
+    )
+    advanced = Event()
+    calls = {"job": 0, "catalog": 0, "update": 0}
+    count = 0
+
+    def fetch(_rating: int, cursor: str | None, _cancel: Event) -> Page:
+        nonlocal count
+        count += 1
+        if count > 9:
+            advanced.set()
+        return Page((), str(int(cursor or 0) + 1))
+
+    def lane(name: str) -> None:
+        calls[name] += 1
+        if name == faulting:
+            raise KeyError("synthetic detail")
+
+    data = DataServices(tmp_path, settings, lambda: (1, "fixture-grant"), fetch, clock=lambda: now)
+    data.diagnostics = Diagnostics(tmp_path)
+    data.module_tick = lambda _: lane("job")
+    data.catalog_tick = lambda: lane("catalog")
+    data.package_tick = lambda _: lane("update")
+    data.perform(DataAction(action="refresh", day="2026-11-25"), manual_worker=False)
+    with data.running():
+        assert advanced.wait(1.8), "An optional lane stalled unrelated collection work"
+        assert data.capture_status()["workerState"] == "running"
+    assert calls[faulting] == 1
+    assert all(calls[name] > 1 for name in calls if name != faulting)
+    assert data.diagnostics.export()[-1]["code"] == f"module_{faulting}_worker_fault"
+
+
+def test_unexpected_diagnostic_failure_cannot_terminate_capture_worker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DataServices(tmp_path, SettingsStore(tmp_path / "settings.json"), lambda: None)
+    data.diagnostics = Diagnostics(tmp_path)
+    advanced = Event()
+    attempts = 0
+
+    def capture(_now: int) -> int:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("synthetic capture failure")
+        advanced.set()
+        return 0
+
+    def diagnostic(_: str) -> None:
+        raise RuntimeError("synthetic diagnostic failure")
+
+    monkeypatch.setattr(data.diagnostics, "append", diagnostic)
+    monkeypatch.setattr(data, "capture_step", capture)
+    with data.running():
+        assert advanced.wait(4)
+        assert data.capture_status()["workerState"] == "running"

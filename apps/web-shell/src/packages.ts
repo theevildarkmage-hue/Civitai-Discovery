@@ -12,6 +12,7 @@ type Review = { app: string; name: string; version: string };
 type PackageState = {
   installed: Installed[];
   retained: string[];
+  securityState?: "unavailable" | "verified-local";
   catalog: { available: boolean; releases: Review[] };
 };
 
@@ -52,6 +53,7 @@ export function createPackagePanel(
   const offers = byId<HTMLElement>("package-catalog");
   const retained = byId<HTMLElement>("package-retained");
   let queued = false;
+  let trustUnavailable = false;
 
   async function load(): Promise<void> {
     try {
@@ -74,7 +76,7 @@ export function createPackagePanel(
       result.textContent =
         error instanceof Error ? error.message : "Package operation failed.";
     } finally {
-      submit.disabled = false;
+      submit.disabled = trustUnavailable;
       queued = false;
     }
   }
@@ -121,18 +123,30 @@ export function createPackagePanel(
     offers.replaceChildren();
     current.replaceChildren();
     retained.replaceChildren();
+    trustUnavailable = state.securityState === "unavailable";
+    submit.disabled = trustUnavailable || queued;
     offers.append(text("h4", "Reviewed releases"));
+    if (trustUnavailable) {
+      const status = text(
+        "p",
+        "Local package security records could not be verified. Installation and activation are paused. Existing apps can be uninstalled. Restore a verified local security record and restart Discovery.",
+      );
+      status.setAttribute("role", "status");
+      offers.append(status);
+    }
     if (!state.catalog.available) {
       offers.append(
         text(
           "p",
-          "No signed catalog is available. Independent packages can still be installed.",
+          trustUnavailable
+            ? "No signed catalog is available."
+            : "No signed catalog is available. Independent packages can still be installed.",
         ),
       );
     } else if (!state.catalog.releases.length) {
       offers.append(text("p", "No reviewed releases are available."));
     }
-    for (const offer of state.catalog.releases) {
+    for (const offer of trustUnavailable ? [] : state.catalog.releases) {
       const section = document.createElement("div");
       section.className = "package-row";
       section.append(text("p", `${offer.name} · ${offer.version}`));

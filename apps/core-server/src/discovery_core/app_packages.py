@@ -9,7 +9,7 @@ from typing import Annotated, Callable, Literal
 
 from pydantic import Field, ValidationError
 
-from .app_catalog import AppCatalog
+from .app_catalog import CAP, AppCatalog
 from .module_contracts import (
     OFFICIAL_MANIFESTS,
     AppId,
@@ -89,7 +89,10 @@ class PackageManager:
         self.retained: set[str] = set()
         self.checking = threading.Lock()
         self.revocation_file = root / "module-revocations.json"
-        self.revocations: Revocations | None = self._read_revocations()
+        self.revocation_mirror = root / "module-revocations.mirror.json"
+        self.revocation_marker = root / "module-revocations.initialized"
+        self.provenance = root / "package-provenance"
+        self.revocations: Revocations | None = self._recover_revocations()
         self._load()
         self.registry.policy = self.allowed
 
@@ -104,18 +107,60 @@ class PackageManager:
                 return False
             return True
 
-    def _read_revocations(self) -> Revocations | None:
-        path = self.revocation_file
+    @staticmethod
+    def _read_revocations(path: Path) -> Revocations | None:
         if path.is_symlink() or path.is_junction():
             return None
         try:
             with path.open("rb") as handle:
                 raw = handle.read(640 * 1024 + 1)
-            return Revocations.model_validate_json(raw) if len(raw) <= 640 * 1024 else None
-        except FileNotFoundError:
-            return Revocations()
+            if len(raw) > 640 * 1024:
+                return None
+            state = Revocations.model_validate_json(raw)
+            return state if state.model_fields_set == {"digests", "manifests"} else None
         except OSError, ValueError:
             return None
+
+    def _persist_revocations(self, record: Revocations) -> None:
+        for path in (self.revocation_mirror, self.revocation_file, self.revocation_marker):
+            if path.is_symlink() or path.is_junction() or (path.exists() and not path.is_file()):
+                raise PackageError("Local security revocations could not be saved.")
+        payload = record.model_dump_json()
+        try:
+            for path in (self.revocation_mirror, self.revocation_file):
+                previous = self._read_revocations(path)
+                if previous == record:
+                    continue
+                if path.exists() and previous is None:
+                    path.replace(path.with_name(f"{path.name}.retained-{uuid.uuid4().hex}"))
+                atomic_write(path, payload)
+            if not self.revocation_marker.exists():
+                atomic_write(self.revocation_marker, "v1")
+        except OSError:
+            raise PackageError("Local security revocations could not be saved.") from None
+
+    def _recover_revocations(self) -> Revocations | None:
+        primary = self._read_revocations(self.revocation_file)
+        mirror = self._read_revocations(self.revocation_mirror)
+        if (
+            primary is None
+            and mirror is None
+            and any(
+                path.exists() or path.is_symlink() or path.is_junction()
+                for path in (self.revocation_file, self.revocation_mirror, self.revocation_marker)
+            )
+        ):
+            return None
+        try:
+            record = Revocations(
+                digests=(primary or Revocations()).digests | (mirror or Revocations()).digests,
+                manifests=(primary or Revocations()).manifests
+                | (mirror or Revocations()).manifests,
+            )
+            self._persist_revocations(record)
+        except PackageError, ValueError:
+            return None
+        return record
 
     def _revocation_check(self, digest: str, spec: ModulePackage | None = None) -> None:
         with self.registry.lock:
@@ -134,7 +179,7 @@ class PackageManager:
             if digests != prior.digests or manifests != prior.manifests:
                 try:
                     record = Revocations(digests=digests, manifests=manifests)
-                    atomic_write(self.revocation_file, record.model_dump_json())
+                    self._persist_revocations(record)
                 except OSError, ValueError:
                     raise PackageError("Local security revocations could not be saved.") from None
                 self.revocations = record
@@ -222,6 +267,7 @@ class PackageManager:
                     for key, item in sorted(self.installed.items())
                 ],
                 "retained": sorted(self.retained),
+                "securityState": "unavailable" if self.revocations is None else "verified-local",
                 "catalog": self.catalog.listing()
                 if self.catalog
                 else {"available": False, "releases": []},
@@ -239,9 +285,41 @@ class PackageManager:
     def _require_official_provenance(self, version: Version) -> None:
         spec = version.manifest
         if spec.id in OFFICIAL_MANIFESTS and not (
-            official_manifest(spec) or version.reviewed and self.is_reviewed(version)
+            official_manifest(spec) or self._has_proof(version)
         ):
             raise PackageError("This application identifier is reserved for a verified release.")
+
+    def _has_proof(self, version: Version) -> bool:
+        if not version.reviewed or self.catalog is None:
+            return False
+        receipt = self.provenance / (version.sha256 + ".json")
+        if any(path.is_symlink() or path.is_junction() for path in (self.provenance, receipt)):
+            return False
+        try:
+            with receipt.open("rb") as handle:
+                encoded, envelope = handle.read(CAP + 88_001).split(b"\n", 1)
+            payload = base64.b64decode(encoded, validate=True)
+            spec = version.manifest
+            return (
+                self.catalog.recognizes_provenance(
+                    envelope.rstrip(b"\n"), spec.id, spec.version, version.sha256
+                )
+                and verify_package(payload, version.sha256) == spec
+            )
+        except OSError, ValueError, PackageError:
+            return False
+
+    def _remember_proof(self, version: Version, payload: bytes) -> None:
+        spec = version.manifest
+        if spec.id not in OFFICIAL_MANIFESTS or official_manifest(spec):
+            return
+        if not version.reviewed or self.catalog is None:
+            raise PackageError("This application identifier is reserved for a verified release.")
+        envelope = self.catalog.release_proof(spec.id, spec.version, version.sha256)
+        receipt = self.provenance / (version.sha256 + ".json")
+        if any(path.is_symlink() or path.is_junction() for path in (self.provenance, receipt)):
+            raise PackageError("Package provenance storage is not a regular file.")
+        atomic_write(receipt, base64.b64encode(payload).decode("ascii") + "\n" + envelope.strip())
 
     def install(
         self,
@@ -279,6 +357,7 @@ class PackageManager:
                 previous=old.current if old else None,
                 automatic=bool(reviewed and old and old.automatic),
             )
+            self._remember_proof(record.current, data)
             self._require_official_provenance(record.current)
             atomic_write(path, record.model_dump_json())
             self._remember(record)
@@ -344,13 +423,15 @@ class PackageManager:
                 offer = catalog.release(app)
                 if version_key(offer.version) <= version_key(checked.current.manifest.version):
                     return 0
-                manifest = verify_package(self.reader.read(offer.url), offer.sha256)
+                payload = self.reader.read(offer.url)
+                manifest = verify_package(payload, offer.sha256)
                 if (manifest.id, manifest.version) != (app, offer.version):
                     return 0
                 pending = Version(
                     manifest=manifest, sha256=offer.sha256, source=offer.url, reviewed=True
                 )
                 self._revocation_check(pending.sha256, pending.manifest)
+                self._remember_proof(pending, payload)
             except PackageError:
                 return 0
             with self.registry.lock:
@@ -388,7 +469,8 @@ class PackageManager:
         with self.registry.lock:
             if app not in self.installed:
                 raise PackageError("App is not installed.")
-            self._revocation_check("")
+            if self.revocations is not None:
+                self._revocation_check("")
             self.registry.revoke_approval(app)
             atomic_write(self.root / (app + ".retained"), app)
             self._path(app).unlink()

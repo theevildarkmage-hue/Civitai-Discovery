@@ -93,7 +93,12 @@ from .package_format import PackageError
 from .profile_features import ProfileFeatures
 from .recommendation_tags import RecommendationTags
 from .recommendations import PlanView, Recommendations
-from .snapshots import RecoverySnapshots, RestoreUnavailable, clear_abandoned_archive_staging
+from .snapshots import (
+    RecoverySnapshots,
+    RestoreUnavailable,
+    clear_abandoned_archive_staging,
+    preflight_archive,
+)
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
 from .state import (
@@ -275,11 +280,25 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
     asset_mount = app.routes[-1]
     if services.identity:
+        identity = services.identity.identity
+        if services.data is not None:
+            services.data.authority_epoch = lambda: identity.collection_epoch
+            services.data.snapshots.proof = identity.vault.archive_proof
+        if services.archive_recovery is not None:
+            services.archive_recovery.proof = identity.vault.archive_proof
         services.identity.register(
             app, callback=services.identity.identity.provider.redirect_uri != LEGACY_CALLBACK
         )
     if services.data:
-        register_data(app, services.data, bounded_json, diagnostics=services.diagnostics)
+        register_data(
+            app,
+            services.data,
+            bounded_json,
+            diagnostics=services.diagnostics,
+            current_owner=(lambda request: validated_session(request).owner_id)
+            if services.identity
+            else None,
+        )
         if services.modules is not None:
             services.data.configure_gallery_builder(services.modules.build_allowed)
             services.modules.gallery_builder_ready = True
@@ -327,7 +346,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
 
             try:
                 await run_in_threadpool(
-                    recovery_archive.restore, action.name, action.confirmation, allowed
+                    recovery_archive.restore, action.name, action.confirmation, allowed, owner
                 )
             except RestoreUnavailable:
                 raise HTTPException(
@@ -1309,6 +1328,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
                 window,
                 view,
                 request.state.discovery_viewer,
+                fresh=lambda: validated_session(request),
             )
             return {"accepted": True}
         except ModuleUnavailable:
@@ -2359,6 +2379,7 @@ def main() -> None:
         services.recovery.begin(force=args.safe_mode)
         services.diagnostics.append("startup")
         try:
+            preflight_archive(args.data_dir / "archive.sqlite")
             data = DataServices(
                 args.data_dir,
                 services.settings,
@@ -2492,23 +2513,20 @@ def main() -> None:
                 parser.error("Could not read the pinned catalog verification key.")
         packages = PackageManager(args.data_dir, modules, catalog=catalog)
 
-        def module_work(now: int) -> None:
-            def authorized() -> bool:
-                return data.credential() is not None
+        def authorized() -> bool:
+            return data.credential() is not None
 
-            if social_identity is not None:
+        def authorize_owner() -> int | None:
+            credential = data.credential()
+            return credential[0] if credential is not None else None
 
-                def authorize_owner() -> int | None:
-                    credential = data.credential()
-                    return credential[0] if credential is not None else None
-
-                modules.run_jobs(now, authorize_owner, social_identity.active_local_owner)
-            if wire is not None:
-                wire.refresh(authorized)
-            packages.stage_updates(now, authorized)
-
-        data.module_tick = module_work
+        if wire is not None:
+            data.catalog_tick = lambda: wire.refresh(authorized)
+        data.package_tick = lambda now: packages.stage_updates(now, authorized)
         if social_identity is not None:
+            data.module_tick = lambda now: modules.run_jobs(
+                now, authorize_owner, social_identity.active_local_owner
+            )
             profile_ready = time.monotonic() + 10
 
             def idle_profile_owner() -> int | None:

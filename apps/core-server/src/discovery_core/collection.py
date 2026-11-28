@@ -91,11 +91,13 @@ class Collection:
         allowed: Callable[[], bool] = lambda: True,
         review_commit: bool = False,
         stop_on_terminal: bool = False,
+        scoped_period: PeriodFetch | None = None,
     ) -> int:
         if not 1 <= pages <= 20 or not self.active.acquire(blocking=False):
             return 0
         performed = 0
         cancel = self.cancel
+        period_fetch = scoped_period or self.period_fetch
         try:
             for _ in range(pages):
                 if cancel.is_set() or not allowed():
@@ -109,8 +111,8 @@ class Collection:
                     continue
                 try:
                     page = (
-                        self.period_fetch(feed, cancel)
-                        if self.period_fetch is not None
+                        period_fetch(feed, cancel)
+                        if period_fetch is not None
                         else self.fetch(feed.rating, feed.cursor, cancel)
                     )
                     if cancel.is_set() or not allowed() or feed.rating not in self.ratings():

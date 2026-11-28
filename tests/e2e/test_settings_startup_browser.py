@@ -1,21 +1,25 @@
 import os
 import re
 import socket
+import sqlite3
 import subprocess  # noqa: S404
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Literal
 
 import httpx
 import pytest
 from conftest import bind_browser_port
+from discovery_core.archive import Archive
 from discovery_core.main import resolve_startup_settings
 from discovery_core.state import CorePreferences, SettingsStore
 from gallery_fixture import gallery_fixture
 from playwright.sync_api import expect, sync_playwright
+
+from scripts.verification_process import PROCESS_GROUP_FLAGS
 
 
 def child_environment() -> dict[str, str]:
@@ -42,6 +46,7 @@ def cli_server(root: Path, port: int, receipt: Path) -> Iterator[str]:
             stdout=output,
             stderr=subprocess.STDOUT,
             env=child_environment(),
+            creationflags=PROCESS_GROUP_FLAGS,
         )
         try:
             deadline = time.monotonic() + 8
@@ -70,6 +75,46 @@ def cli_server(root: Path, port: int, receipt: Path) -> Iterator[str]:
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait(timeout=3)
+
+
+@pytest.mark.parametrize("damage", ["mid-page", "wal-header", "zero-length"])
+def test_cli_detects_archive_damage_without_opening_evidence(tmp_path: Path, damage: str) -> None:
+    root = tmp_path / "live"
+    root.mkdir()
+    target = root / "archive.sqlite"
+    if damage == "zero-length":
+        target.touch()
+    else:
+        source = Archive(tmp_path / "source.sqlite")
+        with source.write() as db:
+            db.execute("""WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<4000)
+                INSERT INTO metadata(id, created_ms, creator, media_type, rating, availability,
+                reactions, model_versions, stats, provenance, observed_at)
+                SELECT i, i, printf('%0800d',i), 'image', 1, 'available', 0, '[]', '{}', 'fixture', 1 FROM seq""")
+        with closing(sqlite3.connect(source.path)) as keeper:
+            keeper.execute("SELECT COUNT(*) FROM metadata").fetchone()
+            if damage == "wal-header":
+                with source.write() as db:
+                    db.execute("UPDATE metadata SET creator='Saved only in WAL' WHERE id < 300")
+                for suffix in ("-wal", "-shm"):
+                    target.with_name(target.name + suffix).write_bytes(
+                        source.path.with_name(source.path.name + suffix).read_bytes()
+                    )
+            sample = source.path.read_bytes()
+            assert len(sample) > 131_072
+            if damage == "mid-page":
+                target.write_bytes(sample[:40_960] + bytes(81_920) + sample[122_880:])
+            else:
+                target.write_bytes(b"broken sqlite header" + sample[20:])
+    evidence = {p.name: p.read_bytes() for p in root.glob("archive.sqlite*")}
+    with socket.socket() as incoming:
+        port = bind_browser_port(incoming)
+    with cli_server(root, port, tmp_path / "child.log") as address:
+        with httpx.Client(base_url=address, timeout=4, trust_env=False) as client:
+            assert client.get("/api/bootstrap").json()["archiveRecovery"] is True
+            assert client.get("/api/data").status_code == 401
+        assert {p.name: p.read_bytes() for p in root.glob("archive.sqlite*")} == evidence
+    assert {p.name: p.read_bytes() for p in root.glob("archive.sqlite*")} == evidence
 
 
 @pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (768, 1024, "light")])

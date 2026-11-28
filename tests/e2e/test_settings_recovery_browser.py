@@ -50,6 +50,7 @@ def test_delayed_settings_read_never_discards_an_allowed_edit(
             page.get_by_role("checkbox", name="Check for application updates automatically")
         ).to_be_disabled()
         expect(save).to_be_disabled()
+        expect(page.locator("#settings-form")).to_have_attribute("aria-busy", "true")
         expect(page.get_by_text("Loading saved settings…")).to_be_visible()
         assert len(held) == 1
         output = Path("artifacts/foundation/settings-recovery/captures")
@@ -57,12 +58,14 @@ def test_delayed_settings_read_never_discards_an_allowed_edit(
         page.screenshot(path=output / f"loading-{width}.png")
         held[0].continue_()
         expect(theme).to_be_enabled()
+        assert page.locator("#settings-form").get_attribute("aria-busy") is None
         expect(port).to_be_enabled()
         expect(page.get_by_text("Loading saved settings…")).to_be_hidden()
         expect(theme).to_have_value("system")
         theme.select_option("dark")
         save.click()
         expect(page.get_by_text("Settings saved.", exact=True)).to_be_visible()
+        expect(save).to_be_focused()
         assert app.services.settings.read().core.theme == "dark"
         assert not errors
         page.screenshot(path=output / f"loaded-save-{width}.png")
@@ -164,6 +167,7 @@ def test_running_settings_reports_damaged_file_without_overwriting_it(tmp_path: 
             reload.click()
         assert result.value.status == 503 and "diagnostic-canary" not in result.value.text()
         expect(page.get_by_text("Local settings could not be read.", exact=False)).to_be_visible()
+        expect(reload).to_be_focused()
         expect(save).to_be_disabled()
         assert settings.read_bytes() == damaged
         settings.write_bytes(previous)

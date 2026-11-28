@@ -66,6 +66,7 @@ class ProviderFixture:
     challenge_calls: int = 0
     logout_calls: int = 0
     revoked_tokens: list[str] = field(default_factory=list)
+    rotated_pair: tuple[str, str] | None = None
     code_redeems: int = 0
     rotation_receipts: list[tuple[str, str]] = field(default_factory=list)
     enrolled: set[int] = field(default_factory=set)
@@ -120,7 +121,10 @@ class ProviderFixture:
         if self.civitai_down:
             return httpx.Response(503)
         if request.url.path.endswith("/userinfo"):
-            assert request.headers["authorization"] == f"Bearer {ACCESS}"
+            accepted_access = (
+                self.rotated_pair[0] if self.rotated_pair and self.refreshes else ACCESS
+            )
+            assert request.headers["authorization"] == f"Bearer {accepted_access}"
             self.profile_reads += 1
             return httpx.Response(
                 200, json={"id": str(self.member), "username": "SyntheticCreator"}
@@ -132,13 +136,17 @@ class ProviderFixture:
             self.revoked_tokens.extend(form["token"])
             return httpx.Response(204)
         if form["grant_type"] == ["refresh_token"]:
-            assert form["refresh_token"] == [REFRESH]
+            accepted_refresh = (
+                self.rotated_pair[1] if self.rotated_pair and self.refreshes else REFRESH
+            )
+            assert form["refresh_token"] == [accepted_refresh]
             self.refreshes += 1
             return httpx.Response(
                 200,
                 json={
-                    "access_token": ACCESS,
-                    "refresh_token": REFRESH,
+                    "access_token": self.rotated_pair[0] if self.rotated_pair else ACCESS,
+                    "refresh_token": self.rotated_pair[1] if self.rotated_pair else REFRESH,
+                    **({"expires_in": 7200} if self.rotated_pair else {}),
                     **({"scope": self.refreshed_scope} if self.refreshed_scope is not None else {}),
                 },
             )

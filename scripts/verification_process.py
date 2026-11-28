@@ -25,7 +25,7 @@ RELEASE = b"G"
 LINUX_CLEANUP_SECONDS = 2.0
 
 if sys.platform == "win32":
-    PROCESS_GROUP_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
+    PROCESS_GROUP_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
 else:
     PROCESS_GROUP_FLAGS = 0
 
@@ -111,7 +111,9 @@ def _release_gate(argv: Sequence[str]) -> int:
         return SUPERVISOR_ERROR
     if sys.platform == "linux":
         return _release_linux(argv)
-    return subprocess.run(argv, stdin=subprocess.DEVNULL, check=False).returncode  # noqa: S603
+    return subprocess.run(  # noqa: S603
+        argv, stdin=subprocess.DEVNULL, check=False, creationflags=PROCESS_GROUP_FLAGS
+    ).returncode
 
 
 def _pump(stream: BinaryIO, output: queue.Queue[bytes | None], stopped: threading.Event) -> None:

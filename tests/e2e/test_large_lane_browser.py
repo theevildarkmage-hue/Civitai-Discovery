@@ -9,6 +9,7 @@ from conftest import serve
 from discovery_core.archive import UPSERT, Artwork, Window
 from discovery_core.archive_gallery import ArchiveGallery
 from discovery_core.follower_counts import FollowerCounts
+from discovery_core.gallery_seen import SeenStore
 from discovery_core.main import LocalServices
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
@@ -22,9 +23,20 @@ from recommendation_fixture import recommendation_provider
 from social_fixture import OWNER, credentials, envelope
 
 
-@pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (768, 1024, "light")])
+@pytest.mark.parametrize(
+    ("width", "height", "theme", "seen_first"),
+    [
+        (1440, 900, "dark", False),
+        (768, 1024, "light", False),
+        (1440, 900, "dark", True),
+    ],
+)
 def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
-    tmp_path: Path, width: int, height: int, theme: Literal["dark", "light"]
+    tmp_path: Path,
+    width: int,
+    height: int,
+    theme: Literal["dark", "light"],
+    seen_first: bool,
 ) -> None:
     first, last = 3000, 3104
     path = Path("tests/fixtures/legacy-large-lane-order.json")
@@ -93,6 +105,9 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
     gallery = ArchiveGallery(archive)
     now = [1000.0]
     recommend = Recommendations(gallery, gateway, counts, lambda: now[0], tags=tags)
+    seen = SeenStore(tmp_path / "seen.sqlite") if seen_first else None
+    if seen is not None:
+        assert seen.mark(OWNER, DAY, (names[last - 1],)) == 1
 
     def registry(services: LocalServices) -> ModuleRegistry:
         return ModuleRegistry(
@@ -103,6 +118,7 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
             gallery,
             personal,
             recommend,
+            seen=seen,
         )
 
     shots = Path("artifacts/foundation/rank-lanes/captures")
@@ -147,7 +163,7 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
         expect(cards).to_have_count(1, timeout=12_000)
         assert (
             cards.evaluate_all(
-                "cards => cards.map(card => card.getAttribute('aria-label').replace('Open artwork by ', '').toLowerCase())"
+                "cards => cards.map(card => card.getAttribute('aria-label').replace('Open artwork by ', '').replace(/, seen$/, '').toLowerCase())"
             )
             == legacy["cached"]
         )
@@ -165,16 +181,17 @@ def test_emerging_can_include_a_cached_creator_after_the_lookup_budget(
         expect(refresh).to_be_enabled()
         refresh.click()
         expect(cards).to_have_count(2, timeout=12_000)
-        assert (
-            cards.evaluate_all(
-                "cards => cards.map(card => card.getAttribute('aria-label').replace('Open artwork by ', '').toLowerCase())"
-            )
-            == legacy["continued"]
+        assert cards.evaluate_all(
+            "cards => cards.map(card => card.getAttribute('aria-label').replace('Open artwork by ', '').replace(/, seen$/, '').toLowerCase())"
+        ) == sorted(
+            legacy["continued"], key=lambda name: seen_first and name == names[last - 1].casefold()
         )
         assert observations == list(range(first, last))
+        if seen_first:
+            expect(cards.last).to_have_accessible_name(f"Open artwork by {names[last - 1]}, seen")
         for preview_image in cards.locator("img").all():
             expect(preview_image).to_have_js_property("complete", True)
             assert preview_image.evaluate("img => img.naturalWidth") > 0
         assert not errors
-        page.screenshot(path=shots / f"continued-tail-{width}.png", full_page=True)
+        page.screenshot(path=shots / f"continued-tail-{width}-{seen_first}.png", full_page=True)
         browser.close()

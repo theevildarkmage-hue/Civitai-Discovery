@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing, contextmanager
@@ -11,6 +12,7 @@ from discovery_core.archive import UPSERT, Archive, Artwork, Window
 from discovery_core.data_http import DataServices
 from discovery_core.snapshots import RecoverySnapshots, Snapshots
 from discovery_core.state import SettingsStore
+from discovery_core.vault import Vault
 from gallery_fixture import DAY
 from playwright.sync_api import expect, sync_playwright
 
@@ -24,12 +26,23 @@ def test_damaged_primary_archive_can_restore_only_confirmed_verified_backup(
     with archive.write() as db:
         db.execute(UPSERT, Artwork(25, moment, "Synthetic Restore", rating=1).columns("fixture", 1))
     backups = tmp_path / "backups"
-    name = Snapshots(archive, backups).create()
+    vault = Vault(tmp_path / "identity.vault", b"A" * 32)
+    snapshots = Snapshots(archive, backups)
+    snapshots.proof = vault.archive_proof
+    name = snapshots.create(612)
+    foreign = snapshots.create(613)
     bad = "snapshot-" + "a" * 32 + ".sqlite"
-    (backups / bad).write_bytes(b"synthetic invalid backup")
+    bad_bytes = b"synthetic invalid backup"
+    (backups / bad).write_bytes(bad_bytes)
+    (backups / bad).with_suffix(".owner-proof").write_bytes(
+        (vault.archive_proof(612, bad, hashlib.sha256(bad_bytes).hexdigest()) + "\n").encode(
+            "ascii"
+        ),
+    )
     damaged = b"synthetic damaged primary archive"
     archive.path.write_bytes(damaged)
     recovery = RecoverySnapshots(tmp_path)
+    recovery.proof = vault.archive_proof
     with (
         contextmanager(serve)(
             tmp_path, fixtures=True, fixture_owner=612, archive_recovery=recovery
@@ -39,6 +52,14 @@ def test_damaged_primary_archive_can_restore_only_confirmed_verified_backup(
     ):
         command = {"action": "restore", "name": name, "confirmation": name}
         assert guest.put("/api/data", headers={"Origin": app.url}, json=command).status_code == 401
+        foreign_command = {"action": "restore", "name": foreign, "confirmation": foreign}
+        assert (
+            guest.put(
+                "/api/data", headers={**app.headers, "Origin": app.url}, json=foreign_command
+            ).status_code
+            == 409
+        )
+        assert archive.path.read_bytes() == damaged
         browser = play.chromium.launch()
         page = browser.new_page(
             viewport={"width": width, "height": height},

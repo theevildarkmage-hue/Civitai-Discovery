@@ -25,7 +25,7 @@ from .core_release import (
     CoreReleaseError,
     ReleaseModel,
 )
-from .runtime_scratch import runtime_projection
+from .runtime_scratch import has_potential_projection, runtime_projection
 
 IDENTITY_FILE = "release-identity.json"
 OWNED_VERSION = ".discovery-staged-version"
@@ -254,7 +254,7 @@ def prune_staged_versions(install: Path, protected: frozenset[str]) -> None:
     scratch, directory = install / "runtime-scratch", install / "versions"
     if any(path.is_symlink() or path.is_junction() for path in (scratch, directory)):
         return
-    if not directory.is_dir() or (scratch.exists() and any(scratch.iterdir())):
+    if not directory.is_dir() or has_potential_projection(scratch):
         return
     base = directory.resolve(strict=True)
     candidates: list[tuple[int, Path]] = []

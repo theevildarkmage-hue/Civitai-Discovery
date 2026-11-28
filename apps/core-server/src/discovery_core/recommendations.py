@@ -904,7 +904,14 @@ class Recommendations:
                 else ([], False)
             )
             for_you = tuple(lookup[row.artwork] for row in order_for_you(ranked))
-            emerging = tuple(lookup[row.artwork] for row in order_for_you(ranked, emerging=True))
+            # v3 applies seen-last to the served Emerging view, after ranking.
+            # Freeze the partition with this plan so later views cannot reorder a page.
+            emerging = tuple(
+                sorted(
+                    (lookup[row.artwork] for row in order_for_you(ranked, emerging=True)),
+                    key=lambda row: row.key in seen,
+                )
+            )
             draft = Plan(
                 scope,
                 uuid.uuid4().hex,

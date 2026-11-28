@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from .identity import FLOW_TTL, SESSION_TTL, Identity, SessionState
+from .identity import FLOW_TTL, SESSION_TTL, WITHDRAWAL_TTL, Identity, SessionState
 from .identity_transport import (
     Civitai,
     DiscoveryEdge,
@@ -29,6 +29,7 @@ LEGACY_CALLBACK = "http://localhost:8765/oauth/callback"
 LEGACY_CLIENT_ID = "b9e2edf5-4bf0-4381-8823-ed01603256c5"
 LOCAL_SESSION = "discovery-session"
 LOCAL_FLOW = "discovery-flow"
+LOGOUT_PATH = "/api/auth/logout"
 
 
 def make_identity(
@@ -75,13 +76,14 @@ class BrowserIdentity:
         self.app_origin = app_origin
         self.session_name = "__Host-" + LOCAL_SESSION if secure else LOCAL_SESSION
         self.flow_name = "__Secure-" + LOCAL_FLOW if secure else LOCAL_FLOW
+        self.withdrawal_name = ("__Secure-" if secure else "") + "discovery-withdrawal"
 
     def state(self, request: Request) -> SessionState:
         return self.identity.status(request.cookies.get(self.session_name))
 
     def register(self, app: FastAPI, *, callback: bool = True) -> None:
         app.post("/api/auth/start")(self.start)
-        app.post("/api/auth/logout")(self.logout)
+        app.post(LOGOUT_PATH)(self.logout)
         if callback:
             app.get(CALLBACK_PATH)(self.callback)
 
@@ -104,7 +106,7 @@ class BrowserIdentity:
             return JSONResponse(
                 {"detail": "Sign-in is in progress or was denied."}, status_code=409
             )
-        except IdentityUnavailable:
+        except IdentityUnavailable, VaultError:
             return JSONResponse(
                 {"detail": "Verified sign-in is temporarily unavailable."}, status_code=503
             )
@@ -125,12 +127,14 @@ class BrowserIdentity:
         query = request.query_params
         if any(len(query.getlist(field)) > 1 for field in ("code", "state", "error")):
             return RedirectResponse(landing + "?signin=failed", status_code=303)
+        withdrawal = secrets.token_urlsafe(32)
         try:
             session = self.identity.complete(
                 request.cookies.get(self.flow_name),
                 query.get("state", ""),
                 query.get("code"),
                 canceled="error" in query,
+                withdrawal=withdrawal,
             )
         except IdentityDenied, IdentityUnavailable, VaultError:
             return RedirectResponse(landing + "?signin=failed", status_code=303)
@@ -144,6 +148,15 @@ class BrowserIdentity:
             samesite="lax",
             path="/",
         )
+        response.set_cookie(
+            self.withdrawal_name,
+            withdrawal,
+            max_age=WITHDRAWAL_TTL,
+            httponly=True,
+            secure=self.secure,
+            samesite="strict",
+            path=LOGOUT_PATH,
+        )
         response.delete_cookie(
             self.flow_name, path=CALLBACK_PATH, httponly=True, secure=self.secure
         )
@@ -151,14 +164,28 @@ class BrowserIdentity:
 
     def logout(self, request: Request, background: BackgroundTasks) -> Response:
         try:
-            credentials = self.identity.logout(request.cookies.get(self.session_name))
+            result = self.identity.logout(
+                request.cookies.get(self.session_name), request.cookies.get(self.withdrawal_name)
+            )
         except VaultError:
             return JSONResponse(
                 {"detail": "The protected local grant could not be removed."}, status_code=503
             )
-        background.add_task(self.identity.revoke, credentials)
-        response = Response(status_code=204, background=background)
+        if result.outcome == "withdrawn":
+            background.add_task(self.identity.revoke, result.grants)
+        response = JSONResponse(
+            {"outcome": result.outcome},
+            status_code=409 if result.outcome == "no-matching-session" else 200,
+            background=background,
+        )
         response.delete_cookie(self.session_name, path="/", httponly=True, secure=self.secure)
+        response.delete_cookie(
+            self.withdrawal_name,
+            path=LOGOUT_PATH,
+            httponly=True,
+            secure=self.secure,
+            samesite="strict",
+        )
         response.delete_cookie(
             self.flow_name, path=CALLBACK_PATH, httponly=True, secure=self.secure
         )

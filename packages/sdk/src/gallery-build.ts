@@ -123,6 +123,7 @@ export function galleryBuildPanel(
 
   let day = "";
   let current: BuildStatus | undefined;
+  let receivedAt = 0;
   let request: AbortController | undefined;
   let timer: number | undefined;
   let revision = 0;
@@ -205,6 +206,7 @@ export function galleryBuildPanel(
   function accept(state: BuildStatus, refresh: boolean) {
     const wasCollecting = current?.phase === "working";
     paint(state);
+    receivedAt = performance.now();
     progressChanged?.(state);
     if (state.phase === "working") {
       reported = false;
@@ -288,8 +290,12 @@ export function galleryBuildPanel(
       retry.hidden &&
       next.day === day &&
       next.segment === range.value()
-    )
+    ) {
+      // Refresh a stale checkpoint without replacing the live control with
+      // a loading state. An explicit command still retires this read.
+      if (performance.now() - receivedAt >= 30_000) void lookup(true);
       return;
+    }
     clear();
     day = next.day;
     range.control.value = next.segment;

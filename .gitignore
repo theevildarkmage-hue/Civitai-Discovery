@@ -37,6 +37,12 @@ settings.json
 social-signals.json
 capture-schedule.seed
 module-revocations.json
+module-revocations.mirror.json
+module-revocations.initialized
+module-revocations.*.retained-*
+*.owner-proof
+retained-content-tags-*/
 retained-archive-*/
 archive-recovery-stage-*/
 runtime-scratch/
+package-provenance/

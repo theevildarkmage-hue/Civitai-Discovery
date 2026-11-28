@@ -374,6 +374,84 @@ def test_security_revocation_is_enforced_even_when_receipt_writes_fail(
     assert not installed(tmp_path).allowed("demo-app")
 
 
+def test_revocation_state_repairs_one_failed_copy_and_never_forgets_a_known_deny(
+    tmp_path: Path,
+) -> None:
+    manager = installed(tmp_path)
+    first = archive()
+    denied = sha(first)
+    manager.install(first, denied, URL)
+    prior = app_packages.Revocations(digests=frozenset({denied}))
+    manager._persist_revocations(prior)
+    broken = b"synthetic damaged revocation receipt"
+    manager.revocation_file.write_bytes(broken)
+    repaired = installed(tmp_path)
+    assert repaired.listing()["securityState"] == "verified-local"
+    assert repaired.revocation_file.read_bytes() == repaired.revocation_mirror.read_bytes()
+    quarantined = list(tmp_path.glob("module-revocations.json.retained-*"))
+    assert len(quarantined) == 1 and quarantined[0].read_bytes() == broken
+    assert not repaired.allowed("demo-app")
+    safe_copy = repaired.revocation_mirror.read_bytes()
+    repaired.revocation_file.unlink()
+    repaired.revocation_mirror.unlink()
+    blocked = installed(tmp_path)
+    assert blocked.listing()["securityState"] == "unavailable"
+    assert not blocked.allowed("demo-app")
+    with pytest.raises(PackageError, match="could not be verified"):
+        blocked.install(first, denied, URL, independent_override=True)
+    blocked.uninstall("demo-app")
+    blocked.revocation_mirror.write_bytes(safe_copy)
+    recovered = installed(tmp_path)
+    with pytest.raises(PackageError, match="revoked"):
+        recovered.install(first, denied, URL, independent_override=True)
+    valid = archive(version="1.1.0")
+    assert recovered.install(valid, sha(valid), URL) == "demo-app"
+
+
+def test_signed_official_provenance_survives_an_absent_catalog_without_granting_new_review(
+    tmp_path: Path,
+) -> None:
+    source, receipt = tmp_path / "catalog.json", tmp_path / "catalog-receipt.json"
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes_raw()
+    package = archive(app_id="daily-gallery", version="9.1.0")
+    digest = sha(package)
+    now = int(time.time())
+    signed(
+        source,
+        key,
+        {
+            "version": 1,
+            "issued_at": now - 1,
+            "expires_at": now + 120,
+            "releases": [
+                {
+                    "app": "daily-gallery",
+                    "name": "Fixture",
+                    "version": "9.1.0",
+                    "sha256": digest,
+                    "url": URL,
+                }
+            ],
+        },
+    )
+    manager = installed(tmp_path, catalog=AppCatalog(source, receipt, public))
+    assert manager.install(package, digest, URL, reviewed=True) == "daily-gallery"
+    source.unlink()
+    receipt.unlink()
+    restarted = installed(tmp_path, catalog=AppCatalog(None, receipt, public))
+    assert restarted.allowed("daily-gallery") and "daily-gallery" in restarted.installed
+    assert not restarted.is_reviewed(restarted.installed["daily-gallery"].current)
+    local = tmp_path / "installed-packages/daily-gallery.json"
+    forged = json.loads(local.read_text(encoding="utf-8"))
+    forged["current"]["manifest"]["summary"] = "Not the reviewed summary"
+    local.write_text(json.dumps(forged), encoding="utf-8")
+    assert (
+        "daily-gallery"
+        not in installed(tmp_path, catalog=AppCatalog(None, receipt, public)).installed
+    )
+
+
 def test_catalog_poll_and_staged_update_remain_inactive_until_new_approval(tmp_path: Path) -> None:
     key = Ed25519PrivateKey.generate()
     now = int(time.time())

@@ -145,3 +145,17 @@ class AppCatalog:
                 if row.app == app and row.sha256 not in blocked:
                     return row
         raise PackageError("That reviewed release is unavailable.")
+
+    def release_proof(self, app: str, version: str, digest: str) -> str:
+        with self.lock:
+            release = self.release(app)
+            if release.version == version and release.sha256 == digest and self.latest:
+                return self.latest[1]
+        raise PackageError("That reviewed release is unavailable.")
+
+    def recognizes_provenance(self, raw: bytes, app: str, version: str, digest: str) -> bool:
+        record = self._verify(raw)
+        return record is not None and any(
+            (row.app, row.version, row.sha256) == (app, version, digest)
+            for row in record[0].releases
+        )

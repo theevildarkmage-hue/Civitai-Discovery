@@ -37,6 +37,8 @@ from discovery_core.state import (
 )
 from legacy_source_fixture import seed_legacy_source
 
+from scripts.verification_process import PROCESS_GROUP_FLAGS
+
 DAY = date(2026, 11, 24)
 WINDOW = Window.on(DAY, "morning")
 CDN = "https://image.civitai.com/fixture/sample.webp"
@@ -137,6 +139,7 @@ with installation_lock(root):
     with subprocess.Popen(  # noqa: S603
         (executable, "-c", script, str(root), operation, saved),
         env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        creationflags=PROCESS_GROUP_FLAGS,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         stdin=subprocess.DEVNULL,

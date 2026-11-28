@@ -326,9 +326,10 @@ function clearPortError(): void {
 }
 port.addEventListener("input", clearPortError);
 
-async function loadSettings(): Promise<void> {
+async function loadSettings(returnFocus = false): Promise<void> {
   if (settingsBusy) return;
   settingsBusy = true;
+  form.setAttribute("aria-busy", "true");
   setSettingsEditable(false);
   settingsLoading.hidden = false;
   settingsMessage.textContent = "";
@@ -368,8 +369,15 @@ async function loadSettings(): Promise<void> {
   } finally {
     settingsLoading.hidden = true;
     settingsBusy = false;
+    form.removeAttribute("aria-busy");
     setSettingsEditable(settings !== undefined);
     reload.disabled = false;
+    if (
+      returnFocus &&
+      document.activeElement === document.body &&
+      !form.closest("[hidden]")
+    )
+      reload.focus({ preventScroll: true });
   }
 }
 
@@ -377,10 +385,12 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!settingsBusy && settings) void saveSettings(settings);
 });
-reload.addEventListener("click", () => void loadSettings());
+reload.addEventListener("click", () => void loadSettings(true));
 
 async function saveSettings(snapshot: Settings): Promise<void> {
+  const focused = document.activeElement;
   settingsBusy = true;
+  form.setAttribute("aria-busy", "true");
   setSettingsEditable(false);
   reload.disabled = true;
   clearPortError();
@@ -446,8 +456,16 @@ async function saveSettings(snapshot: Settings): Promise<void> {
     }
   } finally {
     settingsBusy = false;
+    form.removeAttribute("aria-busy");
     setSettingsEditable(settings !== undefined);
     if (port.getAttribute("aria-invalid") === "true") port.focus();
+    else if (
+      focused instanceof HTMLElement &&
+      form.contains(focused) &&
+      document.activeElement === document.body &&
+      !form.closest("[hidden]")
+    )
+      focused.focus({ preventScroll: true });
     reload.disabled = false;
   }
 }
@@ -659,11 +677,19 @@ async function logout(source: HTMLButtonElement): Promise<void> {
       method: "POST",
       signal: AbortSignal.timeout(12_000),
     });
-    if (!result.ok) throw new Error("Sign-out failed.");
+    const reply = (await result.json()) as { outcome?: string };
+    const unmatched =
+      result.status === 409 && reply.outcome === "no-matching-session";
+    if (
+      !unmatched &&
+      (!result.ok ||
+        !["withdrawn", "pending-canceled"].includes(reply.outcome ?? ""))
+    )
+      throw new Error("Sign-out failed.");
     beginReadingSession();
     clearGallerySelections();
     sessionStorage.removeItem("discovery-page");
-    location.replace("/");
+    location.replace(unmatched ? "/?signout=unmatched" : "/");
   } catch {
     statusElement.textContent = "Sign-out could not be completed. Try again.";
     source.disabled = false;
@@ -676,7 +702,10 @@ async function boot(): Promise<void> {
   try {
     const local = await request<{ status: string }>("/healthz");
     if (local.status !== "ok") throw new Error("Health check failed");
-    statusElement.textContent = "Local server is running";
+    statusElement.textContent =
+      new URLSearchParams(location.search).get("signout") === "unmatched"
+        ? "No matching sign-in was found in this browser. Discovery could not sign out the saved account."
+        : "Local server is running";
     statusElement.dataset.state = "ready";
   } catch {
     loading.hidden = true;

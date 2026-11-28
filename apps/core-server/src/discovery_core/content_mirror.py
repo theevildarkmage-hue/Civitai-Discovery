@@ -94,6 +94,8 @@ class ContentMirror:
         self.provider_retry_at = 0.0
         self.deferred: dict[int, float] = {}
         self.tags_checked = 0
+        self.tag_run_owner: int | None = None
+        self.tags_unavailable = self.tags_excluded = 0
 
     @staticmethod
     def _bytes(path: Path) -> bytes:
@@ -116,8 +118,13 @@ class ContentMirror:
             return rules, self.tag_store.read(rules.owner, rules.generation, now)
         except FileNotFoundError:
             pass
-        except OSError, sqlite3.Error, ContentShape:
+        except (OSError, sqlite3.Error, ContentShape) as error:
             # A corrupt optional cache is never accepted as known-empty evidence.
+            if self.tag_store.corrupt(error):
+                try:
+                    self.tag_store.prepare(known_corrupt=True)
+                except OSError, sqlite3.Error, ContentShape:
+                    pass
             return rules, {}
         try:
             cached = TagCache.model_validate_json(self._bytes(self.legacy_tags_path))
@@ -200,6 +207,8 @@ class ContentMirror:
                 "importState": import_state,
                 "running": running[1] if running and running[0] == owner else None,
                 "tagsChecked": self.tags_checked if running == (owner, "tags") else None,
+                "tagsUnavailable": self.tags_unavailable if self.tag_run_owner == owner else None,
+                "tagsExcluded": self.tags_excluded if self.tag_run_owner == owner else None,
                 "failed": self.failed_for == owner,
                 "generation": self.serial if rules is not None else None,
                 "counts": self.rule_counts if rules is not None else None,
@@ -234,6 +243,8 @@ class ContentMirror:
                 return
             self.running_for = (owner, kind)
             self.failed_for = None
+            self.tag_run_owner = owner if kind == "tags" else None
+            self.tags_unavailable = self.tags_excluded = 0
             self.tags_checked = 0
             self.worker = threading.Thread(
                 target=self._refresh,
@@ -322,8 +333,11 @@ class ContentMirror:
             else:
                 with self.lock:
                     rules = self.rules
-                if rules is None or rules.owner != owner:
-                    raise ContentShape("controls-unavailable")
+                    if rules is None or rules.owner != owner:
+                        raise ContentShape("controls-unavailable")
+                    if self.tag_store.prepare():
+                        self.tag_cache = {}
+                        self.serial = uuid.uuid4().hex
                 self._check_tags(owner, rules.generation, allowed, ids, next_tags)
         except (SocialError, ContentShape, ValidationError, OSError, sqlite3.Error) as error:
             if isinstance(error, SocialError):
@@ -373,6 +387,16 @@ class ContentMirror:
                     list({**retained, **dict.fromkeys(missing, now + 300)}.items())[-MAX_TAGS:]
                 )
                 self.tags_checked += len(fresh)
+                if self.rules is not None and (self.rules.owner, self.rules.generation) == (
+                    owner,
+                    generation,
+                ):
+                    self.tags_unavailable += len(missing)
+                    self.tags_excluded += sum(
+                        not value.ids.isdisjoint(self.rules.tags)
+                        or not value.names.isdisjoint(self.rules.tag_names)
+                        for value in fresh.values()
+                    )
             attempted.update(ids)
             had_missing = had_missing or bool(missing)
             if next_tags is None or self.stop.is_set():
@@ -405,8 +429,13 @@ class ContentMirror:
             updates = {ident: replace(value, observed=now) for ident, value in fresh.items()}
             try:
                 self.tag_store.write(owner, generation, updates, now)
-            except sqlite3.Error:
-                raise OSError("The local tag evidence could not be saved.") from None
+            except (sqlite3.Error, ContentShape) as error:
+                if not self.tag_store.corrupt(error):
+                    raise
+                self.tag_cache = {}
+                self.serial = uuid.uuid4().hex
+                self.tag_store.prepare(known_corrupt=True)
+                self.tag_store.write(owner, generation, updates, now)
             # Existing Audience objects retain their exact evidence snapshot.
             self.tag_cache = {
                 ident: item

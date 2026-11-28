@@ -68,6 +68,32 @@ def sweep_runtime_images(scratch: Path) -> None:
         _reclaim(directory, work)
 
 
+def has_potential_projection(scratch: Path) -> bool:
+    if not scratch.exists():
+        return False
+    try:
+        for index, entry in enumerate(islice(scratch.iterdir(), 257)):
+            if index == 256:
+                return True
+            if entry.name.endswith(".lease") and BOOT_NAME.fullmatch(entry.name[:-6]):
+                # The lease can exist before creation of the corresponding directory.
+                return True
+            receipt = entry / ".projection"
+            if (
+                BOOT_NAME.fullmatch(entry.name)
+                and not entry.is_symlink()
+                and not entry.is_junction()
+                and receipt.exists()
+                and _marked(receipt)
+            ):
+                return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
 @contextmanager
 def runtime_projection(scratch: Path) -> Iterator[tuple[Path, BinaryIO]]:
     """Create a lease before its work directory becomes visible to a reaper."""

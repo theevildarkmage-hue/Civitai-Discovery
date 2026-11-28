@@ -66,8 +66,11 @@ type GateStatus = {
   needsTags?: boolean;
   running: "import" | "tags" | null;
   tagsChecked?: number | null;
+  tagsUnavailable?: number | null;
+  tagsExcluded?: number | null;
   failed: boolean;
   queued?: boolean;
+  completedForReading?: boolean;
   generation: string | null;
 };
 
@@ -518,11 +521,16 @@ export function renderGallery(
           ? "Updating your Civitai controls."
           : data.failed
             ? "Tag checks could not finish. Unchecked artwork remains hidden."
-            : data.queued === false
-              ? "No additional artwork in this window needs a tag check."
-              : "Tag filtering is on. Discovery hides artwork until its tags are checked.";
+            : data.completedForReading
+              ? "Tag checks finished. Show artists to include newly eligible work without changing this reading order."
+              : data.queued === false
+                ? "No additional artwork in this window needs a tag check."
+                : "Tag filtering is on. Discovery hides artwork until its tags are checked.";
     if (data.running === "tags" && data.tagsChecked)
       contentInfo.textContent += ` ${data.tagsChecked.toLocaleString()} checked so far.`;
+    if (data.tagsUnavailable || data.tagsExcluded) {
+      contentInfo.textContent += ` Latest check: ${(data.tagsUnavailable ?? 0).toLocaleString()} with unavailable tag evidence, ${(data.tagsExcluded ?? 0).toLocaleString()} excluded by checked tags.`;
+    }
     window.clearTimeout(tagPoll);
     if (data.running) {
       tagPoll = window.setTimeout(async () => {
@@ -545,11 +553,12 @@ export function renderGallery(
               selected.selectedModels,
             );
           else {
-            updateContent({ ...fresh, queued: false }, selected);
+            updateContent(
+              { ...fresh, queued: false, completedForReading: !fresh.failed },
+              selected,
+            );
             if (!fresh.failed) {
               markReadingCounts?.();
-              contentInfo.textContent =
-                "Tag checks finished. Show artists to include newly eligible work without changing this reading order.";
             }
           }
         } catch {

@@ -211,7 +211,10 @@ def test_retention_keeps_active_pending_recent_and_unowned_versions(tmp_path: Pa
     with runtime_projection(install / "runtime-scratch"):
         prune_staged_versions(install, protected)
         assert all(path.exists() for path in slots)
+    unrelated = install / "runtime-scratch" / "unmarked-operator-note.txt"
+    unrelated.write_bytes(b"keep unrelated file")
     prune_staged_versions(install, protected)
     assert set(versions.iterdir()) == {active, pending, legacy, slots[3], *slots[-2:]}
     assert foreign.read_bytes() == b"unrelated content"
+    assert unrelated.read_bytes() == b"keep unrelated file"
     assert (active / "release.zip").is_file() and (pending / "release.zip").is_file()

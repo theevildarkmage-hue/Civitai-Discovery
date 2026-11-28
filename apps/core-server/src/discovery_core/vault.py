@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import hmac
 import os
 import secrets
 from pathlib import Path
@@ -27,6 +28,12 @@ class Vault:
             raise VaultError("Vault key must contain exactly 32 random bytes.")
         self.path = path
         self.cipher = AESGCM(key)
+        self._snapshot_key = hmac.digest(key, b"civitai-discovery-archive-proof-v1", "sha256")
+
+    def archive_proof(self, owner: int, name: str, content_digest: str) -> str:
+        return hmac.digest(
+            self._snapshot_key, f"{owner}:{name}:{content_digest}".encode(), "sha256"
+        ).hex()
 
     @classmethod
     def from_key_file(cls, root: Path, key_path: Path) -> Vault:
