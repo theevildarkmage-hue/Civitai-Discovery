@@ -1,3 +1,4 @@
+import base64
 import re
 import struct
 import zlib
@@ -6,12 +7,14 @@ from pathlib import Path
 
 import pytest
 
+from scripts import guard
 from scripts.guard import (
     LOCAL_LIST_NAME,
     ROOT,
     examine,
     history_findings,
     pixel_only_png,
+    private_identity_in,
     read_denylist,
     valid_staged_identity,
 )
@@ -49,6 +52,57 @@ def test_private_denylist_and_path() -> None:
     assert examine("status.txt", "only SyntheticIdentifier", ["syntheticidentifier"]) == [
         "private denylist match"
     ]
+
+
+@pytest.mark.parametrize(
+    "variation",
+    [
+        "Synthetic\u200b Identifier",
+        "Synthetic/identifier",
+        "Synthet\u0456c Identifier",
+        "Synthetic%20Identifier",
+        base64.b64encode(b"Synthetic Identifier").decode("ascii"),
+    ],
+)
+def test_private_variant_scan_is_sanitized(variation: str) -> None:
+    assert private_identity_in(variation, ["Synthetic Identifier"])
+    assert examine("status.txt", variation, ["Synthetic Identifier"]) == ["private denylist match"]
+
+
+def test_public_email_domain_is_exact_not_a_prefix() -> None:
+    host = "users.noreply.github.com"
+    assert not examine("public.txt", f"sample@{host}", [])
+    assert "non-pseudonymous email" in examine("public.txt", f"sample@{host}.invalid", [])
+
+
+def test_history_scan_covers_ref_and_complete_path_without_printing_them(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outputs = {
+        ("rev-list", "--objects", "--all", "--reflog", "HEAD"): b"",
+        ("rev-parse", "--show-object-format"): b"sha1\n",
+        ("cat-file", "--batch-all-objects", "--batch"): b"",
+        ("for-each-ref", "--format=%(refname)"): b"refs/heads/Synthetic-Identifier\n",
+        ("log", "--all", "--reflog", "HEAD", "--format=", "--name-only", "-z"): (
+            b"Synthetic/Identifier/readme.md\x00"
+        ),
+    }
+    monkeypatch.setattr(guard, "git", lambda *args: outputs[args])
+    assert guard.verify_history(["Synthetic Identifier"])
+    result = capsys.readouterr().err
+    assert "match in local Git refs" in result and "match in local historical paths" in result
+    assert "Synthetic" not in result and "Identifier" not in result
+
+
+def test_guard_parser_failure_never_prints_the_source_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def malformed() -> int:
+        raise SyntaxError("synthetic private detail")
+
+    monkeypatch.setattr(guard, "inspect_repository", malformed)
+    assert guard.main() == 1
+    assert capsys.readouterr().err == "Guard: repository verification could not be completed\n"
 
 
 def test_private_list_discovery_accepts_bom_and_cannot_be_bypassed_by_override(

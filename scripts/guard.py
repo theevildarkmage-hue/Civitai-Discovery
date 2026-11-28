@@ -2,6 +2,8 @@
 
 import argparse
 import ast
+import base64
+import binascii
 import hashlib
 import os
 import re
@@ -13,6 +15,7 @@ import zlib
 from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIVACY = {
@@ -23,10 +26,33 @@ PRIVACY = {
     "private absolute path": re.compile(
         r"(?i)(?:[a-z]:[\\/]+(?:users|documents and settings)[\\/]+|/(?:home|users)/)[\w.@-]+"
     ),
-    "non-pseudonymous email": re.compile(
-        r"(?i)\b[A-Z0-9._%+-]+@(?!users\.noreply\.github\.com\b|example\.(?:org|com|net)\b)[A-Z0-9.-]+\.[A-Z]{2,}\b"
-    ),
 }
+EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
+PUBLIC_EMAIL_HOSTS = frozenset(
+    {"users.noreply.github.com", "example.org", "example.com", "example.net"}
+)
+BASE64_TEXT = re.compile(r"(?<![\w+/\-])[A-Za-z0-9_+/\-]{16,4096}={0,2}(?![\w+/\-])")
+# Small explicit set of common visual substitutions, not a transliteration dictionary.
+HOMOGLYPHS = str.maketrans(
+    {
+        "а": "a",
+        "с": "c",
+        "е": "e",
+        "і": "i",
+        "ј": "j",
+        "к": "k",
+        "м": "m",
+        "о": "o",
+        "р": "p",
+        "ѕ": "s",
+        "т": "t",
+        "х": "x",
+        "у": "y",
+        "α": "a",
+        "ο": "o",
+        "ν": "v",
+    }
+)
 LOCAL_LIST = "DISCOVERY_PRIVATE_DENYLIST"
 LOCAL_LIST_NAME = "discovery-private-denylist.txt"
 SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
@@ -39,6 +65,9 @@ PRIVATE_STATE = {
     "content-tags.json",
     "content-verified-ratings.json",
     "boot-state.json",
+    "settings.json",
+    "social-signals.json",
+    "capture-schedule.seed",
 }
 PSEUDONYMOUS = re.compile(r"^[^<>\r\n]+ <[^<>@\s]+@users\.noreply\.github\.com>$")
 # Exact approved v3 artwork with ancillary provenance removed. No other binary is exempt.
@@ -143,20 +172,55 @@ def architecture(path: str, source: str) -> list[str]:
 def privacy(path: str, source: str, denylist: list[str]) -> list[str]:
     text = path + "\n" + source
     return [
-        *(label for label, pattern in PRIVACY.items() if pattern.search(text)),
+        *text_findings(text),
         *(["private denylist match"] if private_identity_in(text, denylist) else []),
     ]
 
 
+def text_findings(text: str) -> list[str]:
+    findings = [label for label, pattern in PRIVACY.items() if pattern.search(text)]
+    if any(match.group(1).lower() not in PUBLIC_EMAIL_HOSTS for match in EMAIL.finditer(text)):
+        findings.append("non-pseudonymous email")
+    return findings
+
+
 def normalized(value: str) -> str:
-    return unicodedata.normalize("NFKC", value).casefold()
+    return "".join(
+        char
+        for char in unicodedata.normalize("NFKC", value).casefold()
+        if unicodedata.category(char) != "Cf"
+    )
 
 
 def private_identity_in(source: str, values: list[str]) -> bool:
     if not values:
         return False
-    text = normalized(source)
-    return any(normalized(value) in text for value in values if value)
+    names = [normalized(value).translate(HOMOGLYPHS) for value in values if value]
+    fragments = ["".join(char for char in name if char.isalnum()) for name in names]
+
+    def includes(value: str) -> bool:
+        text = normalized(value).translate(HOMOGLYPHS)
+        if any(name and name in text for name in names):
+            return True
+        compact = "".join(char for char in text if char.isalnum())
+        return any(len(name) >= 8 and name in compact for name in fragments)
+
+    if includes(source):
+        return True
+    if "%" in source:
+        decoded = unquote(source)
+        if decoded != source and (includes(decoded) or includes(unquote(decoded))):
+            return True
+    for match in BASE64_TEXT.finditer(source):
+        data = match.group()
+        try:
+            decoded_bytes = base64.b64decode(data + "=" * (-len(data) % 4), b"-_", validate=True)
+        except binascii.Error:
+            continue
+        if decoded_text := decoded_bytes.decode("utf-8", errors="ignore"):
+            if includes(decoded_text):
+                return True
+    return False
 
 
 def read_denylist(git_dir: Path, *, required: bool = False, extra: Path | None = None) -> list[str]:
@@ -224,11 +288,15 @@ def history_findings(
             content = data.decode("utf-8", errors="replace")
         if private_identity_in(content, values):
             findings["private denylist match in local Git history"] += 1
+        elif kind == b"blob" and values and b"\0" in data and len(data) % 2 == 0:
+            for encoding in ("utf-16-le", "utf-16-be"):
+                if private_identity_in(data.decode(encoding, errors="replace"), values):
+                    findings["private denylist match in local Git history"] += 1
+                    break
         if oid in reachable:
             # Unreachable synthetic detector fixtures are not publishable refs.
-            for label, pattern in PRIVACY.items():
-                if pattern.search(content):
-                    findings[label + " in reachable Git history"] += 1
+            for label in text_findings(content):
+                findings[label + " in reachable Git history"] += 1
         if kind in {b"commit", b"tag"}:
             for line in content.split("\n\n", 1)[0].splitlines():
                 if line.startswith(("author ", "committer ", "tagger ")):
@@ -247,6 +315,14 @@ def verify_history(values: list[str]) -> int:
     findings = history_findings(
         git("cat-file", "--batch-all-objects", "--batch"), reachable, values, hash_bytes
     )
+    for ref in git("for-each-ref", "--format=%(refname)").decode("utf-8").splitlines():
+        for label in privacy(ref, "", values):
+            findings[label + " in local Git refs"] += 1
+    paths = git("log", "--all", "--reflog", "HEAD", "--format=", "--name-only", "-z").split(b"\0")
+    for path in set(paths) - {b""}:
+        name = path.decode("utf-8", errors="replace").strip()
+        for label in privacy(name, "", values):
+            findings[label + " in local historical paths"] += 1
     for label, count in sorted(findings.items()):
         print(f"Guard: {label} ({count})", file=sys.stderr)
     if not findings:
@@ -306,7 +382,7 @@ def valid_staged_identity(name: str, email: str, identity: str, values: list[str
     )
 
 
-def main() -> int:
+def inspect_repository() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--staged", action="store_true")
@@ -367,6 +443,14 @@ def main() -> int:
     if not count:
         print("Guard: tracked privacy, identity and dependency boundaries OK")
     return int(count > 0)
+
+
+def main() -> int:
+    try:
+        return inspect_repository()
+    except OSError, SyntaxError, ValueError, KeyError, subprocess.SubprocessError:
+        print("Guard: repository verification could not be completed", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

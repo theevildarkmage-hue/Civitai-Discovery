@@ -33,3 +33,6 @@ content-controls.json
 content-tags.json
 content-verified-ratings.json
 boot-state.json
+settings.json
+social-signals.json
+capture-schedule.seed

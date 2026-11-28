@@ -31,6 +31,8 @@ jobs:
           version: 0.11.28
       - run: uv sync --locked
         timeout-minutes: 5
+      - run: uv run --locked python scripts/guard.py --history
+        timeout-minutes: 3
       - run: npm ci --ignore-scripts
         timeout-minutes: 5
       - if: runner.os == 'Linux'
