@@ -2,6 +2,8 @@
 
 The platform has three ownership layers. The browser shell is the trusted delivery and composition host, not a fourth feature layer. It mounts SDK blocks, translates callbacks into authenticated capability calls, and owns workspace navigation and lifecycle. Third-party and official packages use the same validated, declarative manifests. Installed packages do not ship arbitrary trusted JavaScript or Python.
 
+The current packages select built-in workflows and block types. Installing a new manifest cannot add an independent executable feature or extend the capability registry. This is the Foundation Preview boundary, not the final independent module architecture.
+
 | Layer | Owns | Does not own |
 | --- | --- | --- |
 | **Core platform** | Identity, vault, authorization, consent, content policy, network and request budgets, media relay, shared metadata, viewing history, domain data services, package verification and recovery. Determines which targets each capability can see or mutate. | Module UI, DOM rendering, module-to-module access, module-specific presentation choices. |

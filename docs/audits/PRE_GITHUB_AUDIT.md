@@ -4,9 +4,9 @@ Audit date **November 27, 2026**. Local development and review only. This report
 
 ## Decision and evidence
 
-The consented D11 provider check passed. The parity register has **81 passed, zero partial, zero failed, zero unimplemented, and one approved deferral** (M07, hosted Supabase).
+At this historical checkpoint the consented D11 provider check passed. The register at that time reported **81 passed, zero partial, zero failed, zero unimplemented, and one approved deferral** (M07, hosted Supabase).
 
-The locally signed-off implementation is **`7f6bf50f9c6fbf1491780e865833e91e070985e9`**. Verification receipt `artifacts/verification/run-3ptmeusx` passed all nine stages, including **502 tests**. The same production build matched **all eight original visual references byte for byte** in `artifacts/verification/run-_0cvqqab`. Documentation commits that record this outcome do not change the tested implementation or harness.
+The locally signed-off implementation is **`7f6bf50f9c6fbf1491780e865833e91e070985e9`**. Verification receipt `artifacts/verification/run-3ptmeusx` passed all nine stages, including **502 tests**. The same production build matched **all eight original visual references byte for byte** in `artifacts/verification/run-_0cvqqab`. This receipt covers that precise commit only. Subsequent commits changed runtime and the verification harness. Do not carry this sign-off forward to a different commit. See the [independent remediation ledger](INDEPENDENT_AUDIT_REMEDIATION.md) for newer evidence.
 
 The first visual comparison `run-1t9k13zv` found 22–24 edge pixels per affected dark desktop and dark/light tablet image, with up to 10 levels in individual RGB channels. All those captures are preserved under `artifacts/pre-github-audit/canonical-first`. The original browser cases repeated in isolation in `run-2jl1ceph`, `run-fkto2pod` and `run-zdcmc3of`. The matching synthetic Gallery and account screens were visually inspected at desktop and tablet sizes in both themes and preserved in `artifacts/pre-github-audit/visual-exact`. No renderer flags, references, tolerance, comparison or app assets changed. Intermittent Chromium edge rasterization remains a repeatability limitation, not a waived comparison.
 

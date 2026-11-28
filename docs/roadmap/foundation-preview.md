@@ -16,7 +16,7 @@ The review candidate must run as the actual built application. Keep test transpo
 | --- | --- | --- |
 | Architecture | Core owns authority and persistence. Shared SDK owns artwork/interaction primitives. Installed modules declare independent capabilities. Static negative controls and real runtime isolation tests pass. | Local architecture evidence in the layer map. Review remaining provider additions against it. |
 | Shell | Icon launcher, dynamic active tabs, account avatar and menu, no redundant routes in the primary tab row, full-width gallery. Desktop and tablet at both themes. | Implemented. Provider avatar protocol and delivery are exercised by the OAuth test with isolated transport. Not live-account verified here. |
-| Behavioral parity | Every applicable row in the parity register has disposition and reproducible evidence. Independent local behavior is implemented and verified even if a hosted test is deferred. | 81 passed. D11's consented provider read passed. M07 remains the approved deferral. |
+| Behavioral parity | Every applicable row in the parity register has disposition and reproducible evidence. Independent local behavior is implemented and verified even if a hosted test is deferred. | The generated table below distinguishes whole-requirement passes, fixture-only verification and open acceptance. D11's historical consented provider read and M07's hosted deferral are separate. |
 | Security | No production auth bypass, module boundary and scope negatives, media revalidation, exactly scoped storage/history, account revocation behavior. | Audit and corrections are in the [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md). Independent review is distinct. |
 | Functional review | Reproducible install, start, empty/failure/normal flows, desktop/tablet browser, expected telemetry and network, reviewable screenshots. | Candidate `7f6bf50`: all nine stages, 502 tests, and all eight unchanged visual references passed. |
 
@@ -24,13 +24,14 @@ The review candidate must run as the actual built application. Keep test transpo
 
 ### Parity progress
 
-Counts are for whole requirements, not passing test cases or implemented subfeatures. Passed includes an accepted supersession where noted in the register. Failed means a known acceptance failure, not missing evidence. Blocked means an external dependency prevents acceptance. Partially functioning rows remain partial even after their scoped tests pass. Update the register and run `uv run --locked python scripts/parity_progress.py --write` together.
+Counts are for whole requirements, not passing test cases or implemented subfeatures. Passed includes an accepted supersession where noted in the register. Fixture-only means the local workflow passed against a simulated service, but its hosted authority is unverified. A row with an open acceptance marker is not eligible for a pass. Failed means a known acceptance failure, not missing evidence. Blocked means an external dependency prevents acceptance. Partially functioning rows remain partial even after their scoped tests pass. Update the register and run `uv run --locked python scripts/parity_progress.py --write` together.
 
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 81 |
-| Partial | 0 |
+| Passed | 75 |
+| Fixture-only | 3 |
+| Partial | 3 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |

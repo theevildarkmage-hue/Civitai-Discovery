@@ -1,10 +1,10 @@
 # Foundation Preview independent-review handoff
 
-This handoff documents the locally signed-off candidate and the reproducible review procedure. D11 is live-verified. The [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) is authoritative for the evidence and publication restrictions. The [parity register](../V3_FEATURE_PARITY.md) documents each requirement.
+This handoff records a historical local checkpoint and its reproducible review procedure. It is not sign-off for a later commit. The current independent findings and commit-specific acceptance are tracked in the [Foundation Stabilization ledger](../audits/INDEPENDENT_AUDIT_REMEDIATION.md). D11 was live-verified at the recorded historical checkpoint. The [pre-GitHub audit](../audits/PRE_GITHUB_AUDIT.md) is authoritative for the evidence and publication restrictions. The [parity register](../V3_FEATURE_PARITY.md) documents each requirement.
 
 ## Candidate and evidence
 
-Candidate `7f6bf50f9c6fbf1491780e865833e91e070985e9` records **81 passed, zero partial, zero failed, one blocked, and zero unimplemented**. M07, hosted Supabase, is the only approved deferral. Production remained untouched and no remote was created or used.
+The earlier register at `7f6bf50f9c6fbf1491780e865833e91e070985e9` recorded **81 passed, zero partial, zero failed, one blocked, and zero unimplemented**. The new review distinguishes fixture-only rows from passes. M07, hosted Supabase, remains deferred. Production remained untouched and no remote was created or used.
 
 | Gate | Evidence at this checkpoint |
 | --- | --- |

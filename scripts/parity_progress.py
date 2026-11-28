@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REGISTER = ROOT / "docs/V3_FEATURE_PARITY.md"
 GATE = ROOT / "docs/roadmap/foundation-preview.md"
-STATUSES = ("Passed", "Partial", "Failed", "Blocked", "Not implemented")
+STATUSES = ("Passed", "Fixture-only", "Partial", "Failed", "Blocked", "Not implemented")
 OPEN = "<!-- parity-progress:start -->"
 CLOSE = "<!-- parity-progress:end -->"
 
@@ -21,8 +21,11 @@ def summary(register: str) -> str:
         dispositions = re.findall(r"<!-- disposition: ([a-z -]+) -->", row[0])
         if ident in ids or len(dispositions) != 1 or dispositions[0].capitalize() not in STATUSES:
             raise ValueError(f"Invalid or duplicate parity disposition for {ident}")
+        status = dispositions[0].capitalize()
+        if status == "Passed" and "<!-- acceptance-open:" in row[0]:
+            raise ValueError(f"Passed disposition still has open acceptance for {ident}")
         ids.add(ident)
-        counts[dispositions[0].capitalize()] += 1
+        counts[status] += 1
     if not ids:
         raise ValueError("The register is empty.")
     lines = [OPEN, "| Parity disposition | Requirements |", "| --- | ---: |"]

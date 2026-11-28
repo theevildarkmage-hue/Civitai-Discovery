@@ -306,3 +306,7 @@ def test_foundation_progress_counts_whole_requirements_once() -> None:
         summary(partial + "\n" + partial)
     with pytest.raises(ValueError, match="D01"):
         summary(partial.replace("partial -->", "unknown -->"))
+    fixture = passed.replace("passed -->", "fixture-only -->")
+    assert "| Fixture-only | 1 |" in summary(fixture)
+    with pytest.raises(ValueError, match="D02"):
+        summary(passed + " <!-- acceptance-open: live verification -->")
