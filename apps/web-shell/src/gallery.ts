@@ -79,6 +79,7 @@ type RecommendationStatus = {
   failed: boolean;
   partial: boolean;
   retryAfter?: number;
+  modelPending?: number;
   tagCoverage?: {
     total: number;
     analyzed: number;
@@ -650,7 +651,9 @@ export function renderGallery(
       : current.ready
         ? tags?.pending
           ? "Continue tag preparation"
-          : "Refresh recommendations"
+          : current.modelPending
+            ? "Continue recommendation preparation"
+            : "Refresh recommendations"
         : "Prepare recommendations";
     const wait = current.retryAfter ?? 0;
     prepare.disabled = current.refreshing || current.busy || wait > 0;
@@ -669,6 +672,8 @@ export function renderGallery(
             : current.provisional
               ? "Showing a preliminary order based on your saved activity. Prepare recommendations to match artwork tags."
               : "Prepare this window using your reactions, recent work, and public creator details.";
+    if (current.modelPending && !current.failed && !current.refreshing)
+      recommendationInfo.textContent += ` Model checks still pending for ${current.modelPending.toLocaleString()} creator previews.`;
     if (wait)
       recommendationInfo.textContent += current.failed
         ? ` Try again in about ${wait} seconds.`

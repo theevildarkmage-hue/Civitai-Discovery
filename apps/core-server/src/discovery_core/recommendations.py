@@ -338,16 +338,40 @@ class Context:
             progress(tag_coverage(image_ids, results))
         return {ident: row for ident, row in results.items() if row is not None}
 
-    def cover_resources(self, image_ids: tuple[int, ...]) -> dict[int, tuple[int, ...]]:
+    def cover_resources(
+        self,
+        image_ids: tuple[int, ...],
+        store: RecommendationTags | None,
+        admitted: Callable[[], AbstractContextManager[None]],
+    ) -> dict[int, tuple[int, ...]]:
+        generation = store.generation(self.owner) if store is not None else 0
         result = {}
-        for start in range(0, len(image_ids), 12):
-            one = image_ids[start : start + 12]
+        if store is not None:
+            result.update(store.lookup_models(self.owner, image_ids))
+        pending = tuple(ident for ident in image_ids if ident not in result)[:MAX_WIRE_COVERS]
+        for start in range(0, len(pending), 12):
+            if time.monotonic() >= self.deadline:
+                break
+            one = pending[start : start + 12]
             batch = self.gateway.trait_batch(
                 "image.getResources", one, self.owner, self.stop, self.deadline, self.allowed
             )
-            for ident, item in zip(one, batch, strict=True):
-                if (known := model_versions(item, ident)) is not None:
-                    result[ident] = known
+            observed = {
+                ident: known
+                for ident, item in zip(one, batch, strict=True)
+                if (known := model_versions(item, ident)) is not None
+            }
+            if store is not None:
+                credentials = self.gateway.credential()
+                with admitted():
+                    if (
+                        self.stop.is_set()
+                        or credentials is None
+                        or credentials[0] != self.owner
+                        or not store.record_models(self.owner, generation, observed)
+                    ):
+                        raise SocialError("account-unavailable")
+            result.update(observed)
         return result
 
 
@@ -502,6 +526,7 @@ def prepare_candidates(
     baseline_store: ComparisonBaseline | None = None,
     admitted: Callable[[], AbstractContextManager[None]] = nullcontext,
     progress: Callable[[TagCoverage], None] = lambda _: None,
+    model_progress: Callable[[int], None] = lambda _: None,
 ) -> tuple[list[Candidate], bool]:
     ratings = sum(LEVELS[name] for name in scope.ratings)
     base, observed_baseline, incomplete_baseline = comparison_evidence(
@@ -569,8 +594,10 @@ def prepare_candidates(
         )
         models = {ident: ids for ident, ids in archive.cover_models(relevant).items() if ids}
         missing = tuple(ident for ident in relevant if ident not in models)
-        models.update(context.cover_resources(missing))
-        partial = partial or any(ident not in models for ident in missing)
+        models.update(context.cover_resources(missing, tag_store, admitted))
+        model_pending = sum(ident not in models for ident in missing)
+        model_progress(model_pending)
+        partial = partial or model_pending > 0
     partial = (
         partial
         or len(features) != len(covers)
@@ -647,6 +674,7 @@ class Recommendations:
         self.retry_at = 0.0
         self.worker: threading.Thread | None = None
         self.tag_progress: tuple[Scope, TagCoverage] | None = None
+        self.model_progress: tuple[Scope, int] | None = None
 
     def begin(
         self,
@@ -662,6 +690,7 @@ class Recommendations:
             self.in_progress = scope
             self.failed = None
             self.tag_progress = None
+            self.model_progress = None
             cancel = threading.Event()
             self.job_cancel = cancel
             self.worker = threading.Thread(
@@ -683,6 +712,8 @@ class Recommendations:
                 self.failed = None
             if self.tag_progress is not None and self.tag_progress[0].owner == owner:
                 self.tag_progress = None
+            if self.model_progress is not None and self.model_progress[0].owner == owner:
+                self.model_progress = None
         if self.tags is not None:
             self.tags.erase(owner)
         if self.baseline is not None:
@@ -799,6 +830,11 @@ class Recommendations:
                 if not cancel.is_set() and self.in_progress == scope:
                     self.tag_progress = scope, value
 
+        def model_progress(pending: int) -> None:
+            with self.lock:
+                if not cancel.is_set() and self.in_progress == scope:
+                    self.model_progress = scope, pending
+
         @contextmanager
         def admitted() -> Iterator[None]:
             if not allowed():
@@ -862,6 +898,7 @@ class Recommendations:
                     baseline_store=self.baseline,
                     admitted=admitted,
                     progress=progress,
+                    model_progress=model_progress,
                 )
                 if rows
                 else ([], False)
@@ -928,6 +965,8 @@ class Recommendations:
         }
         if self.tag_progress is not None and self.tag_progress[0] == scope:
             state["tagCoverage"] = self.tag_progress[1]
+        if self.model_progress is not None and self.model_progress[0] == scope:
+            state["modelPending"] = self.model_progress[1]
         return state
 
     def status(self, scope: Scope, view: PlanView) -> dict[str, object]:

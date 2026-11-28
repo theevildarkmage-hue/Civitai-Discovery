@@ -1,5 +1,6 @@
 import json
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from typing import Final
@@ -153,3 +154,42 @@ def test_held_provider_response_cannot_record_under_a_retired_owner(tmp_path: Pa
         old.cover_tags([work], store, reports.append)
     assert reports[-1]["pending"] == 1
     assert store.lookup(OWNER, (1,)) == store.lookup(OWNER + 1, (1,)) == {}
+
+
+def test_model_budget_resumes_across_restart_and_keeps_known_empty(tmp_path: Path) -> None:
+    path = tmp_path / "ranking.sqlite"
+    now = [10_000.0]
+    targets = tuple(range(1, 311))
+    fetched: list[int] = []
+
+    def wire(request: httpx.Request) -> httpx.Response:
+        assert all(
+            name == "image.getResources" for name in request.url.path.split("/")[-1].split(",")
+        )
+        ids = [entry["json"]["id"] for entry in json.loads(request.url.params["input"]).values()]
+        assert 1 <= len(ids) <= 12
+        fetched.extend(ids)
+        return httpx.Response(
+            200,
+            json=[
+                envelope(
+                    [{"imageId": ident, "detected": True, "modelVersionId": 9}] if ident % 2 else []
+                ).json()
+                for ident in ids
+            ],
+        )
+
+    gateway = SocialGateway(credentials, httpx.MockTransport(wire))
+    for total in (96, 192, 288, 310, 310):
+        store = RecommendationTags(path, lambda: now[0])
+        context = Context(gateway, OWNER, Event(), lambda: True)
+        known = context.cover_resources(targets, store, nullcontext)
+        assert fetched == list(targets[:total])
+        assert len(known) == total and known[1] == (9,) and known[2] == ()
+        assert not store.lookup_models(OWNER + 1, targets)
+
+    now[0] += RECHECK
+    assert not store.lookup_models(OWNER, targets)
+    generation = store.generation(OWNER)
+    store.erase(OWNER)
+    assert not store.record_models(OWNER, generation, {1: (9,)})

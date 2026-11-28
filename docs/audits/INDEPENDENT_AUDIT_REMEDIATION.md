@@ -1,0 +1,57 @@
+# Foundation Stabilization findings ledger
+
+Goal 1 is in progress. This ledger does not supersede the audits, the phase ledger, or earlier evidence receipts. Audits were performed at `c56ff76` (ChatGPT source review) and `fea7e52` (Claude independent execution). Remediation starts at `c1f741b`. Raw audit files and verification outputs are retained locally, not published.
+
+Use separate evidence scopes: source inspection, local integration, built browser with synthetic services, independently executed audit, previously reported live, hosted CI, and unverified. Only final-commit hosted runs count toward the three-run gate. Hosted CI tests use fixtures and do not establish hosted Supabase authority.
+
+## Gate A
+
+| Finding | Acceptance | State and evidence |
+|---|---|---|
+| Claude R-01 | Three consecutive full runs on Ubuntu and Windows at one final commit. Both platforms remain independently visible, with build and advisory stages. | Open. One full green workflow at the pre-remediation baseline [46094039576](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46094039576). |
+| ChatGPT A01 | Mypy accepts native launcher flags on both platform targets. Native startup and cleanup semantics unchanged. | Already fixed at `e963f17`, verified on both runners at `c1f741b` using `test_core_update_launcher.py`. Final gate still open. |
+| ChatGPT A09 | Keep independent CI results, no fail-fast cancellation or weakened verification. | Matrix fail-fast disabled at `12bb6ad`. Final gate still open. |
+| PA-01 | 150 style-matching creators remain available in For You and Emerging across three passes, with zero pending after preparation. Larger model batches make progress without refetching confirmed evidence on restart. Preserve scoped ranking and ordering. | Reproduced at `c1f741b`: 96 passed and 150 failed at the local lookup limit. Candidate passed both independent audit cases and 23 repository integration/browser cases. Inspected desktop dark and tablet light captures. Pinned v3 `server.py:day_view_order` ranks the entire authorized set using the actually displayed covers. The fix preserves ranking and separates local batch size from the provider budget. Final gate pending. |
+| SH-01 | Known expired session sign-out clears its owner grant and stops collection. Unknown/forged cookies cannot clear another owner's grant. Test with fixture time and provider, including expired/pending/valid states. | Open. Independent audit reproduction. |
+| DP-01 | Unhandled provider/worker fault cannot silently stop background work. Observe sanitized liveness, subsequent successful work and orderly shutdown. | Open. Independent audit reproduction. |
+| PA-02 | Resolve authorized 12,240- and 30,000-artwork scopes with bounded automatic continuation and no repeated eviction. Keep unknown tags fail-closed across restart, owner and filter changes. | Open. Owner approved fail-closed scalable continuation. |
+| AR-12 | Clearly label historical evidence and tie new proof to exact SHA and source delta. | Open. |
+| PB-01 | Distinguish fixture Community behavior from live hosted authority before counting parity. | Open. |
+| PA-06 | Reconcile all 82 rows with individual evidence, including relevant unsupported claims and intentional differences. | Open. |
+| ChatGPT A03 | Compare fresh captures to all eight original baselines without replacing them. Report intermittent raster evidence and independent reproducibility separately. | Open. |
+| ChatGPT A08 | Preserve separately authorized hosted, native, LAN, transition and scale gates. Review R01–R33. | Open for reconciliation. |
+
+## Gate B intake
+
+| Findings | Acceptance | Intake state |
+|---|---|---|
+| PV-05 | Isolated source-only reproducible build excludes planted untracked or ignored runtime state. Inspect exact wheel and sdist entries and notices. | Open |
+| AR-03, SP-05 | Fifteen-permission manifest installs and enables with exact grant. Reject a subset or superset. | Open |
+| AR-02, SP-01 | Reserve privileged official provenance. Equivalent allowed manifests work under different IDs and untrusted lookalikes cannot acquire core authority. | Open |
+| DP-03, SH-04 | Corrupt auxiliary stores and boot receipts enter explicit safe recovery. Retain source bytes. Corrupt archive remains restorable with authorization. | Open |
+| SH-03 | All new private routes/methods fail closed without classification. Verify inventory and negative control. | Open |
+| PB-02, PB-03, SH-06 | Validate fixture wire distinctions for denial, rate limits, quota and outage. Preserve consent, idempotency and no write replay. | Open |
+| L-01, L-02 | A delayed settings read can neither overwrite a permitted edit nor allow misleading success. Verify responsive, keyboard, focus and sizing workflows. | Open, some toolbar fixes predate intake |
+| SP-04, DP-08 | Recover owned abandoned staging after termination without removing live work or user backups. | Open |
+| PV-01–03, PV-06–12, PV-14, PV-16, ChatGPT A04 | Match synthetic privacy variants, historical paths and refs. Redact errors. Keep the private denylist out of hosted CI and all published objects. Separate owner-controlled repository settings. | Open |
+| PV-04 | Remove unnecessary current header metadata, preserve decoded pixels and repin the hash without rewriting history. | Owner approved, open |
+| PV-15 | Keep current authorized asset and document branding decision separately. | Owner decision if branding changes are needed |
+| SP-02, SP-03, ChatGPT A06 | Repacking cannot bypass known security revocation. Persist it before accepting, and test write failure and lost receipt/restart. | Open |
+| ChatGPT A05 | Reproduce controlled job selection/replacement before claiming a stale-generation defect. Stale receipts must not affect a new package generation. | Unverified hypothesis |
+| SH-02, SH-05, SH-08, SH-09 | Verify bounded browser flows, replay exclusion, cleanup of rejected grants, safe TLS/validation responses. | Open for reconciliation |
+| SH-07 | Establish provider ownership and intended OAuth access-token routing from public first-party sources before considering any change. No live token probe. | Evidence review in progress, routing unchanged |
+| PA-04, PA-05, PA-07–09, SP-13, PB-05 | Map available mutation evidence to requirements, add meaningful negative controls and distinguish equivalent or unreachable cases. | Open |
+
+## Gate C tracking
+
+| Findings | Next evidence / approval |
+|---|---|
+| DP-02, DP-10, DP-11 | Same-corpus gallery/nav/overview and Time Machine measurements with realistic row widths. Large-scale and low-memory gates remain separate. |
+| DP-04, DP-05, DP-06, DP-13, DP-14 | Catch-up or explicit gaps after downtime, pause/resume, malformed records without false complete coverage, clock rollback and bounded disk-full behavior. |
+| DP-07 | Shared fixture pacing across consumers, including a shared 429 cooldown and interactive fairness. No live load test. |
+| DP-S1, DP-S2, DP-S3 | Fixture counts and documented budget assumptions, conditional reads, notice pacing and authority preservation. No hosted calls. |
+| PA-03 | Compare Emerging against the pinned v3 oracle and distinguish approved differences from defects. |
+| SP-06–10 | Assess health rollback, rotation, same-user trust and durable provenance. Preserve native release and migration approval boundaries. |
+| AR-10, AR-11, DP-09 | Owner decisions for official package availability and manual multi-store backup scope. |
+| AR-01, AR-04–09, ChatGPT A02, A07, A10 | Current data-only contracts are not the final architecture. Goal 2 implementation and broader runtime remain out of scope. Improve Goal 1 boundary assurance without expanding extension authority. |
+| SP-11, SP-12, SP-14–16, AR-13–19, DP-12, DP-15–17, PB-04, PB-06–08, PA-10, PV-13, PV-17–18 | Reconcile each informational item with local evidence, classify hypotheses distinctly and track unresolved gates. Do not infer findings from IDs alone. |

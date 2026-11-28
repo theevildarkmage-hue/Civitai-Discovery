@@ -1,4 +1,4 @@
-"""Durable owner-scoped tag outcomes for ranking, never for visibility policy."""
+"""Durable owner-scoped artwork evidence for ranking, never for visibility policy."""
 
 import json
 import sqlite3
@@ -28,19 +28,25 @@ class RecommendationTags:
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             application = db.execute("PRAGMA application_id").fetchone()[0]
-            if (version, application) == (1, APPLICATION):
+            if (version, application) == (2, APPLICATION):
                 return
-            if (version, application) != (0, 0) or db.execute(
-                "SELECT 1 FROM sqlite_master LIMIT 1"
-            ).fetchone() is not None:
-                raise ValueError("Unknown recommendation tag cache.")
+            if (version, application) != (1, APPLICATION):
+                if (version, application) != (0, 0) or db.execute(
+                    "SELECT 1 FROM sqlite_master LIMIT 1"
+                ).fetchone() is not None:
+                    raise ValueError("Unknown recommendation tag cache.")
+                db.execute(
+                    "CREATE TABLE results(owner INTEGER NOT NULL, id INTEGER NOT NULL, "
+                    "tags TEXT, checked INTEGER NOT NULL, PRIMARY KEY(owner,id)) STRICT"
+                )
+                db.execute("CREATE INDEX tag_recommendation_age ON results(checked,owner,id)")
+                db.execute(f"PRAGMA application_id={APPLICATION}")
             db.execute(
-                "CREATE TABLE results(owner INTEGER NOT NULL, id INTEGER NOT NULL, "
-                "tags TEXT, checked INTEGER NOT NULL, PRIMARY KEY(owner,id)) STRICT"
+                "CREATE TABLE resources(owner INTEGER NOT NULL, id INTEGER NOT NULL, "
+                "models TEXT NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY(owner,id)) STRICT"
             )
-            db.execute("CREATE INDEX tag_recommendation_age ON results(checked,owner,id)")
-            db.execute(f"PRAGMA application_id={APPLICATION}")
-            db.execute("PRAGMA user_version=1")
+            db.execute("CREATE INDEX resource_recommendation_age ON resources(checked,owner,id)")
+            db.execute("PRAGMA user_version=2")
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -121,4 +127,60 @@ class RecommendationTags:
         with self.lock:
             self.retired[owner] = self.retired.get(owner, 0) + 1
             with self._db() as db:
+                db.execute("BEGIN IMMEDIATE")
                 db.execute("DELETE FROM results WHERE owner=?", (owner,))
+                db.execute("DELETE FROM resources WHERE owner=?", (owner,))
+
+    def lookup_models(self, owner: int, artwork: Sequence[int]) -> dict[int, tuple[int, ...]]:
+        if len(artwork) > MAX_SCOPE:
+            raise ValueError("Recommendation resource scope exceeds its budget.")
+        result: dict[int, tuple[int, ...]] = {}
+        now = int(self.clock())
+        with self._db() as db:
+            for start in range(0, len(artwork), 200):
+                batch = artwork[start : start + 200]
+                slots = ",".join("?" for _ in batch)
+                for ident, stored in db.execute(
+                    f"SELECT id,models FROM resources WHERE owner=? AND id IN ({slots}) "  # noqa: S608
+                    "AND checked>? AND checked<=?",
+                    (owner, *batch, now - RECHECK, now),
+                ):
+                    if len(stored) > 1024:
+                        continue
+                    try:
+                        value = json.loads(stored)
+                    except ValueError, RecursionError:
+                        continue
+                    if (
+                        isinstance(value, list)
+                        and len(value) <= 32
+                        and all(type(item) is int and 0 < item < 2**63 for item in value)
+                    ):
+                        result[ident] = tuple(value)
+        return result
+
+    def record_models(
+        self, owner: int, generation: int, values: Mapping[int, tuple[int, ...]]
+    ) -> bool:
+        if len(values) > 12:
+            raise ValueError("Invalid recommendation resource batch size.")
+        now = int(self.clock())
+        with self.lock:
+            if self.retired.get(owner, 0) != generation:
+                return False
+            if not values:
+                return True
+            with self._db() as db:
+                db.executemany(
+                    "INSERT INTO resources VALUES(?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET "
+                    "models=excluded.models,checked=excluded.checked WHERE excluded.checked>=checked",
+                    ((owner, ident, json.dumps(models), now) for ident, models in values.items()),
+                )
+                size = db.execute("SELECT count(*) FROM resources").fetchone()[0]
+                if size > CAPACITY:
+                    db.execute(
+                        "DELETE FROM resources WHERE rowid IN (SELECT rowid FROM resources "
+                        "ORDER BY checked,owner,id LIMIT ?)",
+                        (size - CAPACITY,),
+                    )
+            return True

@@ -502,23 +502,25 @@ class ArchiveGallery:
     def cover_models(self, ids: tuple[int, ...]) -> dict[int, tuple[int, ...]]:
         if not ids:
             return {}
-        if len(ids) > 96:
+        if len(ids) > MAX_OFFSET + PAGE_SIZE:
             raise ValueError("Too many enriched covers.")
-        holes = ",".join("?" for _ in ids)
         result = {}
         with self.archive.connection() as db:
-            for row in db.execute(
-                f"SELECT id,model_versions FROM metadata WHERE id IN ({holes})",  # noqa: S608
-                ids,
-            ):
-                try:
-                    items = json.loads(row["model_versions"])
-                except ValueError, RecursionError:
-                    continue
-                if isinstance(items, list):
-                    result[row["id"]] = tuple(
-                        value for value in items[:32] if type(value) is int and value > 0
-                    )
+            for start in range(0, len(ids), 96):
+                batch = ids[start : start + 96]
+                holes = ",".join("?" for _ in batch)
+                for row in db.execute(
+                    f"SELECT id,model_versions FROM metadata WHERE id IN ({holes})",  # noqa: S608
+                    batch,
+                ):
+                    try:
+                        items = json.loads(row["model_versions"])
+                    except ValueError, RecursionError:
+                        continue
+                    if isinstance(items, list):
+                        result[row["id"]] = tuple(
+                            value for value in items[:32] if type(value) is int and value > 0
+                        )
         return result
 
     def visible_covers(
