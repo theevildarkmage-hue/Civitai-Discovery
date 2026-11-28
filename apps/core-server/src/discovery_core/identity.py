@@ -392,7 +392,9 @@ class Identity:
                 self.flow = None
                 return None, None
             record = self._load()
-            if record.browser_sessions.get(digest(raw_session), 0) <= self.clock():
+            # The current binding can withdraw its grant after expiry. Expiry still
+            # forbids authentication, and replacement removes the previous binding.
+            if digest(raw_session) not in record.browser_sessions:
                 return None, None
             self._save(VaultRecord(owner_id=record.owner_id))
             self.flow = None

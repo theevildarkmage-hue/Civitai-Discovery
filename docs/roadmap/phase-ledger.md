@@ -2,6 +2,8 @@
 
 Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 
+The [Foundation Stabilization findings ledger](../audits/INDEPENDENT_AUDIT_REMEDIATION.md) tracks the independent audit remediations and their separate local and hosted acceptance gates.
+
 | Phase | Status | Requirements | Started | Ended / checkpoint |
 |---|---|---|---|---|
 | P0 — Reference and stack | PASSED | R11 R16 R27 R28 | 2026-11-26 | 2026-11-26 / 523d823 |

@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 import httpx
 import pytest
 from conftest import serve
+from discovery_core.identity import SESSION_TTL
 from discovery_core.identity_http import LOCAL_SESSION, BrowserIdentity, make_identity
 from discovery_core.identity_transport import (
     COLLECTIONS_READ,
@@ -51,6 +52,49 @@ def test_state_cancellation_replay_and_identity_lock(tmp_path: Path) -> None:
         authorize(auth, fake)
     assert auth.vault.load().owner_id == MEMBER
     assert fake.enrolled == {MEMBER}
+
+
+@pytest.mark.parametrize("provider_down", [False, True])
+def test_expired_current_session_can_withdraw_but_cannot_authenticate(
+    tmp_path: Path, provider_down: bool
+) -> None:
+    fake = ProviderFixture()
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    displaced = authorize(auth, fake)
+    fake.clock += 4
+    browser = authorize(auth, fake)
+    assert auth.collection_credential() is not None
+    fake.clock += SESSION_TTL + 1
+    assert not auth.status(browser).authenticated
+    assert not auth.active_local_owner()
+
+    for unbound in (None, "invalid", "z" * 43, displaced):
+        auth.revoke(auth.logout(unbound))
+        assert auth.vault.load().civitai is not None
+        assert fake.logout_calls == 0
+
+    fake.civitai_down = fake.cloud_down = provider_down
+    auth.revoke(auth.logout(browser))
+    record = auth.vault.load()
+    assert record.owner_id == MEMBER
+    assert record.civitai is None and record.cloud is None
+    assert not record.browser_sessions
+    assert auth.collection_credential() is None
+    assert fake.logout_calls == (0 if provider_down else 3)
+    assert auth.logout(browser) == (None, None)
+
+
+def test_pending_session_sign_out_ends_enrollment_retry(tmp_path: Path) -> None:
+    fake = ProviderFixture(cloud_down=True)
+    auth = fake.build(tmp_path, "http://localhost:8907/oauth/callback")
+    pending = authorize(auth, fake)
+    assert auth.status(pending).blocked == "enrollment-pending"
+    auth.revoke(auth.logout("z" * 43))
+    assert auth.status(pending).blocked == "enrollment-pending"
+    auth.revoke(auth.logout(pending))
+    assert auth.status(pending).blocked != "enrollment-pending"
+    assert not auth.vault.path.exists()
+    assert fake.logout_calls == 0
 
 
 def test_outages_never_turn_denial_into_offline_access(tmp_path: Path) -> None:
