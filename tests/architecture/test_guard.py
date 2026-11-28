@@ -34,6 +34,28 @@ def test_literal_credential_findings_use_categories_without_echoing_data() -> No
     encoded = ".".join("eyJ" + "A" * 26 if i < 2 else "B" * 32 for i in range(3))
     assert examine("sample.txt", encoded, []) == ["JWT-shaped credential"]
     assert examine("sample.txt", "client_secret = settings.client_secret", []) == []
+    unquoted = "token = " + "Fixture" + "34A" * 9
+    assert examine("sample.txt", unquoted, []) == ["unquoted credential assignment"]
+    literal = '"secret": "' + "FixtUre" + "39k" * 4 + '"'
+    assert examine("sample.txt", literal, []) == ["short or generic credential assignment"]
+
+
+def test_web_flow_exception_is_only_for_commit_metadata() -> None:
+    oid = b"a" * 40
+    webflow = guard.WEB_COMMITTER.encode("ascii")
+
+    def frame(data: bytes) -> bytes:
+        return oid + b" commit " + str(len(data)).encode() + b"\n" + data + b"\n"
+
+    author = b"author Fixture <fixture@users.noreply.github.com> 0 +0000\n"
+    commit = b"committer " + webflow + b" 0 +0000\n"
+    assert not history_findings(
+        frame(author + commit + b"gpgsig synthetic\n\nmessage"), {oid}, [], 20
+    )
+    assert history_findings(frame(author + commit + b"\nmessage"), {oid}, [], 20)
+    assert history_findings(
+        frame(author + commit + b"gpgsig synthetic\n\n" + webflow), {oid}, [], 20
+    )
 
 
 def test_reviewed_header_rejects_ancillary_chunks_bad_crc_and_trailers() -> None:
@@ -72,6 +94,12 @@ def test_private_denylist_and_path() -> None:
         "Synthet\u0456c Identifier",
         "Synthetic%20Identifier",
         base64.b64encode(b"Synthetic Identifier").decode("ascii"),
+        base64.b32encode(b"Synthetic Identifier").decode("ascii"),
+        base64.b85encode(b"Synthetic Identifier").decode("ascii"),
+        base64.b64encode(base64.b64encode(b"Synthetic Identifier")).decode("ascii"),
+        b"Synthetic Identifier".hex(),
+        "Synthetic&#32;Identifier",
+        "U3ludGhldGljIElk\nZW50aWZpZXI=",
     ],
 )
 def test_private_variant_scan_is_sanitized(variation: str) -> None:
@@ -177,6 +205,10 @@ def test_history_checks_deleted_content_commit_messages_and_filenames() -> None:
         "content-verified-ratings.json",
         "boot-state.json",
         "server.lock",
+        "snapshot.owner-proof",
+        "module-revocations.json.retained-fixture",
+        "package-provenance/receipt.json",
+        "retained-content-tags-fixture/notes.txt",
     ],
 )
 def test_privacy_guard_rejects_local_artifacts_even_as_text(name: str) -> None:
@@ -375,5 +407,8 @@ def test_foundation_progress_counts_whole_requirements_once() -> None:
         summary(partial.replace("partial -->", "unknown -->"))
     fixture = passed.replace("passed -->", "fixture-only -->")
     assert "| Fixture-only | 1 |" in summary(fixture)
-    with pytest.raises(ValueError, match="D02"):
-        summary(passed + " <!-- acceptance-open: live verification -->")
+    difference = passed.replace("passed -->", "intentional difference -->")
+    assert "| Intentional difference | 1 |" in summary(difference)
+    for marker in ("acceptance-open:", "acceptance-open", "Acceptance-Open:"):
+        with pytest.raises(ValueError, match="D02"):
+            summary(passed + f" <!-- {marker} live verification -->")

@@ -1,5 +1,9 @@
 # Phase ledger
 
+## Reopened stabilization gate
+
+Independent review of `427a1fa` found that the three green hosted runs did not settle real-browser sign-out, primary archive recovery, trust-state recovery, scheduler isolation or two mutation controls. The [current closure handoff](../audits/GOAL_1_CLOSURE.md) and [individual ledger](../audits/GOAL_1_CLOSURE_FINDINGS.md) supersede earlier stabilization closure claims. The next verification must run the complete clean-checkout gate, the unchanged eight-reference comparison, full-history privacy and three exact-SHA hosted Windows and Ubuntu attempts. Goal 2 and deployed integrations remain out of scope.
+
 Date basis: America/Chicago. Baseline deef3e0 is the approved playbook only.
 
 The [Foundation Stabilization findings ledger](../audits/INDEPENDENT_AUDIT_REMEDIATION.md) tracks the independent audit remediations and their separate local and hosted acceptance gates.

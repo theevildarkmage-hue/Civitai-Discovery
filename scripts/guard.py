@@ -5,6 +5,7 @@ import ast
 import base64
 import binascii
 import hashlib
+import html
 import os
 import re
 import struct
@@ -28,6 +29,18 @@ PRIVACY = {
         r"password|passwd|service_role(?:_key)?)\b[\x22\x27]?\s*[:=]\s*"
         r"([\x22\x27])[A-Za-z0-9+/_.-]{24,1024}\1"
     ),
+    "unquoted credential assignment": re.compile(
+        r"(?im)^\s*(?:export\s+)?(?:client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|"
+        r"password|passwd|service_role(?:_key)?|secret|token)\s*=\s*"
+        r"(?=[A-Za-z0-9_/+.-]{20,1024}\s*$)(?=[A-Za-z0-9_/+.-]*[0-9])"
+        r"(?=[A-Za-z0-9_/+.-]*(?-i:[A-Z]))(?=[A-Za-z0-9_/+.-]*(?-i:[a-z]))[A-Za-z0-9_/+.-]+\s*$"
+    ),
+    "short or generic credential assignment": re.compile(
+        r"(?i)\b(?:client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|secret|token)\b"
+        r"[\x22\x27]?\s*[:=]\s*([\x22\x27])(?=[A-Za-z0-9_/+.-]{16,1024}\1)"
+        r"(?=[A-Za-z0-9_/+.-]*[0-9])(?=[A-Za-z0-9_/+.-]*(?-i:[A-Z]))"
+        r"(?=[A-Za-z0-9_/+.-]*(?-i:[a-z]))[A-Za-z0-9_/+.-]+\1"
+    ),
     "JWT-shaped credential": re.compile(
         r"\beyJ[A-Za-z0-9_-]{12,1024}\.eyJ[A-Za-z0-9_-]{12,4096}\.[A-Za-z0-9_-]{24,1024}\b"
     ),
@@ -40,6 +53,10 @@ PUBLIC_EMAIL_HOSTS = frozenset(
     {"users.noreply.github.com", "example.org", "example.com", "example.net"}
 )
 BASE64_TEXT = re.compile(r"(?<![\w+/\-])[A-Za-z0-9_+/\-]{16,4096}={0,2}(?![\w+/\-])")
+HEX_TEXT = re.compile(r"(?<![\w])(?:[A-Fa-f0-9]{2}){6,2048}(?![\w])")
+BASE32_TEXT = re.compile(r"(?<![\w])(?i:[A-Z2-7]{12,4096}={0,6})(?![\w])")
+BASE85_TEXT = re.compile(r"[A-Za-z0-9!#$%&()*+;<=>?@^_`{|}~\-]{16,4096}")
+WRAPPED64 = re.compile(r"(?m)^(?:[A-Za-z0-9_+/\-]{16,128}\r?\n){1,7}[A-Za-z0-9_+/\-]{4,128}={0,2}$")
 # Small explicit set of common visual substitutions, not a transliteration dictionary.
 HOMOGLYPHS = str.maketrans(
     {
@@ -65,7 +82,7 @@ LOCAL_LIST = "DISCOVERY_PRIVATE_DENYLIST"
 LOCAL_LIST_NAME = "discovery-private-denylist.txt"
 SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
 PRIVATE_ARTIFACT = re.compile(
-    r"(?:\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?|\.(?:log|har|vault|pem|key|pfx|p12|cadapp))$"
+    r"(?:\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?|\.(?:log|har|vault|pem|key|pfx|p12|cadapp|owner-proof))$"
 )
 PRIVATE_STATE = {
     "server.lock",
@@ -77,8 +94,12 @@ PRIVATE_STATE = {
     "social-signals.json",
     "capture-schedule.seed",
     "module-revocations.json",
+    "module-revocations.mirror.json",
+    "module-revocations.initialized",
 }
 PSEUDONYMOUS = re.compile(r"^[^<>\r\n]+ <[^<>@\s]+@users\.noreply\.github\.com>$")
+# GitHub web-flow metadata is not a local author identity or a signature trust decision.
+WEB_COMMITTER = "GitHub <noreply" + "@github.com>"
 # Exact approved v3 artwork with ancillary provenance removed. No other binary is exempt.
 REVIEWED_BINARY = {
     "apps/web-shell/src/discovery-header.png": "131fa1b393321ce42b771d29805e60d3ce8ffff577b27f995efc3f51a4d65c74",
@@ -214,22 +235,39 @@ def private_identity_in(source: str, values: list[str]) -> bool:
         compact = "".join(char for char in text if char.isalnum())
         return any(len(name) >= 8 and name in compact for name in fragments)
 
-    if includes(source):
-        return True
-    if "%" in source:
-        decoded = unquote(source)
-        if decoded != source and (includes(decoded) or includes(unquote(decoded))):
+    def utf8(item: bytes) -> str:
+        text = item.decode("utf-8")
+        return text if text.isprintable() else ""
+
+    def b64(item: str) -> bytes:
+        return base64.b64decode(item + "=" * (-len(item) % 4), b"-_", validate=True)
+
+    def scan(text: str, depth: int) -> bool:
+        if includes(text):
             return True
-    for match in BASE64_TEXT.finditer(source):
-        data = match.group()
-        try:
-            decoded_bytes = base64.b64decode(data + "=" * (-len(data) % 4), b"-_", validate=True)
-        except binascii.Error:
-            continue
-        if decoded_text := decoded_bytes.decode("utf-8", errors="ignore"):
-            if includes(decoded_text):
+        if depth == 0:
+            return False
+        for transform in (unquote, html.unescape):
+            decoded = transform(text)
+            if decoded != text and scan(decoded, depth - 1):
                 return True
-    return False
+        for pattern, decode in (
+            (HEX_TEXT, bytes.fromhex),
+            (BASE32_TEXT, lambda s: base64.b32decode(s + "=" * (-len(s) % 8), casefold=True)),
+            (BASE64_TEXT, b64),
+            (WRAPPED64, lambda s: b64("".join(s.splitlines()))),
+            (BASE85_TEXT, base64.b85decode),
+        ):
+            for match in pattern.finditer(text):
+                try:
+                    decoded = utf8(decode(match.group()))
+                except ValueError, UnicodeError, binascii.Error:
+                    continue
+                if decoded and scan(decoded, depth - 1):
+                    return True
+        return False
+
+    return scan(source, 2)
 
 
 def read_denylist(git_dir: Path, *, required: bool = False, extra: Path | None = None) -> list[str]:
@@ -302,15 +340,31 @@ def history_findings(
                 if private_identity_in(data.decode(encoding, errors="replace"), values):
                     findings["private denylist match in local Git history"] += 1
                     break
+        header, _, message = content.partition("\n\n")
+        lines = header.splitlines() if kind in {b"commit", b"tag"} else []
+        github_committer = kind == b"commit" and any(line.startswith("gpgsig ") for line in lines)
+
+        def web_flow(line: str, signed: bool = github_committer) -> bool:
+            return (
+                signed
+                and line.startswith("committer ")
+                and (line.split(" ", 1)[1].rsplit(" ", 2)[0] == WEB_COMMITTER)
+            )
+
         if oid in reachable:
             # Unreachable synthetic detector fixtures are not publishable refs.
-            for label in text_findings(content):
+            scanned = (
+                "\n".join(line for line in lines if not web_flow(line)) + "\n\n" + message
+                if lines
+                else content
+            )
+            for label in text_findings(scanned):
                 findings[label + " in reachable Git history"] += 1
         if kind in {b"commit", b"tag"}:
-            for line in content.split("\n\n", 1)[0].splitlines():
+            for line in lines:
                 if line.startswith(("author ", "committer ", "tagger ")):
                     identity = line.split(" ", 1)[1].rsplit(" ", 2)[0]
-                    if not PSEUDONYMOUS.fullmatch(identity):
+                    if not PSEUDONYMOUS.fullmatch(identity) and not web_flow(line):
                         findings["non-pseudonymous local Git metadata"] += 1
     return findings
 
@@ -332,6 +386,8 @@ def verify_history(values: list[str]) -> int:
         name = path.decode("utf-8", errors="replace").strip()
         for label in privacy(name, "", values):
             findings[label + " in local historical paths"] += 1
+        if artifact_path(name):
+            findings["local runtime or evidence artifact in historical paths"] += 1
     for label, count in sorted(findings.items()):
         print(f"Guard: {label} ({count})", file=sys.stderr)
     if not findings:
@@ -369,20 +425,34 @@ def pixel_only_png(data: bytes) -> bool:
     return False
 
 
+def artifact_path(path: str) -> bool:
+    name = PurePosixPath(path).name.lower()
+    return bool(
+        name in PRIVATE_STATE
+        or PRIVATE_ARTIFACT.search(name)
+        or name.startswith(
+            ("module-revocations.json.retained-", "module-revocations.mirror.json.retained-")
+        )
+        or any(
+            part.lower() in {"runtime-scratch", "package-provenance"}
+            or part.lower().startswith(
+                (
+                    "retained-archive-",
+                    "archive-recovery-stage-",
+                    "retained-content-tags-",
+                )
+            )
+            for part in PurePosixPath(path).parts[:-1]
+        )
+    )
+
+
 def examine(path: str, source: str, values: list[str]) -> list[str]:
     problems = privacy(path, source, values)
     name = PurePosixPath(path).name.lower()
     if name.startswith(".env"):
         problems.append("environment file")
-    if (
-        name in PRIVATE_STATE
-        or PRIVATE_ARTIFACT.search(name)
-        or any(
-            part.lower() == "runtime-scratch"
-            or part.lower().startswith(("retained-archive-", "archive-recovery-stage-"))
-            for part in PurePosixPath(path).parts[:-1]
-        )
-    ):
+    if artifact_path(path):
         problems.append("local runtime or evidence artifact")
     return problems + architecture(path, source)
 

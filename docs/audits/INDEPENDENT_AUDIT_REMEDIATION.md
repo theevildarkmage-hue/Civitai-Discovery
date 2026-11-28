@@ -1,6 +1,6 @@
 # Foundation Stabilization findings ledger
 
-Goal 1 is in progress. This ledger does not supersede the audits, the phase ledger, or earlier evidence receipts. Audits were performed at `c56ff76` (ChatGPT source review) and `fea7e52` (Claude independent execution). Remediation starts at `c1f741b`. Raw audit files and verification outputs are retained locally, not published.
+Goal 1 was reopened by the independent re-audit of `427a1fa`. See the [current closure handoff](GOAL_1_CLOSURE.md) and [individual finding dispositions](GOAL_1_CLOSURE_FINDINGS.md). The older milestones and pending statements below are historical. Original audits were performed at `c56ff76` (ChatGPT source review) and `fea7e52` (Claude independent execution). Remediation starts at `c1f741b`. Raw audit files and verification outputs are retained locally, not published.
 
 Use separate evidence scopes: source inspection, local integration, built browser with synthetic services, independently executed audit, previously reported live, hosted CI, and unverified. Only final-commit hosted runs count toward the three-run gate. The [evidence index](GOAL_1_EVIDENCE_MATRIX.md) separates scope for all 33 product requirements and all 82 parity rows. Hosted CI tests use fixtures and do not establish hosted Supabase authority.
 
@@ -8,7 +8,7 @@ Use separate evidence scopes: source inspection, local integration, built browse
 
 | Finding | Acceptance | State and evidence |
 |---|---|---|
-| Claude R-01 | Three consecutive full runs on Ubuntu and Windows at one final commit. Both platforms remain independently visible, with build and advisory stages. | Open. One full green workflow at the pre-remediation baseline [46094039576](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46094039576). |
+| Claude R-01 | Three consecutive full runs on Ubuntu and Windows at one final commit. Both platforms remain independently visible, with build and advisory stages. | Independently verified at prior implementation `427a1fa` only, [run 46118408275, attempts 1–3](https://github.com/theevildarkmage-hue/Civitai-Discovery/actions/runs/46118408275). The reopened closure gate requires three matching current-candidate passes. |
 | ChatGPT A01 | Mypy accepts native launcher flags on both platform targets. Native startup and cleanup semantics unchanged. | Already fixed at `e963f17`, verified on both runners at `c1f741b` using `test_core_update_launcher.py`. Final gate still open. |
 | ChatGPT A09 | Keep independent CI results, no fail-fast cancellation or weakened verification. | Matrix fail-fast disabled at `12bb6ad`. Final gate still open. |
 | PA-01 | 150 style-matching creators remain available in For You and Emerging across three passes, with zero pending after preparation. Larger model batches make progress without refetching confirmed evidence on restart. Preserve scoped ranking and ordering. | Reproduced at `c1f741b`: 96 passed and 150 failed at the local lookup limit. Candidate passed both independent audit cases and 23 repository integration/browser cases. Inspected desktop dark and tablet light captures. Pinned v3 `server.py:day_view_order` ranks the entire authorized set using the actually displayed covers. The fix preserves ranking and separates local batch size from the provider budget. Final gate pending. |

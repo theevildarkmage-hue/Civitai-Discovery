@@ -29,9 +29,10 @@ Counts are for whole requirements, not passing test cases or implemented subfeat
 <!-- parity-progress:start -->
 | Parity disposition | Requirements |
 | --- | ---: |
-| Passed | 76 |
+| Passed | 67 |
 | Fixture-only | 3 |
-| Partial | 2 |
+| Intentional difference | 1 |
+| Partial | 10 |
 | Failed | 0 |
 | Blocked | 1 |
 | Not implemented | 0 |
