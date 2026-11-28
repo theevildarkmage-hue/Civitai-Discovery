@@ -1,7 +1,11 @@
+import hashlib
+import io
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
+from discovery_core.app_packages import PackageManager
 from discovery_core.content_mirror import ContentMirror
 from discovery_core.content_policy import Audience
 from discovery_core.identity import SessionState
@@ -173,6 +177,58 @@ def test_oversized_manifests_and_media_grants_are_denied(tmp_path: Path) -> None
         ModulePackage.model_validate_json(json.dumps(altered))
 
 
+def test_replaced_package_cannot_run_obsolete_job_after_authorization(tmp_path: Path) -> None:
+    observations: list[int] = []
+
+    def preview(limit: int) -> list[dict[str, object]]:
+        observations.append(limit)
+        return []
+
+    registry = ModuleRegistry(
+        tmp_path,
+        SettingsStore(tmp_path / "settings.json"),
+        Recovery(tmp_path / "boot-state.json"),
+        preview,
+    )
+    manager = PackageManager(tmp_path, registry)
+    name = "replaceable-notes"
+
+    def install(version: str, *, job: bool) -> None:
+        spec = {**example(), "id": name, "version": version}
+        if not job:
+            spec.pop("job")
+        with io.BytesIO() as output:
+            with zipfile.ZipFile(output, "w") as zipped:
+                zipped.writestr("app.json", json.dumps(spec))
+            package = output.getvalue()
+        manager.install(package, hashlib.sha256(package).hexdigest(), "upload")
+        registry.apply(
+            command(
+                {"app": name, "op": "enable", "permissions": registry.packages[name].permissions}
+            )
+        )
+
+    install("1.0.0", job=True)
+
+    def authorize_and_replace() -> int:
+        install("2.0.0", job=False)
+        return 34
+
+    assert registry.run_jobs(1000, authorize_and_replace, lambda: 34) == 0
+    assert observations == []
+    assert name not in registry.jobs.read()
+    install("3.0.0", job=True)
+    assert registry.run_jobs(1001, lambda: 34, lambda: 34) == 1
+    assert observations == [12]
+    assert registry.jobs.read()[name].at == 1001
+    assert registry.run_jobs(50_000, lambda: 34, lambda: None) == 0
+    assert observations == [12]
+    owners = iter([34, None])
+    assert registry.run_jobs(50_000, lambda: 34, lambda: next(owners)) == 0
+    assert observations == [12, 12]
+    assert registry.jobs.read()[name].at == 1001
+
+
 def test_jobs_run_with_bound_admission_and_persistent_receipts(tmp_path: Path) -> None:
     names = ("one-job", "two-job", "three-job")
     for name in names:
@@ -186,14 +242,14 @@ def test_jobs_run_with_bound_admission_and_persistent_receipts(tmp_path: Path) -
                 {"app": name, "op": "enable", "permissions": registry.packages[name].permissions}
             )
         )
-    assert registry.run_jobs(1000, lambda: False) == 0
-    assert registry.run_jobs(1000, lambda: True) == 2
+    assert registry.run_jobs(1000, lambda: None, lambda: 34) == 0
+    assert registry.run_jobs(1000, lambda: 34, lambda: 34) == 2
     reopened = ModuleRegistry(tmp_path, settings, recovery, lambda _: [])
-    assert reopened.run_jobs(1001, lambda: True) == 1
-    assert reopened.run_jobs(1002, lambda: True) == 0
+    assert reopened.run_jobs(1001, lambda: 34, lambda: 34) == 1
+    assert reopened.run_jobs(1002, lambda: 34, lambda: 34) == 0
     reopened.apply(command({"app": names[0], "op": "disable"}))
     recovery.set_safe_mode(True)
-    assert reopened.run_jobs(50_000, lambda: True) == 0
+    assert reopened.run_jobs(50_000, lambda: 34, lambda: 34) == 0
     recovery.set_safe_mode(False)
-    assert reopened.run_jobs(50_000, lambda: True) == 2
+    assert reopened.run_jobs(50_000, lambda: 34, lambda: 34) == 2
     assert reopened.jobs.read()[names[0]].at == 1000

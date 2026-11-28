@@ -2496,7 +2496,13 @@ def main() -> None:
             def authorized() -> bool:
                 return data.credential() is not None
 
-            modules.run_jobs(now, authorized)
+            if social_identity is not None:
+
+                def authorize_owner() -> int | None:
+                    credential = data.credential()
+                    return credential[0] if credential is not None else None
+
+                modules.run_jobs(now, authorize_owner, social_identity.active_local_owner)
             if wire is not None:
                 wire.refresh(authorized)
             packages.stage_updates(now, authorized)

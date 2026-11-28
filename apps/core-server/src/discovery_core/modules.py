@@ -235,10 +235,23 @@ class ModuleRegistry:
                 and official_manifest(package)
             )
 
-    def run_jobs(self, now: int, authorized: Callable[[], bool]) -> int:
+    def run_jobs(
+        self,
+        now: int,
+        authorize_owner: Callable[[], int | None],
+        current_owner: Callable[[], int | None],
+    ) -> int:
         if not self.jobs.running.acquire(blocking=False):
             return 0
         try:
+
+            def current(name: str, selected: ModulePackage, approval: str) -> bool:
+                return (
+                    self.packages.get(name) is selected
+                    and self._enabled(name)
+                    and self._approval(selected) == approval
+                )
+
             with self.lock:
                 rows = self.jobs.read()
                 due = []
@@ -246,34 +259,37 @@ class ModuleRegistry:
                     pkg = self.packages[name]
                     if pkg.job is None or not self._enabled(name):
                         continue
+                    approval = self._approval(pkg)
                     receipt = rows.get(name)
                     if (
                         receipt
-                        and receipt.digest == self._approval(pkg)
+                        and receipt.digest == approval
                         and now < receipt.at + pkg.job.every_hours * 3600
                     ):
                         continue
-                    due.append(pkg)
+                    due.append((name, pkg, approval))
                     if len(due) == 2:
                         break
-            if not due or not authorized():
+            owner = authorize_owner() if due else None
+            if owner is None:
                 return 0
             with self.lock:
                 rows = {key: value for key, value in rows.items() if key in self.packages}
                 completed = 0
-                for pkg in due:
-                    if not self._enabled(pkg.id):
+                for name, selected, approval in due:
+                    if not current(name, selected, approval) or current_owner() != owner:
                         continue
                     revision = self.settings.read().revision
-                    rows[pkg.id] = self.jobs.measure(
-                        now,
-                        self._approval(pkg),
-                        revision,
-                        lambda: min(12, len(self.previews(12))),
+                    measured = self.jobs.measure(
+                        now, approval, revision, lambda: min(12, len(self.previews(12)))
                     )
+                    if not current(name, selected, approval) or current_owner() != owner:
+                        continue
+                    rows[name] = measured
                     completed += 1
-                if completed:
-                    self.jobs.save(rows)
+                if not completed or current_owner() != owner:
+                    return 0
+                self.jobs.save(rows)
                 return completed
         finally:
             self.jobs.running.release()
