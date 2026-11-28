@@ -161,7 +161,18 @@ def test_settings_checks_and_stages_only_signed_core_updates(
         expect(scoped.get_by_role("status")).to_contain_text("could not be verified")
         assert boot.status().phase == "idle" and archive.path.read_bytes() == archived
         asset.write_bytes(payload)
-        scoped.get_by_role("button", name="Download update").click()
+        page.clock.install()
+        with page.expect_response(
+            lambda response: response.url == url + endpoint and response.request.method == "PUT"
+        ) as download:
+            scoped.get_by_role("button", name="Download update").click()
+        assert download.value.status == 202 and download.value.json() == {"started": True}
+        worker = updater.worker
+        assert worker is not None
+        worker.join(10)
+        assert not worker.is_alive(), "The signed package staging worker did not finish"
+        assert updater.status()["ready"] is True
+        page.clock.fast_forward(501)
         expect(scoped.get_by_role("status")).to_contain_text("verified and ready")
         shots = Path("artifacts/foundation/core-update-browser")
         shots.mkdir(parents=True, exist_ok=True)

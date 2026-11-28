@@ -150,7 +150,18 @@ def test_profile_fingerprint_resumes_historical_sample_and_only_refreshes_new_pa
         page.get_by_role("button", name="Enable My Profile").click()
         page.get_by_role("button", name="Open My Profile").click()
         run = page.get_by_role("button", name="Analyze recent work and tags")
-        run.click()
+        profile_url = f"{app.url}/api/app-profile?app_id=my-profile"
+        page.clock.install()
+        with page.expect_response(
+            lambda response: response.url == profile_url and response.request.method == "PUT"
+        ) as analysis:
+            run.click()
+        assert analysis.value.ok
+        worker = features.worker
+        assert worker is not None
+        worker.join(10)
+        assert not worker.is_alive(), "The profile analysis worker did not finish"
+        page.clock.fast_forward(1_101)
         expect(
             page.get_by_text("Based on 10 public uploads saved so far.", exact=False)
         ).to_be_visible()
@@ -163,7 +174,7 @@ def test_profile_fingerprint_resumes_historical_sample_and_only_refreshes_new_pa
 
         def capture(label: str) -> None:
             page.evaluate("scrollTo(0, 0)")
-            page.wait_for_function("scrollY === 0")
+            page.wait_for_function("() => scrollY === 0")
             page.screenshot(path=shots / f"{label}-{theme}-{width}.png", full_page=True)
 
         capture("partial")

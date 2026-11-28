@@ -86,6 +86,7 @@ def test_seen_requires_an_actual_scroll_past_and_survives_reload(tmp_path: Path)
         page.get_by_role("button", name="Enable Daily Gallery").click()
         page.get_by_role("button", name="Open Daily Gallery").click()
         card = page.get_by_role("button", name="Open artwork by NewestTie", exact=True)
+        expect(card).to_be_visible()
         scope = {"app_id": "daily-gallery", "day": DAY.isoformat(), "segment": "all"}
         first_page = api.get(
             "/api/app-gallery",

@@ -279,7 +279,10 @@ def test_gallery_build_stop_resume_and_safe_rebuild(
         assert calls[1:] == [("continue", 1, "earlier-listing"), ("continue", 2, None)]
 
         def rebuild_menu() -> None:
-            page.get_by_role("button", name="Browse archive calendar").click()
+            with page.expect_request_finished(
+                lambda req: "/api/app-gallery-calendar?" in req.url and req.method == "GET"
+            ):
+                page.get_by_role("button", name="Browse archive calendar").click()
             page.get_by_role("button", name="Build or rebuild").click()
             expect(shell).to_be_visible()
             shell.get_by_label("Build period (Chicago)").select_option("morning")

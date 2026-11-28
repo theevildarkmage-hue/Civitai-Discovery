@@ -200,7 +200,20 @@ def test_readonly_v3_import_and_migrated_gallery(
             assert data.archive.overview()["records"] == 0
 
         start.click()
-        confirmation.get_by_role("button", name="Confirm archive import").click()
+        page.clock.install()
+        with page.expect_response(
+            lambda response: response.url == app.url + ADDRESS and response.request.method == "PUT"
+        ) as import_command:
+            confirmation.get_by_role("button", name="Confirm archive import").click()
+        assert import_command.value.ok
+        assert import_command.value.json()["phase"] in ("running", "complete")
+        migration = data.legacy_migration
+        assert migration is not None and migration.worker is not None
+        migration.worker.join(10)
+        assert not migration.worker.is_alive(), "The archive import did not finish"
+        assert migration.status(OWNER)["phase"] == "complete"
+        # Validate the automatic browser poll separately from SQLite staging.
+        page.clock.fast_forward(701)
         expect(panel.get_by_text("Archive import complete.", exact=True)).to_be_visible()
         expect(panel.get_by_text("1 added, 0 already present.")).to_be_visible()
         expect(panel.get_by_text("4 feed receipts checked, 1 membership added.")).to_be_visible()
