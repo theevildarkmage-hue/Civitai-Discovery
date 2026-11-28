@@ -14,6 +14,7 @@ type ReadyCapture = {
   nextRunAt: number | null;
   lastScheduledAt: number | null;
   scheduleAvailable: boolean;
+  workerState?: "not-started" | "running" | "recovering" | "stopped";
   active: boolean;
   sessionPaused: boolean;
   pending: number;
@@ -192,15 +193,20 @@ export function addCapturePanel(
     if (!data.available) return;
     state = data;
     if (apply) fields.apply(data.values);
-    const timing = data.sessionPaused
-      ? "Collection is paused for this session. Collect now resumes the selected coverage."
-      : !data.scheduleAvailable
-        ? "Automatic scheduling is unavailable. Collect now is still available."
-        : !data.values.enabled
-          ? "Automatic collection is off."
-          : data.nextRunAt !== null
-            ? `Next collection check ${chicago(data.nextRunAt)}.`
-            : "No scheduled run is currently available.";
+    const timing =
+      data.workerState === "stopped"
+        ? "The collection worker stopped. Restart Discovery to resume saved checkpoints."
+        : data.workerState === "recovering"
+          ? "The collection worker is recovering. Saved checkpoints will resume automatically."
+          : data.sessionPaused
+            ? "Collection is paused for this session. Collect now resumes the selected coverage."
+            : !data.scheduleAvailable
+              ? "Automatic scheduling is unavailable. Collect now is still available."
+              : !data.values.enabled
+                ? "Automatic collection is off."
+                : data.nextRunAt !== null
+                  ? `Next collection check ${chicago(data.nextRunAt)}.`
+                  : "No scheduled run is currently available.";
     const progress = data.active
       ? "Collecting archive metadata."
       : data.retryAt !== null
@@ -210,7 +216,7 @@ export function addCapturePanel(
           : "No feed checkpoints are waiting.";
     const message = `${timing} ${progress} ${data.pages.toLocaleString()} pages saved for pending feeds. ${data.paused.toLocaleString()} feeds paused.`;
     if (status.textContent !== message) status.textContent = message;
-    run.disabled = writing || data.active;
+    run.disabled = writing || data.active || data.workerState === "stopped";
     window.clearTimeout(timer);
     if (data.active || data.pending || data.values.enabled)
       timer = window.setTimeout(

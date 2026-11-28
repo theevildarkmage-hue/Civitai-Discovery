@@ -3,12 +3,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 
+import httpx
 import pytest
 from discovery_core import state
 from discovery_core.archive import CHICAGO, Archive, Artwork, Window
 from discovery_core.capture_schedule import capture_slots, stored_seed
 from discovery_core.civitai_gateway import GatewayError, Page
 from discovery_core.data_http import DataAction, DataServices
+from discovery_core.diagnostics import Diagnostics
 from discovery_core.state import CapturePreferences, CaptureUpdate, SettingsConflict, SettingsStore
 
 
@@ -193,3 +195,56 @@ def test_scheduled_slot_is_queued_once_and_survives_an_offline_restart(tmp_path:
     assert reopened.capture_seed == first.capture_seed
     assert reopened.capture_status()["lastScheduledAt"] == expected
     assert reopened.capture_status()["nextRunAt"] == expected + 86_400
+
+
+def test_malformed_listing_does_not_end_capture_or_complete_its_feed(tmp_path: Path) -> None:
+    now = datetime(2026, 11, 26, 12, tzinfo=CHICAGO)
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update_capture(
+        CaptureUpdate(
+            revision=0,
+            values=CapturePreferences(enabled=False, hours=12, coverage="safe", minute=90),
+        )
+    )
+    data = DataServices(tmp_path, settings, lambda: (1, "fixture-grant"), clock=lambda: now)
+    data.diagnostics = Diagnostics(tmp_path)
+    data.gateway.engine = httpx.MockTransport(
+        lambda _: httpx.Response(200, content=b"[" * 10_000 + b"]" * 10_000)
+    )
+    # Retain the production listing parser but isolate this test from cursor discovery.
+    data.collection.period_fetch = None
+    reached_idle = Event()
+    data.idle_tick = reached_idle.set
+    data.perform(DataAction(action="refresh", day="2026-11-25"), manual_worker=False)
+    with data.running():
+        assert reached_idle.wait(3), "the capture worker did not reach its next cycle"
+        status = data.capture_status()
+        assert status["workerState"] == "running"
+        assert status["pages"] == 0 and status["pending"] == 4
+        assert isinstance(status["retryAt"], int)
+    assert data.capture_status()["workerState"] == "stopped"
+
+
+def test_capture_worker_reports_fault_then_recovers_and_stops(tmp_path: Path) -> None:
+    data = DataServices(tmp_path, SettingsStore(tmp_path / "settings.json"), lambda: None)
+    data.diagnostics = Diagnostics(tmp_path)
+    recovered = Event()
+    calls = 0
+
+    def idle() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("private fixture detail must not be retained")
+        recovered.set()
+
+    data.idle_tick = idle
+    with data.running():
+        assert recovered.wait(4)
+        assert data.capture_status()["workerState"] == "running"
+        assert [event["code"] for event in data.diagnostics.export()] == ["capture_worker_fault"]
+        assert "private fixture detail" not in data.diagnostics.latest.read_text(encoding="utf-8")
+    assert data.capture_status()["workerState"] == "stopped"
+    assert data.capture_status()["nextRunAt"] is None
+    with pytest.raises(ValueError, match="Restart Discovery"):
+        data.perform(DataAction(action="refresh"), manual_worker=False)

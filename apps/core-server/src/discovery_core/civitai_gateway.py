@@ -395,7 +395,7 @@ class ListingGateway:
                         raise GatewayError("listing-budget")
                     data.extend(chunk)
             payload = json.loads(data)
-        except httpx.HTTPError, ValueError:
+        except httpx.HTTPError, ValueError, RecursionError:
             raise GatewayError("civitai-unavailable", 30) from None
         if not isinstance(payload, dict):
             raise CoverageError("listing-invalid")

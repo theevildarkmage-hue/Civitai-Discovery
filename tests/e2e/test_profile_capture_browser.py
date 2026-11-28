@@ -179,4 +179,16 @@ def test_profile_capture_saves_schedule_and_manually_collects_with_auto_off(
         assert not errors
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
         page.screenshot(path=shots / f"disabled-{theme}-{width}.png", full_page=True)
+
+        # The application must not present a next run or promise work after the worker exits.
+        data.shutdown.set()
+        data.wake.set()
+        assert data.worker is not None
+        data.worker.join(timeout=3)
+        assert not data.worker.is_alive()
+        page.reload()
+        expect(panel.get_by_role("status")).to_contain_text("The collection worker stopped.")
+        expect(panel.get_by_role("button", name="Collect now")).to_be_disabled()
+        page.screenshot(path=shots / f"stopped-{theme}-{width}.png", full_page=True)
+        assert not errors
         browser.close()

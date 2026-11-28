@@ -67,6 +67,8 @@ class DataServices:
         )
         self.wake = threading.Event()
         self.shutdown = threading.Event()
+        self.worker: threading.Thread | None = None
+        self.worker_backoff = threading.Event()
         self.module_tick: Callable[[int], object] | None = None
         self.idle_tick: Callable[[], None] | None = None
         self.manual_lock = threading.Lock()
@@ -133,7 +135,22 @@ class DataServices:
         next_run = None
         paused = self.collection.cancel.is_set()
         last = self.archive.last_trigger()
-        if preferences.enabled and not paused and self.capture_seed is not None:
+        thread = self.worker
+        worker_state = (
+            "not-started"
+            if thread is None
+            else "stopped"
+            if not thread.is_alive()
+            else "recovering"
+            if self.worker_backoff.is_set()
+            else "running"
+        )
+        if (
+            preferences.enabled
+            and not paused
+            and self.capture_seed is not None
+            and worker_state != "stopped"
+        ):
             previous, scheduled = capture_slots(
                 now, preferences.hours, preferences.minute, self.capture_seed
             )
@@ -150,6 +167,7 @@ class DataServices:
             "active": self.collection.active.locked(),
             "sessionPaused": paused,
             "scheduleAvailable": self.capture_seed is not None,
+            "workerState": worker_state,
             **progress,
         }
 
@@ -168,6 +186,8 @@ class DataServices:
         ):
             raise ValueError("Finish the local archive import before collecting or restoring data.")
         if action.action == "refresh":
+            if not manual_worker and self.worker is not None and not self.worker.is_alive():
+                raise ValueError("Restart Discovery before requesting collection.")
             if self.gallery_builder is not None and self.gallery_builder.running:
                 raise ValueError(
                     "Stop the selected gallery build before starting another collection."
@@ -220,6 +240,7 @@ class DataServices:
     @contextmanager
     def running(self) -> Iterator[None]:
         thread = threading.Thread(target=self._loop, daemon=True, name="discovery-collection")
+        self.worker = thread
         thread.start()
         try:
             yield
@@ -240,24 +261,51 @@ class DataServices:
                 self.legacy_migration.finish()
 
     def _loop(self) -> None:
+        faults = 0
         while not self.shutdown.is_set():
-            now = int(self.clock().timestamp())
-            if self.module_tick is not None:
-                try:
-                    self.module_tick(now)
-                except ArchiveError, sqlite3.Error, ValueError, OSError:
-                    # A module receipt failure must not interrupt core collection.
-                    pass
             try:
-                if self.capture_step(now):
+                now = int(self.clock().timestamp())
+                fault = False
+                if self.module_tick is not None:
+                    try:
+                        self.module_tick(now)
+                    except ArchiveError, sqlite3.Error, ValueError, OSError:
+                        # An expected module receipt failure cannot stall core collection.
+                        pass
+                    except Exception:
+                        fault = True
+                activity = 0
+                try:
+                    activity = self.capture_step(now)
+                    if (
+                        not activity
+                        and self.idle_tick is not None
+                        and not self.collection.active.locked()
+                    ):
+                        self.idle_tick()
+                except ArchiveError, sqlite3.Error, ValueError, OSError, SocialError:
+                    # Known failures retry from durable state.
+                    pass
+                if not fault:
+                    faults = 0
+                    if not activity:
+                        self.wake.wait(5)
+                        self.wake.clear()
                     continue
-                if self.idle_tick is not None and not self.collection.active.locked():
-                    self.idle_tick()
-            except ArchiveError, sqlite3.Error, ValueError, OSError, SocialError:
-                # Checks are retried from durable state. No provider body or user data is logged.
-                pass
-            self.wake.wait(5)
-            self.wake.clear()
+            except Exception:
+                # The scheduler is a last-resort exception boundary. Never persist
+                # the exception or provider data, and do not catch process-exit signals.
+                # Fall through to recovery instead of exiting the owned thread.
+                fault = True
+            if fault:
+                faults = min(faults + 1, 5)
+                self.worker_backoff.set()
+                try:
+                    if faults == 1:
+                        self.capture_event("capture_worker_fault")
+                    self.shutdown.wait(min(30, 2**faults))
+                finally:
+                    self.worker_backoff.clear()
 
     def capture_step(self, now: int) -> int:
         if self.legacy_migration is not None and self.legacy_migration.running:
