@@ -11,6 +11,20 @@ from discovery_core.social_gateway import SocialError, SocialGateway
 from social_fixture import OWNER, credentials, envelope
 
 
+def test_followers_become_due_at_24h_and_retries_remain_bounded(tmp_path: Path) -> None:
+    seconds = [10_000.0]
+    store = FollowerCounts(tmp_path / "followers.sqlite", lambda: seconds[0])
+    store.record(OWNER, [(41, "Synthetic", 0)], seconds[0])
+    seconds[0] += 24 * 60 * 60 - 1
+    assert store.reserve(OWNER, [41]) == ()
+    seconds[0] += 1
+    assert store.reserve(OWNER, [41]) == (41,)
+    assert store.reserve(OWNER, [41]) == ()
+    seconds[0] += 5 * 60
+    assert store.reserve(OWNER, [41]) == (41,)
+    assert store.lookup(OWNER, [41])[41].count == 0
+
+
 def test_every_cover_can_use_cached_followers_without_widening_the_refresh_budget(
     tmp_path: Path,
 ) -> None:

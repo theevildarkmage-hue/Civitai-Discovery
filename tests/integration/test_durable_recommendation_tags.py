@@ -20,6 +20,19 @@ def missing(path: str = PROCEDURE, status: int = 404) -> dict[str, object]:
     return {"error": {"json": {"data": {"code": "NOT_FOUND", "httpStatus": status, "path": path}}}}
 
 
+def test_typed_missing_does_not_overwrite_previous_known_recommendation_tags(
+    tmp_path: Path,
+) -> None:
+    seconds = [50_000]
+    store = RecommendationTags(tmp_path / "tags.sqlite", lambda: seconds[0])
+    assert store.record(OWNER, 0, {41: frozenset({"portrait"}), 42: frozenset()})
+    seconds[0] += 1
+    assert store.record(OWNER, 0, {41: None, 42: None, 43: None})
+    assert RecommendationTags(tmp_path / "tags.sqlite", lambda: seconds[0]).lookup(
+        OWNER, (41, 42, 43)
+    ) == {41: frozenset({"portrait"}), 42: frozenset(), 43: None}
+
+
 def test_exact_optional_wire_can_keep_mixed_404_without_accepting_proxy_error() -> None:
     tag = [{"name": "Luminous"}]
     result: object = [envelope(tag).json(), missing(), envelope([]).json()]

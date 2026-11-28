@@ -69,6 +69,37 @@ def test_popular_is_total_first_cover_is_best_and_filters_precede_paging(tmp_pat
     assert gallery.popular(GalleryWindow(DAY, "all"), [], 0, True)["cards"] == []
 
 
+def test_negative_legacy_popular_score_does_not_subtract_from_creator_total(tmp_path: Path) -> None:
+    archive = gallery_fixture(tmp_path)
+    with archive.write() as db:
+        db.execute("UPDATE metadata SET reactions=-7 WHERE id=1")
+    result = ArchiveGallery(archive).popular(GalleryWindow(DAY, "all"), ["PG"], 0, False)
+    cards = result["cards"]
+    assert isinstance(cards, list)
+    daily = next(card for card in cards if card["creator"] == "DailyTotal")
+    assert daily["works"] == 2 and daily["reactions"] == 60 and daily["id"] == 2
+
+
+def test_popular_page_keeps_viewed_top_creator_after_all_unseen_creators(tmp_path: Path) -> None:
+    gallery = ArchiveGallery(gallery_fixture(tmp_path))
+    window = GalleryWindow(DAY, "all")
+    observed = []
+
+    def history(day: object) -> frozenset[str]:
+        observed.append(day)
+        return frozenset({"newesttie"})
+
+    before = gallery.popular(window, ["PG"], 0, False)["cards"]
+    assert isinstance(before, list) and before[0]["creator"] == "NewestTie"
+    first = gallery.popular(window, ["PG"], 0, False, viewed_creators=history)["cards"]
+    last = gallery.popular(window, ["PG"], 12, False, viewed_creators=history)["cards"]
+    assert isinstance(first, list) and isinstance(last, list)
+    assert first[0]["creator"] == "DailyTotal"
+    assert all(row["creator"] != "NewestTie" for row in first + last[:-1])
+    assert last[-1]["creator"] == "NewestTie"
+    assert observed == [DAY, DAY]
+
+
 def test_carousel_is_scoped_to_current_creator_window_and_policy(tmp_path: Path) -> None:
     archive = gallery_fixture(tmp_path)
     with archive.write() as db:

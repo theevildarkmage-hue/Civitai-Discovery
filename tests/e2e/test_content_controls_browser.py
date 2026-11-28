@@ -188,6 +188,18 @@ def test_content_controls_hide_metadata_and_media_until_verified(
         expect(page.get_by_role("button", name="Open artwork by NewestTie")).to_have_count(0)
         expect(page.get_by_role("button", name="Open artwork by EveningCreator")).to_have_count(0)
         assert not app.services.settings.read().core.apply_tag_filters
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Settings", exact=True).click()
+        panel.get_by_role("checkbox", name="Exclude hidden artworks").uncheck()
+        page.get_by_role("button", name="Save settings").click()
+        expect(page.get_by_text("Settings saved.")).to_be_visible()
+        nav.get_by_role("button", name="App Manager").click()
+        page.get_by_role("button", name="Open Daily Gallery").click()
+        expect(page.get_by_role("button", name="Open artwork by SingleHit")).to_be_visible()
+        expect(page.get_by_role("button", name="Open artwork by EveningCreator")).to_be_visible()
+        expect(page.get_by_role("button", name="Open artwork by NewestTie")).to_have_count(0)
+        assert not app.services.settings.read().core.apply_artwork_filters
+        page.screenshot(path=artifacts / f"tag-and-image-paused-{width}.png", full_page=True)
         assert not errors
         assert page.locator("body").evaluate("(el) => el.scrollWidth <= innerWidth + 1")
         browser.close()
