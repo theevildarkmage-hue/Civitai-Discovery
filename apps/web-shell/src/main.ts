@@ -47,6 +47,7 @@ type Settings = { revision: number; values: Preferences; listenerMode: string };
 type Diagnostics = {
   events: { code: string; at: string }[];
   safeMode: boolean;
+  bootReceiptDamaged: boolean;
   listenerMode: string;
 };
 
@@ -458,7 +459,10 @@ async function loadDiagnostics(): Promise<void> {
     safe.textContent = diagnostics.safeMode
       ? "Turn off Safe Mode"
       : "Turn on Safe Mode";
-    safe.disabled = false;
+    safe.disabled = diagnostics.bootReceiptDamaged;
+    if (diagnostics.bootReceiptDamaged)
+      diagnosticsSummary.textContent +=
+        " The saved boot receipt could not be read. Repair or recover it locally, then restart Discovery.";
     report.disabled = false;
   } catch {
     diagnostics = undefined;

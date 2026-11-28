@@ -20,6 +20,41 @@ from playwright.sync_api import Route, expect, sync_playwright
 ARTIFACTS = Path("artifacts/foundation/workspace-startup")
 
 
+@pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (768, 1024, "light")])
+def test_damaged_boot_receipt_opens_diagnostics_without_allowing_override(
+    tmp_path: Path,
+    width: int,
+    height: int,
+    theme: Literal["dark", "light"],
+) -> None:
+    receipt = tmp_path / "boot-state.json"
+    saved = b'{"bad":"synthetic receipt detail"'
+    receipt.write_bytes(saved)
+    with contextmanager(serve)(tmp_path, fixtures=True) as app, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": height},
+            color_scheme=theme,
+            extra_http_headers=app.headers,
+        )
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(error.message))
+        page.goto(app.url)
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Diagnostics", exact=True).click()
+        expect(
+            page.get_by_text("The saved boot receipt could not be read", exact=False)
+        ).to_be_visible()
+        expect(page.get_by_role("button", name="Turn off Safe Mode")).to_be_disabled()
+        expect(page.get_by_text("synthetic receipt detail", exact=False)).to_have_count(0)
+        assert not errors
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        ARTIFACTS.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=ARTIFACTS / f"damaged-boot-{width}.png")
+        browser.close()
+    assert receipt.read_bytes() == saved
+
+
 class EmptyCommunity:
     def __init__(self) -> None:
         self.reads: list[EdgeOperation] = []

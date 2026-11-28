@@ -299,20 +299,39 @@ class BootReceipt(BaseModel):
     safe_mode: bool = False
 
 
+class BootReceiptDamaged(RuntimeError):
+    """A damaged receipt requires deliberate local recovery before enabling apps."""
+
+
 class Recovery:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.Lock()
+        self.damaged = False
 
     def load(self) -> BootReceipt:
+        if self.damaged:
+            return BootReceipt(safe_mode=True)
         try:
-            return BootReceipt.model_validate_json(self.path.read_bytes())
+            if self.path.is_symlink() or self.path.is_junction():
+                raise OSError("Boot receipt is not a regular local file.")
+            with self.path.open("rb") as handle:
+                data = handle.read(4097)
+            if len(data) > 4096:
+                raise ValueError("Boot receipt too large.")
+            return BootReceipt.model_validate_json(data)
         except FileNotFoundError:
             return BootReceipt()
+        except (OSError, ValueError):
+            # Preserve the original receipt for recovery. A restart must recheck it.
+            self.damaged = True
+            return BootReceipt(safe_mode=True)
 
     def begin(self, *, force: bool = False) -> BootReceipt:
         with self.lock:
             prior = self.load()
+            if self.damaged:
+                return prior
             interrupted = min(prior.interrupted + int(prior.pending), 3)
             return self._save(
                 BootReceipt(
@@ -325,6 +344,8 @@ class Recovery:
     def finish(self) -> BootReceipt:
         with self.lock:
             prior = self.load()
+            if self.damaged:
+                return prior
             return self._save(
                 BootReceipt(
                     pending=False,
@@ -336,6 +357,8 @@ class Recovery:
     def set_safe_mode(self, enabled: bool) -> BootReceipt:
         with self.lock:
             prior = self.load()
+            if self.damaged:
+                raise BootReceiptDamaged("Repair the saved boot receipt before changing Safe Mode.")
             return self._save(BootReceipt(pending=prior.pending, safe_mode=enabled))
 
     def _save(self, receipt: BootReceipt) -> BootReceipt:

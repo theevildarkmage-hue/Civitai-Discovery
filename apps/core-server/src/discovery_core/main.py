@@ -95,6 +95,7 @@ from .recommendations import PlanView, Recommendations
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
 from .state import (
+    BootReceiptDamaged,
     CorePreferences,
     CoreSettingsUpdate,
     Recovery,
@@ -2038,6 +2039,7 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
         return {
             "events": services.diagnostics.export(),
             "safeMode": services.recovery.load().safe_mode,
+            "bootReceiptDamaged": services.recovery.damaged,
             "listenerMode": services.network.mode,
         }
 
@@ -2049,7 +2051,12 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             enabled = TypeAdapter(bool).validate_json(await bounded_json(request), strict=True)
         except ValidationError as error:
             raise HTTPException(status_code=422, detail="Safe Mode must be on or off.") from error
-        await run_in_threadpool(services.recovery.set_safe_mode, enabled)
+        try:
+            await run_in_threadpool(services.recovery.set_safe_mode, enabled)
+        except BootReceiptDamaged:
+            raise HTTPException(
+                status_code=409, detail="Repair the saved boot receipt and restart Discovery."
+            ) from None
         await run_in_threadpool(
             services.diagnostics.append, "safe_mode_enabled" if enabled else "safe_mode_disabled"
         )

@@ -150,6 +150,25 @@ def test_recovery_remembers_interrupted_boots(tmp_path: Path) -> None:
     assert not Recovery(receipt).begin().safe_mode
 
 
+def test_damaged_boot_receipt_stays_untouched_in_safe_mode(tmp_path: Path) -> None:
+    started = contextmanager(serve)
+    path = tmp_path / "boot-state.json"
+    damaged = b'{"invalid":"private synthetic detail"'
+    path.write_bytes(damaged)
+    with started(tmp_path, fixtures=True) as app:
+        with httpx.Client(base_url=app.url, trust_env=False, headers=app.headers) as client:
+            report = client.get("/api/diagnostics")
+            assert report.status_code == 200
+            assert report.json()["safeMode"] is True
+            assert report.json()["bootReceiptDamaged"] is True
+            assert "private synthetic detail" not in report.text
+            override = client.put("/api/recovery", json=False, headers={"Origin": app.url})
+            assert override.status_code == 409
+            assert "private synthetic detail" not in override.text
+            assert path.read_bytes() == damaged
+    assert path.read_bytes() == damaged
+
+
 def test_installation_lock_is_exclusive(tmp_path: Path) -> None:
     with installation_lock(tmp_path):
         with pytest.raises(RuntimeError, match="already in use"):

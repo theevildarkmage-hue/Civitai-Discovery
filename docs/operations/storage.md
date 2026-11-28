@@ -10,6 +10,8 @@ Storage → Create backup makes a verified local SQLite snapshot. There are no s
 
 If Storage reports incorrect Chicago boundaries, select that date and the affected period under **Archive integrity**. Check it before confirming a repair. Repair fixes saved membership links without deleting artwork. A corrected receipt with unverified coverage remains partial until collection proves it. If the SQLite file itself is damaged, restore a verified backup. Safe Mode allows checks but not repair.
 
+If Diagnostics reports an unreadable boot receipt, Discovery stays in Safe Mode and preserves the file. Keep a copy of the damaged local receipt for diagnosis. Restore a known-good boot receipt from a trusted local backup before restarting. The Diagnostics button does not overwrite a damaged receipt.
+
 ### Import a v3 archive
 
 On the local installation, add `--legacy-archive <snapshot.sqlite3>` to the usual Discovery startup command. Select a separate finalized SQLite export. A live WAL database can be read only with its existing WAL and shared-memory files. Do not copy just the main file of a running installation. Follow the usual OAuth sign-in.
