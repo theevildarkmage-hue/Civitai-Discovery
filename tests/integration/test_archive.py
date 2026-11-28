@@ -1,4 +1,7 @@
 import os
+import subprocess  # noqa: S404
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -59,6 +62,76 @@ def test_archive_staging_sweep_keeps_backups_and_unknown_local_files(tmp_path: P
     assert ordinary.read_bytes() == b"keep this fixture"
     assert unknown.read_text(encoding="utf-8") == "explicit fixture backup"
     assert {path.name for path in backups.iterdir()} == {active.name, ordinary.name}
+
+
+def test_killed_snapshot_recovers_staging_on_next_installation_lock(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    archive = Archive(root / "archive.sqlite")
+    store = Snapshots(archive, root / "backups")
+    saved = store.create()
+    original = (store.root / saved).read_bytes()
+    unrelated = store.root / "operator-copy.txt"
+    unrelated.write_bytes(b"preserve this file")
+    script = """
+import os
+import sys
+import time
+from pathlib import Path
+
+from discovery_core.archive import Archive
+from discovery_core.snapshots import Snapshots
+from discovery_core.state import installation_lock
+
+root = Path(sys.argv[1])
+replace = os.replace
+
+def pause_before_publish(source, target):
+    if target.parent == root / "backups" and target.suffix == ".sqlite":
+        ready = root / "fixture-ready.tmp"
+        ready.write_text(source.name, encoding="utf-8")
+        replace(ready, root / "fixture-ready")
+        time.sleep(30)
+    replace(source, target)
+
+with installation_lock(root):
+    os.replace = pause_before_publish
+    Snapshots(Archive(root / "archive.sqlite"), root / "backups").create()
+"""
+    # The Windows venv shim can spawn and wait for a second process. Kill the worker itself.
+    executable = (
+        str(Path(sys.base_prefix) / "python.exe") if sys.platform == "win32" else sys.executable
+    )
+    with subprocess.Popen(  # noqa: S603
+        (executable, "-c", script, str(root)),
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+    ) as worker:
+        try:
+            ready = root / "fixture-ready"
+            until = time.monotonic() + 8
+            while not ready.is_file() and worker.poll() is None and time.monotonic() < until:
+                time.sleep(0.025)
+            assert ready.is_file(), "Snapshot subprocess did not reach the publish boundary."
+            stage = store.root / ready.read_text(encoding="utf-8")
+            assert stage.is_file()
+            with pytest.raises(RuntimeError, match="already in use"), installation_lock(root):
+                pytest.fail("A second installation opened during live snapshot staging.")
+            assert stage.is_file()
+            worker.kill()
+            assert worker.wait(timeout=5) != 0
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
+    with installation_lock(root):
+        clear_abandoned_archive_staging(root)
+    assert not stage.exists()
+    assert store.names() == [saved]
+    assert (store.root / saved).read_bytes() == original
+    assert unrelated.read_bytes() == b"preserve this file"
+    assert store.create() != saved
 
 
 def test_emergency_restore_keeps_original_and_sidecars_when_replace_fails(
