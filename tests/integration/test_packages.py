@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from discovery_core import app_catalog, app_packages
 from discovery_core.app_catalog import AppCatalog
 from discovery_core.app_packages import PackageAction, PackageManager
 from discovery_core.catalog_wire import CatalogWire
@@ -210,6 +211,90 @@ def test_signed_catalog_reviews_withdrawals_revocations_and_outage(tmp_path: Pat
         ).listing()["available"]
         is False
     )
+
+
+def test_known_revocation_survives_repacking_and_loss_of_the_catalog_receipt(
+    tmp_path: Path,
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    now = int(time.time())
+    data = archive()
+    digest = sha(data)
+    repacked = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(data)) as original,
+        zipfile.ZipFile(repacked, "w", compression=zipfile.ZIP_DEFLATED) as replacement,
+    ):
+        replacement.writestr("app.json", original.read("app.json"))
+    alternate = repacked.getvalue()
+    assert sha(alternate) != digest
+    source, receipt = tmp_path / "catalog.json", tmp_path / "receipt.json"
+    catalog = AppCatalog(source, receipt, key.public_key().public_bytes_raw())
+    manager = installed(tmp_path, catalog=catalog)
+    manager.install(data, digest, URL)
+    manager.registry.apply(
+        ModuleCommand(op="enable", app="demo-app", permissions=("settings.write",))
+    )
+    signed(
+        source,
+        key,
+        {
+            "version": 1,
+            "issued_at": now - 10,
+            "expires_at": now + 300,
+            "releases": [],
+            "revoked": [digest],
+        },
+    )
+    catalog.scanned = -100.0
+    assert not manager.allowed("demo-app")
+    receipt.unlink()
+    restarted = installed(tmp_path)
+    assert not restarted.allowed("demo-app")
+    restarted.uninstall("demo-app")
+    for raw in (data, alternate):
+        with pytest.raises(PackageError, match="revoked"):
+            restarted.install(raw, sha(raw), URL, independent_override=True)
+    new = archive(version="1.1.0")
+    assert restarted.install(new, sha(new), URL) == "demo-app"
+
+
+def test_security_revocation_is_enforced_even_when_receipt_writes_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unwritable(_: Path, _contents: str) -> None:
+        raise OSError("synthetic private write failure")
+
+    key = Ed25519PrivateKey.generate()
+    now = int(time.time())
+    package = archive()
+    digest = sha(package)
+    source, receipt = tmp_path / "catalog.json", tmp_path / "receipt.json"
+    catalog = AppCatalog(None, receipt, key.public_key().public_bytes_raw())
+    manager = installed(tmp_path, catalog=catalog)
+    manager.install(package, digest, URL)
+    signed(
+        source,
+        key,
+        {
+            "version": 1,
+            "issued_at": now - 10,
+            "expires_at": now + 300,
+            "releases": [],
+            "revoked": [digest],
+        },
+    )
+    with monkeypatch.context() as fails:
+        fails.setattr(app_catalog, "atomic_write", unwritable)
+        fails.setattr(app_packages, "atomic_write", unwritable)
+        assert not catalog.accept(source.read_bytes())
+        assert not receipt.exists()
+        assert not manager.allowed("demo-app")
+        with pytest.raises(PackageError, match="could not be saved"):
+            manager.install(package, digest, URL, independent_override=True)
+    assert not manager.allowed("demo-app")
+    assert manager.revocation_file.is_file()
+    assert not installed(tmp_path).allowed("demo-app")
 
 
 def test_catalog_poll_and_staged_update_remain_inactive_until_new_approval(tmp_path: Path) -> None:

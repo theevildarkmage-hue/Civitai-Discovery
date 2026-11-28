@@ -2,6 +2,8 @@
 
 import base64
 import binascii
+import hashlib
+import json
 import threading
 import uuid
 from pathlib import Path
@@ -35,6 +37,20 @@ class Installation(Spec):
     generation: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] = Field(
         default_factory=lambda: uuid.uuid4().hex
     )
+
+
+class Revocations(Spec):
+    digests: frozenset[SHA] = Field(default_factory=frozenset, max_length=4096)
+    manifests: frozenset[SHA] = Field(default_factory=frozenset, max_length=4096)
+
+
+def manifest_digest(spec: ModulePackage) -> str:
+    data = spec.model_dump(mode="json")
+    for key in ("permissions", "subscriptions", "capabilities"):
+        data[key] = sorted(data[key])
+    return hashlib.sha256(
+        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 class PackageAction(Spec):
@@ -75,15 +91,63 @@ class PackageManager:
         self.installed: dict[str, Installation] = {}
         self.retained: set[str] = set()
         self.checking = threading.Lock()
+        self.revocation_file = root / "module-revocations.json"
+        self.revocations: Revocations | None = self._read_revocations()
         self._load()
         self.registry.policy = self.allowed
 
     def allowed(self, app: str) -> bool:
-        item = self.installed.get(app)
-        current = self.catalog.scan() if self.catalog and item else None
-        return bool(item is None or current is None or item.current.sha256 not in current.revoked)
+        with self.registry.lock:
+            item = self.installed.get(app)
+            if item is None:
+                return True
+            try:
+                self._revocation_check(item.current.sha256, item.current.manifest)
+            except PackageError:
+                return False
+            return True
 
-    def _check_digest(self, digest: str, *, independent_override: bool) -> None:
+    def _read_revocations(self) -> Revocations | None:
+        path = self.revocation_file
+        if path.is_symlink() or path.is_junction():
+            return None
+        try:
+            with path.open("rb") as handle:
+                raw = handle.read(640 * 1024 + 1)
+            return Revocations.model_validate_json(raw) if len(raw) <= 640 * 1024 else None
+        except FileNotFoundError:
+            return Revocations()
+        except OSError, ValueError:
+            return None
+
+    def _revocation_check(self, digest: str, spec: ModulePackage | None = None) -> None:
+        with self.registry.lock:
+            prior = self.revocations
+            if prior is None:
+                raise PackageError("Local security revocations could not be verified.")
+            digests = prior.digests | (
+                self.catalog.security_revocations() if self.catalog else frozenset()
+            )
+            manifests = prior.manifests | {
+                manifest_digest(version.manifest)
+                for item in self.installed.values()
+                for version in (item.current, item.previous, item.pending)
+                if version and version.sha256 in digests
+            }
+            if digests != prior.digests or manifests != prior.manifests:
+                try:
+                    record = Revocations(digests=digests, manifests=manifests)
+                    atomic_write(self.revocation_file, record.model_dump_json())
+                except OSError, ValueError:
+                    raise PackageError("Local security revocations could not be saved.") from None
+                self.revocations = record
+            if digest in digests or spec is not None and manifest_digest(spec) in manifests:
+                raise PackageError("This package has been revoked for security reasons.")
+
+    def _check_digest(
+        self, digest: str, *, independent_override: bool, manifest: ModulePackage | None = None
+    ) -> None:
+        self._revocation_check(digest, manifest)
         current = self.catalog.scan() if self.catalog else None
         if current and digest in current.revoked:
             raise PackageError("This package has been revoked for security reasons.")
@@ -189,7 +253,9 @@ class PackageManager:
         if expected is not None and expected != (name, spec.version):
             raise PackageError("Package does not match the reviewed release.")
         with self.registry.lock:
-            self._check_digest(digest, independent_override=independent_override and not reviewed)
+            self._check_digest(
+                digest, independent_override=independent_override and not reviewed, manifest=spec
+            )
             old = self.installed.get(name)
             path = self._path(name)
             if name in self.registry.packages and old is None:
@@ -219,7 +285,9 @@ class PackageManager:
                 raise PackageError("No rollback is retained for this app.")
             record = Installation(current=current.previous, previous=current.current)
             self._check_digest(
-                record.current.sha256, independent_override=not record.current.reviewed
+                record.current.sha256,
+                manifest=record.current.manifest,
+                independent_override=not record.current.reviewed,
             )
             atomic_write(self._path(app), record.model_dump_json())
             self._remember(record)
@@ -275,6 +343,7 @@ class PackageManager:
                 pending = Version(
                     manifest=manifest, sha256=offer.sha256, source=offer.url, reviewed=True
                 )
+                self._revocation_check(pending.sha256, pending.manifest)
             except PackageError:
                 return 0
             with self.registry.lock:
@@ -297,6 +366,7 @@ class PackageManager:
             current = self.installed.get(app)
             if current is None or current.pending is None or not self.is_reviewed(current.pending):
                 raise PackageError("No currently approved staged release is available.")
+            self._revocation_check(current.pending.sha256, current.pending.manifest)
             record = Installation(
                 current=current.pending,
                 previous=current.current,
@@ -310,6 +380,7 @@ class PackageManager:
         with self.registry.lock:
             if app not in self.installed:
                 raise PackageError("App is not installed.")
+            self._revocation_check("")
             self.registry.revoke_approval(app)
             atomic_write(self.root / (app + ".retained"), app)
             self._path(app).unlink()

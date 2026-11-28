@@ -59,6 +59,7 @@ class AppCatalog:
         self.lock = threading.RLock()
         self.scanned = -100.0
         self.latest = self._read(receipt)
+        self.unpersisted_revocations: frozenset[str] = frozenset()
         self.scan()
 
     def _read(self, path: Path) -> tuple[CatalogDocument, str] | None:
@@ -87,6 +88,8 @@ class AppCatalog:
             return None
 
     def _set(self, current: tuple[CatalogDocument, str]) -> bool:
+        if not set(current[0].revoked).issuperset(self.unpersisted_revocations):
+            return False
         if self.latest is not None:
             if current[0] == self.latest[0]:
                 return True
@@ -94,12 +97,19 @@ class AppCatalog:
                 current[0].revoked
             ).issuperset(self.latest[0].revoked):
                 return False
-        self.latest = current
         try:
             atomic_write(self.receipt, current[1])
         except OSError:
-            pass
+            self.unpersisted_revocations |= frozenset(current[0].revoked)
+            return False
+        self.latest = current
+        self.unpersisted_revocations = frozenset()
         return True
+
+    def security_revocations(self) -> frozenset[str]:
+        with self.lock:
+            current = self.scan()
+            return frozenset(current.revoked if current else ()) | self.unpersisted_revocations
 
     def accept(self, raw: bytes) -> bool:
         current = self._verify(raw)
@@ -119,7 +129,7 @@ class AppCatalog:
         current = self.scan()
         if current is None or current.expires_at <= time.time():
             return {"available": False, "releases": []}
-        blocked = set(current.revoked) | set(current.withdrawn)
+        blocked = self.security_revocations() | set(current.withdrawn)
         return {
             "available": True,
             "releases": [
@@ -130,7 +140,8 @@ class AppCatalog:
     def release(self, app: str) -> CatalogEntry:
         current = self.scan()
         if current and current.expires_at > time.time():
+            blocked = self.security_revocations() | set(current.withdrawn)
             for row in current.releases:
-                if row.app == app and row.sha256 not in {*current.revoked, *current.withdrawn}:
+                if row.app == app and row.sha256 not in blocked:
                     return row
         raise PackageError("That reviewed release is unavailable.")

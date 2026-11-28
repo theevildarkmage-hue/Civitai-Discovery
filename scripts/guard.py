@@ -68,6 +68,7 @@ PRIVATE_STATE = {
     "settings.json",
     "social-signals.json",
     "capture-schedule.seed",
+    "module-revocations.json",
 }
 PSEUDONYMOUS = re.compile(r"^[^<>\r\n]+ <[^<>@\s]+@users\.noreply\.github\.com>$")
 # Exact approved v3 artwork with ancillary provenance removed. No other binary is exempt.
