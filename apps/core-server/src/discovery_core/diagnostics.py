@@ -17,6 +17,7 @@ Event = Literal[
     "capture_scheduled",
     "capture_retry_wait",
     "capture_worker_fault",
+    "archive_staging_cleanup_incomplete",
     "recommendation_tag_cache_unavailable",
 ]
 EVENTS = frozenset(
@@ -31,6 +32,7 @@ EVENTS = frozenset(
         "capture_scheduled",
         "capture_retry_wait",
         "capture_worker_fault",
+        "archive_staging_cleanup_incomplete",
         "recommendation_tag_cache_unavailable",
     }
 )

@@ -1,9 +1,12 @@
 """User-initiated, validated SQLite snapshots. Credentials are never part of the archive."""
 
 import os
+import re
 import sqlite3
+import stat
 import uuid
 from contextlib import closing
+from itertools import islice
 from pathlib import Path
 
 from .archive import (
@@ -18,6 +21,54 @@ from .archive import (
 
 class RestoreUnavailable(ArchiveError):
     """The selected backup could not finish restoring due to a storage error."""
+
+
+IMPORT_STAGE = re.compile(r"\.legacy-import-[a-z0-9_]{8}")
+SNAPSHOT_STAGE = re.compile(r"snapshot-[a-f0-9]{32}\.tmp(?:-(?:journal|wal|shm))?")
+IMPORT_FILES = frozenset(
+    {"staging.sqlite", "staging.sqlite-journal", "staging.sqlite-wal", "staging.sqlite-shm"}
+)
+
+
+def clear_abandoned_archive_staging(root: Path) -> None:
+    """Remove only known transient products under the already-held installation lock."""
+    if root.is_symlink() or root.is_junction():
+        raise ArchiveError("The archive staging location is unavailable.")
+    base = root.resolve(strict=True)
+    for stage in islice(base.iterdir(), 256):
+        if (
+            not IMPORT_STAGE.fullmatch(stage.name)
+            or stage.is_symlink()
+            or stage.is_junction()
+            or not stage.is_dir()
+            or stage.resolve().parent != base
+        ):
+            continue
+        members = tuple(islice(stage.iterdir(), len(IMPORT_FILES) + 1))
+        if any(
+            item.name not in IMPORT_FILES
+            or not stat.S_ISREG(item.lstat().st_mode)
+            or item.is_symlink()
+            or item.is_junction()
+            or item.resolve().parent != stage
+            for item in members
+        ):
+            continue
+        for member in members:
+            member.unlink()
+        stage.rmdir()
+    backups = base / "backups"
+    if backups.is_symlink() or backups.is_junction() or not backups.is_dir():
+        return
+    for snapshot in islice(backups.iterdir(), 256):
+        if (
+            SNAPSHOT_STAGE.fullmatch(snapshot.name)
+            and stat.S_ISREG(snapshot.lstat().st_mode)
+            and not snapshot.is_symlink()
+            and not snapshot.is_junction()
+            and snapshot.resolve().parent == backups
+        ):
+            snapshot.unlink()
 
 
 class Snapshots:

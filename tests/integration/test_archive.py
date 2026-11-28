@@ -16,12 +16,43 @@ from discovery_core.archive import (
 from discovery_core.civitai_gateway import GatewayError, ListingGateway, Page, retry_after
 from discovery_core.collection import Collection
 from discovery_core.data_http import DataAction, DataServices
-from discovery_core.snapshots import Snapshots
-from discovery_core.state import CorePreferences, CoreSettingsUpdate, SettingsStore
+from discovery_core.snapshots import Snapshots, clear_abandoned_archive_staging
+from discovery_core.state import (
+    CorePreferences,
+    CoreSettingsUpdate,
+    SettingsStore,
+    installation_lock,
+)
 
 DAY = date(2026, 11, 24)
 WINDOW = Window.on(DAY, "morning")
 CDN = "https://image.civitai.com/fixture/sample.webp"
+
+
+def test_archive_staging_sweep_keeps_backups_and_unknown_local_files(tmp_path: Path) -> None:
+    stage = tmp_path / ".legacy-import-testpath"
+    stage.mkdir()
+    (stage / "staging.sqlite").write_bytes(b"interrupted synthetic run")
+    (stage / "staging.sqlite-journal").write_bytes(b"synthetic journal")
+    unrelated = tmp_path / ".legacy-import-userwork"
+    unrelated.mkdir()
+    unknown = unrelated / "notes.txt"
+    unknown.write_text("explicit fixture backup", encoding="utf-8")
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    active = backups / ("snapshot-" + "a" * 32 + ".sqlite")
+    active.write_bytes(b"snapshot fixture")
+    for suffix in (".tmp", ".tmp-journal"):
+        (backups / ("snapshot-" + "a" * 32 + suffix)).write_bytes(b"abandoned staging")
+    ordinary = backups / "unrelated.tmp"
+    ordinary.write_bytes(b"keep this fixture")
+    with installation_lock(tmp_path):
+        clear_abandoned_archive_staging(tmp_path)
+    assert not stage.exists()
+    assert active.read_bytes() == b"snapshot fixture"
+    assert ordinary.read_bytes() == b"keep this fixture"
+    assert unknown.read_text(encoding="utf-8") == "explicit fixture backup"
+    assert {path.name for path in backups.iterdir()} == {active.name, ordinary.name}
 
 
 def art(ident: int, offset: int, rating: int | None = 1, *, available: bool = True) -> Artwork:

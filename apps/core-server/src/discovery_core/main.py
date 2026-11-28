@@ -93,6 +93,7 @@ from .package_format import PackageError
 from .profile_features import ProfileFeatures
 from .recommendation_tags import RecommendationTags
 from .recommendations import PlanView, Recommendations
+from .snapshots import clear_abandoned_archive_staging
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
 from .state import (
@@ -2263,6 +2264,10 @@ def main() -> None:
             # there is no usable saved policy. The damaged file stays untouched.
             build_local_server(replace(services, settings_recovery=True), port).run()
             return
+        try:
+            clear_abandoned_archive_staging(args.data_dir)
+        except ArchiveError, OSError:
+            services.diagnostics.append("archive_staging_cleanup_incomplete")
         browser = None
         if args.oauth_development_offline or args.discovery_edge:
             try:
