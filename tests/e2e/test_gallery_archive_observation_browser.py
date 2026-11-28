@@ -134,6 +134,13 @@ def test_daily_hydration_persists_verified_counts_without_extra_fetches(
         assert page.locator(".gallery-controls").evaluate(
             """form => Math.abs(form.querySelector('button[type=submit]').getBoundingClientRect().bottom - form.querySelector('.sdk-artwork-appearance > summary').getBoundingClientRect().bottom) <= 1"""
         )
+        assert page.locator(".gallery-toolbar").evaluate("""toolbar => {
+            const controls = toolbar.querySelectorAll(
+                ':scope > label select, input[type=date], :scope > button, summary'
+            );
+            const bounds = [...controls].map(control => control.getBoundingClientRect());
+            return bounds.every((box, index) => index === 0 || bounds[index - 1].right <= box.left);
+        }""")
         evidence = Path("artifacts/foundation/archive-metadata")
         evidence.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=evidence / f"retained-filter-{theme}-{width}.png")

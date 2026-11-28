@@ -703,7 +703,7 @@ input[type="date"] {
 
 .gallery-date-pair input {
   min-inline-size: 0;
-  padding-inline: 0.65rem 2.65rem;
+  padding-inline: 0.65rem 2rem;
 }
 
 .gallery-date-pair input::-webkit-calendar-picker-indicator {
@@ -1193,11 +1193,14 @@ input[type="date"] {
 }
 
 @media (min-width: 48rem) and (max-width: 56rem) {
-  /* Shrink the date/view fields only when wider system UI fonts need room. */
+  /* Shrink the selects only when wider system UI fonts need room. */
   .gallery-toolbar {
     flex-wrap: nowrap;
   }
-  .gallery-toolbar > :is(button, .sdk-artwork-appearance) {
+  .gallery-toolbar > label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gallery-toolbar > :is(button, .gallery-date-pair, .sdk-artwork-appearance) {
     flex-shrink: 0;
   }
 }
