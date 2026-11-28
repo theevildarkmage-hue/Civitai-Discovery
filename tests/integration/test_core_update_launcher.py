@@ -124,3 +124,17 @@ with runtime_projection(Path(sys.argv[1])) as (work, lease):
     assert (projections[0] / "runtime-marker.txt").is_file()
     sweep_runtime_images(scratch)
     assert not list(scratch.iterdir())
+
+
+@pytest.mark.parametrize("trial", [True, False])
+def test_recovery_listener_cannot_confirm_a_trial(trial: bool) -> None:
+    code = (
+        "import os, time\n"
+        f"print({BOOT_PREFIX.decode()!r} + 'recovery ' + os.environ[{BOOT_VARIABLE!r}], flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    python = Path(getattr(sys, "_base_executable", sys.executable))
+    with launcher.owned_runtime(python, ("-u", "-c", code), trial=trial, context={}) as runtime:
+        assert runtime.await_ready(budget=3) is not trial
+        assert runtime.child.poll() is None
+    assert runtime.child.poll() is not None

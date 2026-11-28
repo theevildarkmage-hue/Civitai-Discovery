@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import stat
 import zipfile
 from io import BytesIO
@@ -7,7 +8,13 @@ from pathlib import Path
 
 import pytest
 from discovery_core.core_release import CoreAsset, CoreRelease, CoreReleaseError
-from discovery_core.core_update_stage import runtime_image, stage_release
+from discovery_core.core_update_stage import (
+    OWNED_VERSION,
+    prune_staged_versions,
+    runtime_image,
+    stage_release,
+)
+from discovery_core.runtime_scratch import runtime_projection
 
 
 def package(
@@ -106,6 +113,29 @@ def test_boot_revalidates_exact_signed_bytes_without_trusting_the_staged_tree(
     assert not any((install / "runtime-scratch").iterdir())
 
 
+def test_boot_never_opens_a_non_regular_stored_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = package()
+    release, asset = release_for(body)
+    install = tmp_path / "install"
+    ready = stage_release(install / "versions", release, asset, (body,))
+    stored = ready / "release.zip"
+    stored.unlink()
+    stored.mkdir()
+    from unittest.mock import Mock
+
+    opened = Mock(side_effect=AssertionError("Launcher read a non-regular package."))
+
+    monkeypatch.setattr(Path, "open", opened)
+    with (
+        pytest.raises(CoreReleaseError, match="package-staging"),
+        runtime_image(install, release, asset),
+    ):
+        pytest.fail("Launcher accepted a non-regular package.")
+    opened.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "failure",
     [
@@ -158,3 +188,30 @@ def test_rejected_core_package_leaves_no_staging_or_active_change(
     assert staging.is_dir() and not any(staging.iterdir())
     assert original_install.read_bytes() == b"old version"
     assert not (tmp_path / "escape.exe").exists()
+
+
+def test_retention_keeps_active_pending_recent_and_unowned_versions(tmp_path: Path) -> None:
+    install = tmp_path / "install"
+    versions = install / "versions"
+    slots = []
+    for number in range(7):
+        body = package(add=(("runtime/retention.txt", str(number).encode()),))
+        release, asset = release_for(body)
+        target = stage_release(versions, release, asset, (body,))
+        marker = target / OWNED_VERSION
+        os.utime(marker, (100 + number, 100 + number))
+        slots.append(target)
+    active, pending = slots[:2]
+    # Unknown old-format artifacts and operator material are deliberately not swept.
+    legacy = slots[2]
+    (legacy / OWNED_VERSION).unlink()
+    foreign = slots[3] / "user-backup.txt"
+    foreign.write_bytes(b"unrelated content")
+    protected = frozenset({active.name, pending.name})
+    with runtime_projection(install / "runtime-scratch"):
+        prune_staged_versions(install, protected)
+        assert all(path.exists() for path in slots)
+    prune_staged_versions(install, protected)
+    assert set(versions.iterdir()) == {active, pending, legacy, slots[3], *slots[-2:]}
+    assert foreign.read_bytes() == b"unrelated content"
+    assert (active / "release.zip").is_file() and (pending / "release.zip").is_file()

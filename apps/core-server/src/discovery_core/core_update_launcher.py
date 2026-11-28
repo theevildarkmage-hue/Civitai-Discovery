@@ -14,7 +14,7 @@ from typing import BinaryIO
 
 from .core_release import CoreReleaseError
 from .core_update_activation import ApprovedBuild, CoreActivation
-from .core_update_stage import runtime_image
+from .core_update_stage import prune_staged_versions, runtime_image
 from .managed_readiness import BOOT_PREFIX, BOOT_VARIABLE
 from .process_job import WindowsJob
 from .runtime_scratch import sweep_runtime_images
@@ -164,6 +164,12 @@ class CoreLauncher:
             sweep_runtime_images(self.activation.install / "runtime-scratch")
             while True:
                 build, trial = self.activation.begin_boot()
+                state = self.activation.status()
+                retained = {state.active.digest, build.digest}
+                if state.pending is not None:
+                    retained.add(state.pending.digest)
+                with suppress(OSError):
+                    prune_staged_versions(self.activation.install, frozenset(retained))
                 try:
                     status = self._run(build, trial)
                 except CoreReleaseError, OSError, subprocess.SubprocessError:

@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+import shutil
 import stat
 import struct
 import tempfile
@@ -10,6 +11,7 @@ import zipfile
 import zlib
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Annotated, BinaryIO, Literal
 
@@ -26,6 +28,9 @@ from .core_release import (
 from .runtime_scratch import runtime_projection
 
 IDENTITY_FILE = "release-identity.json"
+OWNED_VERSION = ".discovery-staged-version"
+VERSION_DIR = re.compile(r"[0-9a-f]{64}")
+RETAINED_VERSIONS = 2
 MAX_IDENTITY = 8 * 1024
 MAX_ITEMS = 12_000
 MAX_CENTRAL = 4 * 1024 * 1024
@@ -233,10 +238,64 @@ def stage_release(
             downloaded = work / "release.zip"
             _copy_verified(downloaded, asset, blocks, deadline)
             _extract(downloaded, work / "tree", release, asset.platform, deadline)
+            (work / OWNED_VERSION).write_text(_version_receipt(asset.sha256), encoding="ascii")
             work.rename(ready)
         return ready
     except OSError, zipfile.BadZipFile, RuntimeError, ValidationError, zlib.error:
         raise CoreReleaseError("package-staging") from None
+
+
+def _version_receipt(digest: str) -> str:
+    return "discovery-staged-version-v1 " + digest + "\n"
+
+
+def prune_staged_versions(install: Path, protected: frozenset[str]) -> None:
+    """Prune only our own unpublished/retired versions with no live projection."""
+    scratch, directory = install / "runtime-scratch", install / "versions"
+    if any(path.is_symlink() or path.is_junction() for path in (scratch, directory)):
+        return
+    if not directory.is_dir() or (scratch.exists() and any(scratch.iterdir())):
+        return
+    base = directory.resolve(strict=True)
+    candidates: list[tuple[int, Path]] = []
+    for child in islice(base.iterdir(), 256):
+        if (
+            not VERSION_DIR.fullmatch(child.name)
+            or child.name in protected
+            or child.is_symlink()
+            or child.is_junction()
+            or not child.is_dir()
+            or child.resolve().parent != base
+        ):
+            continue
+        try:
+            if {item.name for item in islice(child.iterdir(), 4)} != {
+                "release.zip",
+                "tree",
+                OWNED_VERSION,
+            }:
+                continue
+            marker = child / OWNED_VERSION
+            if any(
+                item.is_symlink() or item.is_junction()
+                for item in (marker, child / "release.zip", child / "tree")
+            ):
+                continue
+            info = marker.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 100:
+                continue
+            with marker.open("r", encoding="ascii") as handle:
+                if handle.read(101) != _version_receipt(child.name):
+                    continue
+            candidates.append((info.st_mtime_ns, child))
+        except OSError, UnicodeError:
+            continue
+    for _, retired in sorted(candidates, reverse=True)[RETAINED_VERSIONS:]:
+        try:
+            shutil.rmtree(retired)
+        except OSError:
+            # Housekeeping must not prevent the verified active version from starting.
+            continue
 
 
 @contextmanager

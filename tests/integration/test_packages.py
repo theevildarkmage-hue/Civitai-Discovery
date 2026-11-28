@@ -97,6 +97,27 @@ def test_official_identifiers_reject_independent_lookalikes(tmp_path: Path) -> N
     assert set(installed(tmp_path).installed) == set(manager.installed)
 
 
+def test_reserved_platform_names_cannot_be_installed_as_packages(tmp_path: Path) -> None:
+    manager = installed(tmp_path)
+    for reserved in ("core", "system", "settings", "storage", "diagnostics"):
+        data = archive(app_id=reserved)
+        with pytest.raises(PackageError):
+            manager.install(data, sha(data), "local file")
+    assert not manager.installed and not manager.registry.active
+
+
+def test_uninstall_removes_persisted_approval_before_retaining_settings(tmp_path: Path) -> None:
+    manager = installed(tmp_path)
+    data = archive()
+    ident = manager.install(data, sha(data), "local file")
+    manager.registry.apply(ModuleCommand(op="enable", app=ident, permissions=("settings.write",)))
+    assert ident in json.loads(manager.registry.activation.read_text(encoding="utf-8"))
+    manager.uninstall(ident)
+    assert ident not in manager.registry.active
+    assert ident not in json.loads(manager.registry.activation.read_text(encoding="utf-8"))
+    assert ident in installed(tmp_path).retained
+
+
 def test_release_reader_does_not_use_credentials_or_arbitrary_redirect() -> None:
     seen: list[str] = []
     payload = archive()
@@ -176,6 +197,46 @@ def signed(source: Path, signer: Ed25519PrivateKey, body: dict[str, object]) -> 
         ),
         encoding="utf-8",
     )
+
+
+def test_verified_replacement_cannot_reinstall_an_old_or_rewritten_version(
+    tmp_path: Path,
+) -> None:
+    manager = installed(tmp_path)
+    update = archive(version="2.0.0")
+    manager.install(update, sha(update), "local file")
+    for denied in (archive(version="1.0.0"), archive(version="2.0.0", permissions=())):
+        with pytest.raises(PackageError, match="newer version"):
+            manager.install(denied, sha(denied), "local file")
+        assert manager.installed["demo-app"].current.sha256 == sha(update)
+    assert installed(tmp_path).installed["demo-app"].current.sha256 == sha(update)
+
+
+def test_catalog_rejects_signed_replay_and_a_shrunken_revocation_set(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    now = int(time.time())
+    source = tmp_path / "signed-catalog.json"
+    receipt = tmp_path / "catalog-receipt.json"
+    manager = AppCatalog(None, receipt, key.public_key().public_bytes_raw())
+    first, second, third = (base * 64 for base in ("a", "b", "c"))
+    payload = {
+        "version": 1,
+        "issued_at": now - 20,
+        "expires_at": now + 300,
+        "releases": [],
+        "revoked": [first, second],
+    }
+    signed(source, key, payload)
+    assert manager.accept(source.read_bytes())
+    verified = receipt.read_bytes()
+    for altered in (
+        {**payload, "issued_at": now - 30, "revoked": [first, second, third]},
+        {**payload, "issued_at": now - 10, "revoked": [first]},
+    ):
+        signed(source, key, altered)
+        assert not manager.accept(source.read_bytes())
+        assert manager.security_revocations() == frozenset({first, second})
+        assert receipt.read_bytes() == verified
 
 
 def test_signed_catalog_reviews_withdrawals_revocations_and_outage(tmp_path: Path) -> None:
