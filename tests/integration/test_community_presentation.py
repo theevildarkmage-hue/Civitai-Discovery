@@ -253,3 +253,27 @@ def test_explicit_recommendation_retry_reuses_the_confirmed_intent_key() -> None
     with pytest.raises(CommunityError, match="^expired$"):
         service.command(scope, command, lambda: True)
     assert len(feed.keys) == 2
+
+
+def test_feed_never_displays_artwork_when_provider_creator_conflicts() -> None:
+    class ConflictingCreator(Provider):
+        def lookup(
+            self,
+            artwork: int,
+            owner: int,
+            allowed: Callable[[], bool],
+            deadline: float,
+            *,
+            tags: bool,
+        ) -> CommunityArt:
+            value = super().lookup(artwork, owner, allowed, deadline, tags=tags)
+            assert value is not None
+            return replace(value, creator=99) if artwork == 100 else value
+
+    service = Community(Feed(), ConflictingCreator())
+    scope = admission_scope()
+    page = service.page(scope, None, lambda: True)
+    assert isinstance(page["items"], list)
+    assert [card["artwork"] for card in page["items"]] == [110]
+    with pytest.raises(CommunityError, match="^expired$"):
+        service.media(scope, 100, None)

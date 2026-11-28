@@ -50,6 +50,8 @@ Use separate evidence scopes: source inspection, local integration, built browse
 
 The package negative-control batch exercised all twenty package, catalog, contract and launcher checks reported in the independent specification. Nineteen exact mutations and one adapted revocation mutation failed the intended checks. Added explicit coverage for package downgrade and rewritten versions, replay and a shrinking revocation set, reserved IDs, durable approval removal at uninstall, trial recovery markers, and non-regular stored packages. The mutated sources existed only in disposable local copies.
 
+The secondary set used 13 historical mutation specifications. The current suite rejected nine immediately. Added exact tests for out-of-order history pages, mismatched Community creator metadata and a declared 24-item seen batch ceiling. Those three additional mutations were rejected. The remaining early followed-creator check is redundant with the separately tested scoped SQL condition, which still prevents the unrequested walk from advancing. A 16-test intact batch passed. Neither redundancy disposition deletes the original guard.
+
 ## Gate C tracking
 
 | Findings | Next evidence / approval |

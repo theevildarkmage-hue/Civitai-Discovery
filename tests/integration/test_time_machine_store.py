@@ -112,3 +112,21 @@ def test_history_advance_cannot_select_another_owners_first_work(tmp_path: Path)
     assert not store.advance(OWNER, following, ("PG",), None, 1)
     assert store.advance(OWNER, following, ("PG",), None, 2)
     assert store.advance(OWNER + 1, following, ("PG",), None, 1)
+
+
+def test_unordered_provider_history_page_cannot_publish_or_advance_cursor(tmp_path: Path) -> None:
+    store = TimeMachine(tmp_path / "history.sqlite")
+    cursor = HistoryCursor(OWNER, 11, "Aster", None, False, 0)
+    assert store.checkpoint(OWNER, 11) is None
+    with pytest.raises(HistoryConflict):
+        store.put(cursor, (item(3), item(2)), "next")
+    assert store.checkpoint(OWNER, 11) is None
+    assert store.put(cursor, (item(2), item(3)), "next") == 2
+
+
+def test_selected_unfollowed_creator_cannot_advance_another_local_walk(tmp_path: Path) -> None:
+    store = TimeMachine(tmp_path / "history.sqlite")
+    store.put(HistoryCursor(OWNER, 11, "Aster", None, False, 0), (item(1),), None)
+    store.put(HistoryCursor(OWNER, 22, "Birch", None, False, 0), (item(2, 22, "Birch"),), None)
+    assert not store.advance(OWNER, frozenset({11}), ("PG",), None, 2, selected_creator=22)
+    assert store.advance(OWNER, frozenset({11, 22}), ("PG",), None, 2, selected_creator=22)

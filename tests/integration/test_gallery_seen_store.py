@@ -2,6 +2,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
 from discovery_core.gallery_seen import APPLICATION_ID, SeenStore
 from gallery_fixture import DAY
 from social_fixture import OWNER
@@ -39,3 +40,13 @@ def test_v1_creator_history_upgrades_without_inventing_artwork_views(tmp_path: P
     reopened = SeenStore(path)
     assert reopened.artwork(OWNER, [11, 12, 13]) == {11, 12}
     assert reopened.creators(OWNER, ["ASTER", "Birch"]) == {"aster", "birch"}
+
+
+def test_oversized_creator_history_batch_cannot_partially_commit(tmp_path: Path) -> None:
+    store = SeenStore(tmp_path / "seen.sqlite")
+    previous = ["Previously read"]
+    assert store.mark(OWNER, DAY, previous) == 1
+    with pytest.raises(ValueError, match="Invalid gallery history update"):
+        store.mark(OWNER, DAY, [f"Person {number}" for number in range(25)])
+    assert store.names(OWNER, DAY) == frozenset({"previously read"})
+    assert store.mark(OWNER, DAY, [f"Person {number}" for number in range(24)]) == 24
