@@ -279,6 +279,17 @@ export function galleryBuildPanel(
     // A gallery reload can finish while Start or Continue is still in flight.
     // Do not discard that command's reply or its polling lifecycle.
     if (!next.day || pending || current?.phase === "working") return;
+    // An automatic repaint of the same gallery must not disable a checkpoint
+    // between pointer-down and click. An explicit calendar open still rereads it.
+    if (
+      !animate &&
+      !root.hidden &&
+      current &&
+      retry.hidden &&
+      next.day === day &&
+      next.segment === range.value()
+    )
+      return;
     clear();
     day = next.day;
     range.control.value = next.segment;

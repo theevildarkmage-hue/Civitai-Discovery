@@ -248,8 +248,33 @@ def test_gallery_build_stop_resume_and_safe_rebuild(
         old_card.evaluate("node => { window.previousBuildCard = node; }")
         requested_full_day()
         page.wait_for_function("() => !window.previousBuildCard.isConnected")
+        expect(old_card).to_be_visible()
         resume = shell.get_by_role("button", name="Continue building")
         expect(resume).to_be_enabled()
+        build_route = f"**{endpoint}?*"
+        status_reads: list[Route] = []
+
+        def hold_status(route: Route) -> None:
+            if route.request.method == "GET":
+                status_reads.append(route)
+            else:
+                route.continue_()
+
+        # A repeated read of the same gallery must not replace an actionable
+        # checkpoint with a new loading state just before the user clicks it.
+        page.route(build_route, hold_status)
+        try:
+            old_card.evaluate("node => { window.previousBuildCard = node; }")
+            requested_full_day()
+            page.wait_for_function("() => !window.previousBuildCard.isConnected")
+            expect(old_card).to_be_visible()
+            expect(resume).to_be_enabled()
+            assert not status_reads
+        finally:
+            for route in status_reads:
+                route.continue_()
+            page.unroute(build_route, hold_status)
+
         mode = "continue"
         held: list[Route] = []
 
@@ -261,7 +286,6 @@ def test_gallery_build_stop_resume_and_safe_rebuild(
             else:
                 route.continue_()
 
-        build_route = f"**{endpoint}?*"
         page.route(build_route, hold_continue)
         with page.expect_request(lambda req: endpoint in req.url and req.method == "PUT"):
             resume.click()
@@ -270,6 +294,7 @@ def test_gallery_build_stop_resume_and_safe_rebuild(
         old_card.evaluate("node => { window.previousBuildCard = node; }")
         requested_full_day()
         page.wait_for_function("() => !window.previousBuildCard.isConnected")
+        expect(old_card).to_be_visible()
         expect(resume).to_be_disabled()
         assert len(held) == 1
         held.pop().continue_()
