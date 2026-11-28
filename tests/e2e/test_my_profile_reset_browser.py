@@ -225,8 +225,23 @@ def test_my_profile_deletes_only_its_owned_discovery_data(
         ).to_have_count(0)
         assert history.checkpoint(OWNER, 452) == checkpoint
         navigation.get_by_role("button", name="My Profile", exact=True).click()
-        page.get_by_role("button", name="Import Civitai activity").click()
-        expect(page.get_by_text("Like · 1 · 100%", exact=False)).to_be_visible(timeout=10000)
+        profile_url = f"{app.url}/api/app-profile?app_id=my-profile"
+        page.clock.install()
+        with page.expect_response(
+            lambda response: response.url == profile_url and response.request.method == "PUT"
+        ) as started_import:
+            page.get_by_role("button", name="Import Civitai activity").click()
+        assert started_import.value.ok and started_import.value.json()["personal"]["refreshing"]
+        expect(
+            page.get_by_text("Importing your follows and reactions from Civitai.")
+        ).to_be_visible()
+        imported = snapshots.worker
+        assert imported is not None
+        imported.join(5)
+        assert not imported.is_alive(), "The explicit import worker did not finish"
+        # Advance the regular UI poll without issuing a replacement request.
+        page.clock.fast_forward(1_101)
+        expect(page.get_by_text("Like · 1 · 100%", exact=False)).to_be_visible()
         assert not source.exists() and posted == ["PUT"] and not errors
         reopened = SocialSnapshots(source, wire, lambda: clock[0])
         activity, status = reopened.read(OWNER)

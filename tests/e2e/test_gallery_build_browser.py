@@ -245,7 +245,9 @@ def test_gallery_build_stop_resume_and_safe_rebuild(
             assert db.execute("SELECT id FROM metadata WHERE id=66").fetchone() is None
         page.reload()
         expect(old_card).to_be_visible()
+        old_card.evaluate("node => { window.previousBuildCard = node; }")
         requested_full_day()
+        page.wait_for_function("() => !window.previousBuildCard.isConnected")
         resume = shell.get_by_role("button", name="Continue building")
         expect(resume).to_be_enabled()
         mode = "continue"

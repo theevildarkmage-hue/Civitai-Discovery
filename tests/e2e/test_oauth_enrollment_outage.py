@@ -80,13 +80,25 @@ def test_first_civitai_login_stays_pending_then_resumes_enrollment(
         expect(page.get_by_role("button", name="Sign out")).to_be_focused()
         assert page.context.request.get(app.url + "/api/settings").status == 401
         retry_count = fake.edge_operations.count("identityChallenge")
+        # A server-side challenge counter advances before the browser receives
+        # the reply and schedules its next retry. Observe the client timer too.
+        page.evaluate("""() => {
+            const schedule = window.setTimeout;
+            window.enrollmentRetryScheduled = false;
+            window.setTimeout = (callback, delay, ...args) => {
+                const timer = schedule.call(window, callback, delay, ...args);
+                if (delay === 66_000) window.enrollmentRetryScheduled = true;
+                return timer;
+            };
+        }""")
         fake.clock += 36
-        page.clock.fast_forward(36_001)
+        with page.expect_response(
+            lambda response: response.url == app.url + "/api/bootstrap"
+        ) as retry:
+            page.clock.fast_forward(36_001)
+        assert retry.value.json()["blocked"] == "enrollment-pending"
         expect(page.get_by_text("We’ll retry automatically.", exact=False)).to_be_visible()
-        for _ in range(80):
-            if fake.edge_operations.count("identityChallenge") > retry_count:
-                break
-            page.wait_for_timeout(25)
+        page.wait_for_function("() => window.enrollmentRetryScheduled")
         assert fake.edge_operations.count("identityChallenge") == retry_count + 1
         assert not fake.enrolled
         fake.clock += 66

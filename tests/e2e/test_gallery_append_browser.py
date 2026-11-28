@@ -7,7 +7,6 @@ from itertools import count
 from pathlib import Path
 from threading import Event
 from typing import Literal
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -343,7 +342,10 @@ def test_gallery_append_retries_without_duplicates_or_reordering(
         assert "archiveOrder" not in narrowed and "Unlisted account" not in str(narrowed)
 
         page.get_by_role("button", name="Account menu").click()
-        page.get_by_role("button", name="Settings", exact=True).click()
+        with page.expect_request_finished(
+            lambda req: req.url == f"{app.url}/api/content-controls" and req.method == "GET"
+        ):
+            page.get_by_role("button", name="Settings", exact=True).click()
         limit = page.get_by_label("High-volume threshold")
         hide_volume = page.get_by_label("Hide high-volume artists")
         expect(hide_volume).to_be_checked()
@@ -371,9 +373,18 @@ def test_gallery_append_retries_without_duplicates_or_reordering(
         expect(page.get_by_label("High-volume threshold")).to_have_value("100")
         limit.scroll_into_view_if_needed()
         page.screenshot(path=art / f"volume-setting-{theme}-{width}.png")
-        assert all(
-            "net::ERR_ABORTED" == reason and "/api/app-gallery?" in url for url, reason in failed
-        ), [(urlsplit(url).path, reason) for url, reason in failed]
+        for url, reason in failed:
+            request = httpx.URL(url)
+            assert reason == "net::ERR_ABORTED", (request.path, reason)
+            if request.path == "/api/app-gallery":
+                continue
+            # The shared deck cancels its in-flight cover when the old result
+            # set is retired. Do not allow failures on the replacement window.
+            assert request.path == "/api/app-media"
+            assert request.params["app_id"] == "daily-gallery"
+            assert request.params["day"] == morning.day
+            assert request.params["cover"] == "true"
+            assert int(request.params["artwork"]) in range(1, 41)
         assert sorted(status for _, status in HTTP_errors) == [503], HTTP_errors
         assert not errors
         browser.close()

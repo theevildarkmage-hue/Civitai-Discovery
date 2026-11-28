@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
+from urllib.parse import urlsplit
 
 import pytest
 from conftest import serve
@@ -10,7 +11,7 @@ from discovery_core.archive import CHICAGO, Artwork, Window
 from discovery_core.civitai_gateway import Page
 from discovery_core.data_http import DataServices
 from discovery_core.state import SettingsStore
-from playwright.sync_api import Route, expect, sync_playwright
+from playwright.sync_api import Request, Route, expect, sync_playwright
 
 ARTIFACTS = Path("artifacts/p4/storage")
 
@@ -63,18 +64,27 @@ def test_storage_workflow(tmp_path: Path, width: int, height: int) -> None:
 
         page.route("**/*", local_only)
         page.on("pageerror", lambda err: failures.append(err.message))
-        page.on("requestfailed", lambda req: failures.append(req.failure or "network"))
+        page.on(
+            "requestfailed",
+            lambda req: failures.append(f"{req.method} {urlsplit(req.url).path}: {req.failure}"),
+        )
         page.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
         page.on(
             "response", lambda res: failures.append(str(res.status)) if res.status >= 400 else None
         )
         page.goto(app.url)
+
+        def content_read(req: Request) -> bool:
+            return req.url == f"{app.url}/api/content-controls" and req.method == "GET"
+
         page.get_by_role("button", name="Account menu").click()
-        page.get_by_role("button", name="Settings", exact=True).click()
+        with page.expect_request_finished(content_read):
+            page.get_by_role("button", name="Settings", exact=True).click()
         interval = page.get_by_label("Collection interval")
         expect(interval).to_have_value("12")
         interval.select_option("24")
-        page.get_by_role("button", name="Save settings").click()
+        with page.expect_request_finished(content_read):
+            page.get_by_role("button", name="Save settings").click()
         expect(page.get_by_text("Settings saved.")).to_be_visible()
         page.reload()
         expect(interval).to_have_value("24")
@@ -107,7 +117,10 @@ def test_storage_workflow(tmp_path: Path, width: int, height: int) -> None:
         page.get_by_role("button", name="Restore backup").click()
         expect(page.get_by_text("Archive restored.")).to_be_visible()
         page.get_by_label("Before date").fill((yesterday + timedelta(days=1)).isoformat())
-        page.get_by_role("button", name="Preview retention").click()
+        with page.expect_request_finished(
+            lambda req: req.url == f"{app.url}/api/data" and req.method == "GET"
+        ):
+            page.get_by_role("button", name="Preview retention").click()
         expect(page.get_by_text("5 matching records. Nothing was deleted.")).to_be_visible()
         page.screenshot(path=ARTIFACTS / f"managed-{width}.png", full_page=True)
         page.reload()

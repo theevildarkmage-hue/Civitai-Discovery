@@ -46,7 +46,10 @@ def test_workspace(local_app: Harness, width: int, height: int) -> None:
         expect(page.get_by_role("heading", name="App Manager")).to_be_focused()
         expect(page.get_by_text("No optional apps are installed.")).to_be_visible()
         page.get_by_role("button", name="Account menu").click()
-        page.get_by_role("button", name="Settings", exact=True).click()
+        with page.expect_request_finished(
+            lambda req: req.url == f"{local_app.url}/api/content-controls" and req.method == "GET"
+        ):
+            page.get_by_role("button", name="Settings", exact=True).click()
         expect(page.get_by_label("Local port")).to_have_value("8907")
         expect(page.get_by_role("checkbox", name="PG-13")).to_be_checked()
         page.screenshot(path=ARTIFACTS / f"settings-{width}.png", full_page=True)
