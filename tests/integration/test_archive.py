@@ -1,3 +1,4 @@
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,12 @@ from discovery_core.archive import (
 from discovery_core.civitai_gateway import GatewayError, ListingGateway, Page, retry_after
 from discovery_core.collection import Collection
 from discovery_core.data_http import DataAction, DataServices
-from discovery_core.snapshots import Snapshots, clear_abandoned_archive_staging
+from discovery_core.snapshots import (
+    RecoverySnapshots,
+    RestoreUnavailable,
+    Snapshots,
+    clear_abandoned_archive_staging,
+)
 from discovery_core.state import (
     CorePreferences,
     CoreSettingsUpdate,
@@ -53,6 +59,40 @@ def test_archive_staging_sweep_keeps_backups_and_unknown_local_files(tmp_path: P
     assert ordinary.read_bytes() == b"keep this fixture"
     assert unknown.read_text(encoding="utf-8") == "explicit fixture backup"
     assert {path.name for path in backups.iterdir()} == {active.name, ordinary.name}
+
+
+def test_emergency_restore_keeps_original_and_sidecars_when_replace_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    active = tmp_path / "archive.sqlite"
+    name = Snapshots(Archive(active), tmp_path / "backups").create()
+    first = b"synthetic damaged archive"
+    active.write_bytes(first)
+    journal = tmp_path / "archive.sqlite-journal"
+    journal.write_bytes(b"retained synthetic journal")
+    replace = os.replace
+
+    def fail_candidate(source: Path, target: Path) -> None:
+        if source.name == "restored.sqlite" and target == active:
+            raise OSError("private synthetic failure")
+        replace(source, target)
+
+    recovery = RecoverySnapshots(tmp_path)
+    with pytest.raises(ArchiveError, match="authorization changed"):
+        recovery.restore(name, name, lambda: False)
+    with monkeypatch.context() as failed:
+        failed.setattr(os, "replace", fail_candidate)
+        with pytest.raises(RestoreUnavailable, match="Could not safely replace"):
+            recovery.restore(name, name, lambda: True)
+    assert active.read_bytes() == first
+    assert journal.read_bytes() == b"retained synthetic journal"
+    assert recovery.status()["archiveRecovery"] == "required"
+    recovery.restore(name, name, lambda: True)
+    assert not journal.exists()
+    assert recovery.status()["archiveRecovery"] == "restored"
+    assert all(
+        path.read_bytes() == first for path in tmp_path.glob("retained-archive-*/archive.sqlite")
+    )
 
 
 def art(ident: int, offset: int, rating: int | None = 1, *, available: bool = True) -> Artwork:

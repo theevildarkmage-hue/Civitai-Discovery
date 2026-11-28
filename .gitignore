@@ -37,3 +37,5 @@ settings.json
 social-signals.json
 capture-schedule.seed
 module-revocations.json
+retained-archive-*/
+archive-recovery-stage-*/

@@ -26,6 +26,7 @@ type ArchiveState = {
   backups: string[];
   notices: string[];
   collectionActive: boolean;
+  archiveRecovery?: "required" | "restored";
 };
 type SeenTransfer = {
   available: boolean;
@@ -71,7 +72,10 @@ function control<T extends HTMLElement = HTMLElement>(id: string): T {
   return item as T;
 }
 
-export function createDataPanel(request: RequestJson): () => void {
+export function createDataPanel(
+  request: RequestJson,
+  archiveRecovery: boolean,
+): () => void {
   const panel = control("data");
   const hashes = archiveDuplicates((day, segment, signal) => {
     const params = new URLSearchParams({ segment });
@@ -96,6 +100,14 @@ export function createDataPanel(request: RequestJson): () => void {
   const actions = [
     ...panel.querySelectorAll<HTMLButtonElement>("button[data-operation]"),
   ];
+  if (archiveRecovery) {
+    for (const section of panel.querySelectorAll<HTMLElement>(
+      "[data-unavailable-in-recovery]",
+    )) {
+      section.hidden = true;
+    }
+    for (const button of actions) button.disabled = true;
+  }
   let loading = false;
   let busy = false;
   let timer: number | undefined;
@@ -109,6 +121,7 @@ export function createDataPanel(request: RequestJson): () => void {
     },
   });
   panel.append(migration.root);
+  migration.root.hidden = hashes.panel.hidden = archiveRecovery;
   const preferences = control("legacy-preferences");
   const prefsStatus = control("legacy-preferences-status");
   const prefsPreview = control<HTMLButtonElement>("legacy-preferences-preview");
@@ -335,6 +348,7 @@ export function createDataPanel(request: RequestJson): () => void {
     },
   });
   panel.append(integrity.panel);
+  integrity.panel.hidden = archiveRecovery;
 
   async function choose(
     action: string,
@@ -374,6 +388,7 @@ export function createDataPanel(request: RequestJson): () => void {
         backup?: string;
         matched?: number;
         restored?: boolean;
+        restartRequired?: boolean;
         deleted?: boolean;
       }>("/api/data", { action, ...payload });
       if (result.queued !== undefined)
@@ -382,7 +397,10 @@ export function createDataPanel(request: RequestJson): () => void {
       else if (result.paused !== undefined)
         feedback.textContent = `Paused ${result.paused} feed checkpoints.`;
       else if (result.backup) feedback.textContent = "Local backup saved.";
-      else if (result.restored) feedback.textContent = "Archive restored.";
+      else if (result.restored)
+        feedback.textContent = result.restartRequired
+          ? "Verified backup restored. Restart Discovery to reopen the archive."
+          : "Archive restored.";
       else if (result.deleted)
         feedback.textContent =
           "Backup deleted. The current archive was not changed.";
@@ -413,6 +431,14 @@ export function createDataPanel(request: RequestJson): () => void {
     loading = true;
     try {
       const result = await request<ArchiveState>("/api/data");
+      for (const button of actions) {
+        button.disabled =
+          busy ||
+          (result.archiveRecovery !== undefined &&
+            (result.archiveRecovery === "restored" ||
+              button.dataset.operation !== "restore" ||
+              result.backups.length === 0));
+      }
       notice.hidden = result.notices.length === 0;
       notice.textContent = result.notices.includes("coverage-bounds")
         ? "A saved period has incorrect Chicago boundaries. Use Archive integrity to check and repair it."
@@ -425,12 +451,19 @@ export function createDataPanel(request: RequestJson): () => void {
               : result.notices.includes("provider-backoff")
                 ? "Civitai asked Discovery to slow down. Collection will retry from its checkpoint."
                 : "Some feeds did not cover the full period. Saved records are kept. Use Collect or resume to retry.";
-      const text = `${result.records.toLocaleString()} metadata records · ${result.collectionActive ? "Collecting" : "Idle"}`;
+      const text =
+        result.archiveRecovery === "restored"
+          ? "The verified backup is ready. Restart Discovery."
+          : result.archiveRecovery === "required"
+            ? "Archive unavailable. Select a saved backup to restore it."
+            : `${result.records.toLocaleString()} metadata records · ${result.collectionActive ? "Collecting" : "Idle"}`;
       if (status.textContent !== text) status.textContent = text;
       coverage.replaceChildren();
       if (!result.days.length) {
         const message = document.createElement("p");
-        message.textContent = "No collection periods yet.";
+        message.textContent = result.archiveRecovery
+          ? "Collection and optional apps are paused during archive recovery."
+          : "No collection periods yet.";
         coverage.append(message);
       }
       for (const day of result.days) {
@@ -453,6 +486,15 @@ export function createDataPanel(request: RequestJson): () => void {
         );
       }
       if (result.backups.includes(selected)) backup.value = selected;
+      if (result.archiveRecovery) {
+        backup.disabled = confirm.disabled = result.backups.length === 0;
+        if (
+          result.archiveRecovery === "required" &&
+          result.backups.length === 0
+        )
+          status.textContent =
+            "Archive unavailable. No saved backup is available to select.";
+      }
     } catch {
       status.textContent = "The local archive is unavailable.";
     } finally {
@@ -463,6 +505,7 @@ export function createDataPanel(request: RequestJson): () => void {
 
   return () => {
     void load();
+    if (archiveRecovery) return;
     void migration.refresh();
     void request<PreferenceTransfer>("/api/legacy-preferences")
       .then((state) => {

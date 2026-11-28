@@ -7,11 +7,84 @@ from typing import Any, Literal
 import httpx
 import pytest
 from conftest import serve
-from discovery_core.archive import UPSERT, Artwork, Window
+from discovery_core.archive import UPSERT, Archive, Artwork, Window
 from discovery_core.data_http import DataServices
+from discovery_core.snapshots import RecoverySnapshots, Snapshots
 from discovery_core.state import SettingsStore
 from gallery_fixture import DAY
 from playwright.sync_api import expect, sync_playwright
+
+
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (768, 1024)])
+def test_damaged_primary_archive_can_restore_only_confirmed_verified_backup(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    archive = Archive(tmp_path / "archive.sqlite")
+    moment = Window.on(DAY, "morning").start_ms + 1
+    with archive.write() as db:
+        db.execute(UPSERT, Artwork(25, moment, "Synthetic Restore", rating=1).columns("fixture", 1))
+    backups = tmp_path / "backups"
+    name = Snapshots(archive, backups).create()
+    bad = "snapshot-" + "a" * 32 + ".sqlite"
+    (backups / bad).write_bytes(b"synthetic invalid backup")
+    damaged = b"synthetic damaged primary archive"
+    archive.path.write_bytes(damaged)
+    recovery = RecoverySnapshots(tmp_path)
+    with (
+        contextmanager(serve)(
+            tmp_path, fixtures=True, fixture_owner=612, archive_recovery=recovery
+        ) as app,
+        httpx.Client(base_url=app.url, timeout=5, trust_env=False) as guest,
+        sync_playwright() as play,
+    ):
+        command = {"action": "restore", "name": name, "confirmation": name}
+        assert guest.put("/api/data", headers={"Origin": app.url}, json=command).status_code == 401
+        browser = play.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": height},
+            extra_http_headers=app.headers,
+        )
+        page.goto(app.url)
+        expect(
+            page.get_by_text("The local archive could not be opened.", exact=False)
+        ).to_be_visible()
+        page.get_by_role("button", name="Account menu").click()
+        page.get_by_role("button", name="Storage", exact=True).click()
+        picker = page.get_by_label("Saved backup")
+        expect(
+            page.get_by_text("Archive unavailable. Select a saved backup", exact=False)
+        ).to_be_visible()
+        expect(page.get_by_role("button", name="Create backup")).to_be_hidden()
+        expect(page.get_by_role("heading", name="Retention preview")).to_be_hidden()
+        expect(page.get_by_role("heading", name="Collection coverage")).to_be_hidden()
+        confirm = page.get_by_role("checkbox", name="Replace the current archive", exact=False)
+        restore = page.get_by_role("button", name="Restore backup", exact=False)
+        picker.select_option(bad)
+        confirm.check()
+        restore.click()
+        expect(
+            page.get_by_text("The damaged archive could not be safely replaced.")
+        ).to_be_visible()
+        assert archive.path.read_bytes() == damaged
+        picker.select_option(name)
+        confirm.check()
+        restore.click()
+        expect(
+            page.get_by_text("Verified backup restored. Restart Discovery", exact=False)
+        ).to_be_visible()
+        expect(restore).to_be_disabled()
+        shots = Path("artifacts/foundation/archive-recovery")
+        shots.mkdir(parents=True, exist_ok=True)
+        expect(picker).to_be_disabled()
+        page.evaluate("window.scrollTo(0, 0)")
+        page.screenshot(path=shots / f"restored-{width}.png")
+        browser.close()
+    retained = list(tmp_path.glob("retained-archive-*/archive.sqlite"))
+    assert len(retained) == 1 and retained[0].read_bytes() == damaged
+    with Archive(archive.path).connection() as db:
+        assert [tuple(row) for row in db.execute("SELECT id,creator FROM metadata")] == [
+            (25, "Synthetic Restore")
+        ]
 
 
 def test_storage_backup_exports_only_the_confirmed_local_archive(tmp_path: Path) -> None:

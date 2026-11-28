@@ -48,7 +48,7 @@ from .core_release import CoreReleaseError
 from .core_update_config import configured_updates
 from .core_update_stage import InstallIdentity
 from .core_updates import CoreUpdates
-from .data_http import DataServices, register_data
+from .data_http import DataAction, DataServices, register_data
 from .diagnostics import Diagnostics
 from .follower_counts import FollowerCounts
 from .gallery_actions import ActionCommand, ActionRejected, ActionUncertain, GalleryActions
@@ -93,7 +93,7 @@ from .package_format import PackageError
 from .profile_features import ProfileFeatures
 from .recommendation_tags import RecommendationTags
 from .recommendations import PlanView, Recommendations
-from .snapshots import clear_abandoned_archive_staging
+from .snapshots import RecoverySnapshots, RestoreUnavailable, clear_abandoned_archive_staging
 from .social_gateway import SocialError, SocialGateway
 from .social_snapshots import SocialSnapshots
 from .state import (
@@ -205,6 +205,7 @@ class LocalServices:
     account_avatar: AccountAvatar | None = None
     settings_recovery: bool = False
     optional_storage_unavailable: bool = False
+    archive_recovery: RecoverySnapshots | None = None
     close_server: Callable[[], None] | None = None
     legacy_viewing: LegacySeenTransfer | None = None
     legacy_preferences: LegacyPreferenceTransfer | None = None
@@ -298,6 +299,45 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             return services.identity.state(request)
         authorized = services.authorize(request)
         return SessionState(authorized) if isinstance(authorized, bool) else authorized
+
+    recovery_archive = services.archive_recovery
+    if recovery_archive is not None and services.data is None:
+
+        @app.get("/api/data")
+        def recovery_backups(request: Request) -> dict[str, object]:
+            if request.state.discovery_viewer.owner_id is None:
+                raise HTTPException(status_code=403, detail="Verified archive ownership required.")
+            return recovery_archive.status()
+
+        @app.put("/api/data")
+        async def restore_recovery_archive(request: Request) -> dict[str, bool]:
+            owner = request.state.discovery_viewer.owner_id
+            if owner is None:
+                raise HTTPException(status_code=403, detail="Verified archive ownership required.")
+            try:
+                action = DataAction.model_validate_json(await bounded_json(request))
+            except ValidationError:
+                raise HTTPException(status_code=422, detail="Select a local backup.") from None
+            if action.action != "restore" or not action.name or not action.confirmation:
+                raise HTTPException(status_code=409, detail="Confirm a local backup to restore.")
+
+            def allowed() -> bool:
+                current = validated_session(request)
+                return current.authenticated and current.owner_id == owner
+
+            try:
+                await run_in_threadpool(
+                    recovery_archive.restore, action.name, action.confirmation, allowed
+                )
+            except RestoreUnavailable:
+                raise HTTPException(
+                    status_code=503, detail="The damaged archive could not be safely replaced."
+                ) from None
+            except ArchiveError:
+                raise HTTPException(
+                    status_code=409, detail="Backup verification or recovery confirmation failed."
+                ) from None
+            return {"restored": True, "restartRequired": True}
 
     async def session(request: Request) -> SessionState:
         return await run_in_threadpool(validated_session, request)
@@ -416,6 +456,8 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             result["settingsRecovery"] = True
         if services.optional_storage_unavailable:
             result["optionalStorageUnavailable"] = True
+        if services.archive_recovery is not None:
+            result["archiveRecovery"] = True
         if services.managed_build is not None:
             result["build"] = {
                 "version": services.managed_build.version,
@@ -586,7 +628,9 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             }
         return {
             "optional": [],
-            "safeMode": services.optional_storage_unavailable or services.recovery.load().safe_mode,
+            "safeMode": bool(services.archive_recovery)
+            or services.optional_storage_unavailable
+            or services.recovery.load().safe_mode,
         }
 
     @app.get("/api/packages")
@@ -2066,9 +2110,12 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
     def diagnostics() -> dict[str, object]:
         return {
             "events": services.diagnostics.export(),
-            "safeMode": services.recovery.load().safe_mode or services.optional_storage_unavailable,
+            "safeMode": services.recovery.load().safe_mode
+            or services.optional_storage_unavailable
+            or bool(services.archive_recovery),
             "bootReceiptDamaged": services.recovery.damaged,
             "optionalStorageUnavailable": services.optional_storage_unavailable,
+            "archiveRecovery": services.archive_recovery is not None,
             "listenerMode": services.network.mode,
         }
 
@@ -2080,9 +2127,9 @@ def create_app(services: LocalServices, web: Path = WEB) -> FastAPI:
             enabled = TypeAdapter(bool).validate_json(await bounded_json(request), strict=True)
         except ValidationError as error:
             raise HTTPException(status_code=422, detail="Safe Mode must be on or off.") from error
-        if services.optional_storage_unavailable:
+        if services.optional_storage_unavailable or services.archive_recovery is not None:
             raise HTTPException(
-                status_code=409, detail="Recover the optional local store and restart Discovery."
+                status_code=409, detail="Recover local storage and restart Discovery."
             )
         try:
             await run_in_threadpool(services.recovery.set_safe_mode, enabled)
@@ -2166,7 +2213,11 @@ def build_local_server(
         server = TrayServer(config, f"http://127.0.0.1:{port}")
     else:
         server = ReadyServer(config)
-    server.recovery_only = services.settings_recovery or services.optional_storage_unavailable
+    server.recovery_only = (
+        services.settings_recovery
+        or services.optional_storage_unavailable
+        or services.archive_recovery is not None
+    )
     return server
 
 
@@ -2307,12 +2358,25 @@ def main() -> None:
                 parser.error(str(error))
         services.recovery.begin(force=args.safe_mode)
         services.diagnostics.append("startup")
-        data = DataServices(
-            args.data_dir,
-            services.settings,
-            browser.identity.collection_credential if browser else lambda: None,
-            legacy_archive=args.legacy_archive,
-        )
+        try:
+            data = DataServices(
+                args.data_dir,
+                services.settings,
+                browser.identity.collection_credential if browser else lambda: None,
+                legacy_archive=args.legacy_archive,
+            )
+        except ArchiveError, OSError, sqlite3.Error:
+            services.diagnostics.append("archive_recovery_required")
+            degraded = replace(
+                services,
+                core_updates=None,
+                archive_recovery=RecoverySnapshots(args.data_dir),
+            )
+            with legacy_callback_listener(browser):
+                build_local_server(degraded, port, cert=args.tls_cert, key=args.tls_key).run()
+            services.recovery.finish()
+            services.diagnostics.append("shutdown")
+            return
         data.diagnostics = services.diagnostics
         social_wire = SocialGateway(data.credential)
         try:

@@ -19,6 +19,7 @@ Event = Literal[
     "capture_worker_fault",
     "archive_staging_cleanup_incomplete",
     "optional_local_store_unavailable",
+    "archive_recovery_required",
     "recommendation_tag_cache_unavailable",
 ]
 EVENTS = frozenset(
@@ -35,6 +36,7 @@ EVENTS = frozenset(
         "capture_worker_fault",
         "archive_staging_cleanup_incomplete",
         "optional_local_store_unavailable",
+        "archive_recovery_required",
         "recommendation_tag_cache_unavailable",
     }
 )

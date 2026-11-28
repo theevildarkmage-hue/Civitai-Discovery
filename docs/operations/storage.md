@@ -10,6 +10,8 @@ Storage → Create backup makes a verified local SQLite snapshot. There are no s
 
 If Storage reports incorrect Chicago boundaries, select that date and the affected period under **Archive integrity**. Check it before confirming a repair. Repair fixes saved membership links without deleting artwork. A corrected receipt with unverified coverage remains partial until collection proves it. If the SQLite file itself is damaged, restore a verified backup. Safe Mode allows checks but not repair.
 
+If the primary archive cannot open, the core starts in recovery mode. Sign in as the installation owner, open **Storage**, select an existing local backup, and confirm. Discovery checks the backup before replacing the archive and keeps the damaged original and any sidecars in a private recovery folder. Collection and optional apps stay off until you restart. If there is no backup or verification fails, the app does not create an empty replacement.
+
 If Diagnostics reports an unreadable boot receipt, Discovery stays in Safe Mode and preserves the file. Keep a copy of the damaged local receipt for diagnosis. Restore a known-good boot receipt from a trusted local backup before restarting. The Diagnostics button does not overwrite a damaged receipt.
 
 ### Import a v3 archive

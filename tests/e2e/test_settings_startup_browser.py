@@ -165,6 +165,25 @@ def test_corrupt_optional_store_keeps_core_up_without_exposing_its_data(
     assert optional.read_bytes() == unreadable
 
 
+def test_corrupt_primary_archive_cli_reports_recovery_without_disclosing_bytes(
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "archive.sqlite"
+    prior = b"private-synthetic-archive-bytes"
+    archive.write_bytes(prior)
+    with socket.socket() as incoming:
+        port = bind_browser_port(incoming)
+    with (
+        cli_server(tmp_path, port, tmp_path / "primary-receipt.log") as url,
+        httpx.Client(base_url=url, timeout=5, trust_env=False) as client,
+    ):
+        response = client.get("/api/bootstrap")
+        assert response.status_code == 200 and response.json()["archiveRecovery"] is True
+        assert prior.decode() not in response.text
+        assert client.get("/api/data").status_code == 401
+    assert archive.read_bytes() == prior
+
+
 def test_remote_launch_refuses_unreadable_settings_without_disclosing_them(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     invalid = b'{"core":"private diagnostic canary"'

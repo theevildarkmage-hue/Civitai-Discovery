@@ -49,6 +49,7 @@ type Diagnostics = {
   safeMode: boolean;
   bootReceiptDamaged: boolean;
   optionalStorageUnavailable: boolean;
+  archiveRecovery: boolean;
   listenerMode: string;
 };
 
@@ -461,7 +462,9 @@ async function loadDiagnostics(): Promise<void> {
       ? "Turn off Safe Mode"
       : "Turn on Safe Mode";
     safe.disabled =
-      diagnostics.bootReceiptDamaged || diagnostics.optionalStorageUnavailable;
+      diagnostics.bootReceiptDamaged ||
+      diagnostics.optionalStorageUnavailable ||
+      diagnostics.archiveRecovery;
     if (diagnostics.bootReceiptDamaged)
       diagnosticsSummary.textContent +=
         " The saved boot receipt could not be read. Repair or recover it locally, then restart Discovery.";
@@ -528,6 +531,7 @@ type Bootstrap = {
   blocked: string;
   settingsRecovery?: boolean;
   optionalStorageUnavailable?: boolean;
+  archiveRecovery?: boolean;
   canCloseLocalApp?: boolean;
   canUpdateCore?: boolean;
   build?: { version: string; channel: "stable" | "preview" };
@@ -683,8 +687,13 @@ async function boot(): Promise<void> {
   }
   try {
     const bootstrap = await request<Bootstrap>("/api/bootstrap");
-    element("optional-storage-recovery").hidden =
-      bootstrap.optionalStorageUnavailable !== true;
+    const recovery = element("optional-storage-recovery");
+    recovery.hidden =
+      bootstrap.optionalStorageUnavailable !== true &&
+      bootstrap.archiveRecovery !== true;
+    if (bootstrap.archiveRecovery)
+      recovery.textContent =
+        "The local archive could not be opened. Sign in and open Storage to restore a verified backup. Existing files are kept.";
     if (bootstrap.build) {
       element("app-version").textContent = bootstrap.build.version;
       element("build-caption").textContent =
@@ -728,7 +737,7 @@ async function boot(): Promise<void> {
         Array.from(bootstrap.account?.name?.trim() ?? "")[0]?.toUpperCase() ??
         "?";
       if (bootstrap.account?.avatar) accountAvatar.src = "/api/account/avatar";
-      mountWorkspace(registry);
+      mountWorkspace(registry, bootstrap.archiveRecovery === true);
       updateWorkspaceConnection(bootstrap);
       signOut.hidden = !bootstrap.identityConfigured;
       offlineCloud.hidden = bootstrap.cloud !== "unavailable";
@@ -789,8 +798,11 @@ function showEnrollmentStep(): void {
     "Your settings and private apps stay locked until Discovery verifies enrollment.";
 }
 
-function mountWorkspace(registry?: Registry): void {
-  const openData = createDataPanel(request);
+function mountWorkspace(
+  registry: Registry | undefined,
+  archiveRecovery: boolean,
+): void {
+  const openData = createDataPanel(request, archiveRecovery);
   document.body.classList.add("authenticated-workspace");
   let activePage: PageId = "overview";
   const layout =

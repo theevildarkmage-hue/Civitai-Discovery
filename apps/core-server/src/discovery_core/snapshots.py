@@ -2,9 +2,13 @@
 
 import os
 import re
+import shutil
 import sqlite3
 import stat
+import tempfile
+import threading
 import uuid
+from collections.abc import Callable
 from contextlib import closing
 from itertools import islice
 from pathlib import Path
@@ -71,22 +75,138 @@ def clear_abandoned_archive_staging(root: Path) -> None:
             snapshot.unlink()
 
 
+def snapshot_names(root: Path) -> list[str]:
+    if not root.is_dir() or root.is_symlink() or root.is_junction():
+        return []
+    files = [
+        path
+        for path in islice(root.iterdir(), 5_000)
+        if BACKUP_NAME.fullmatch(path.name)
+        and path.is_file()
+        and not path.is_symlink()
+        and not path.is_junction()
+    ]
+    return [
+        path.name for path in sorted(files, key=lambda p: p.stat().st_mtime_ns, reverse=True)[:50]
+    ]
+
+
+class RecoverySnapshots:
+    """Restore from an existing local snapshot without opening a damaged archive."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.archive = root / "archive.sqlite"
+        self.backups = root / "backups"
+        self.lock = threading.Lock()
+        self.restored = False
+
+    def status(self) -> dict[str, object]:
+        with self.lock:
+            return {
+                "records": 0,
+                "days": [],
+                "notices": [],
+                "collectionActive": False,
+                "backups": [] if self.restored else snapshot_names(self.backups),
+                "archiveRecovery": "restored" if self.restored else "required",
+            }
+
+    def restore(self, name: str, confirmation: str, allowed: Callable[[], bool]) -> None:
+        if not BACKUP_NAME.fullmatch(name) or name != confirmation:
+            raise ArchiveError("Explicit confirmation of a saved backup is required.")
+        with self.lock:
+            if self.restored:
+                raise ArchiveError("Restart Discovery before selecting another backup.")
+            if not allowed():
+                raise ArchiveError("Archive recovery authorization changed.")
+            part = self.backups / name
+            if (
+                not self.backups.is_dir()
+                or self.backups.is_symlink()
+                or self.backups.is_junction()
+                or not part.is_file()
+                or part.is_symlink()
+                or part.is_junction()
+            ):
+                raise ArchiveError("Backup not found.")
+            try:
+                with tempfile.TemporaryDirectory(
+                    prefix="archive-recovery-stage-", dir=self.root
+                ) as temporary:
+                    stage = Path(temporary)
+                    clean = Archive(stage / "schema.sqlite")
+                    candidate = stage / "restored.sqlite"
+                    with (
+                        clean.connection() as schema,
+                        closing(
+                            sqlite3.connect(
+                                part.resolve().as_uri() + "?mode=ro&immutable=1",
+                                uri=True,
+                                timeout=1.5,
+                            )
+                        ) as source,
+                        closing(sqlite3.connect(candidate, timeout=1.5)) as target,
+                    ):
+                        Snapshots._validate(source, Snapshots._schema(schema))
+                        source.backup(target, pages=256)
+                        target.execute("PRAGMA journal_mode=DELETE")
+                        Snapshots._validate(target, Snapshots._schema(schema))
+                    self._retain_and_replace(candidate, allowed)
+            except OSError, sqlite3.Error:
+                raise RestoreUnavailable("Could not safely replace the damaged archive.") from None
+            self.restored = True
+
+    def _retain_and_replace(self, candidate: Path, allowed: Callable[[], bool]) -> None:
+        root = self.root.resolve(strict=True)
+        source = self.archive
+        sides = [source.with_name(source.name + suffix) for suffix in ("-wal", "-shm", "-journal")]
+        retained = []
+        for path in (source, *sides):
+            if path.is_symlink() or path.is_junction():
+                raise ArchiveError("The archive recovery location is unsafe.")
+            if path.exists():
+                if not path.is_file() or path.resolve().parent != root:
+                    raise ArchiveError("The archive recovery location is unsafe.")
+                retained.append(path)
+        if source not in retained:
+            raise ArchiveError("The original archive is missing.")
+        with candidate.open("r+b") as handle:
+            os.fsync(handle.fileno())
+        held = Path(tempfile.mkdtemp(prefix="retained-archive-", dir=root))
+        for path in retained:
+            fd = os.open(held / path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as target, path.open("rb") as original:
+                shutil.copyfileobj(original, target, length=256 * 1024)
+                target.flush()
+                os.fsync(target.fileno())
+        if not allowed():
+            raise ArchiveError("Archive recovery authorization changed.")
+        relocated: list[tuple[Path, Path]] = []
+        try:
+            for path in retained:
+                if path != source:
+                    shadow = held / (path.name + ".detached")
+                    os.replace(path, shadow)
+                    relocated.append((path, shadow))
+            os.replace(candidate, source)
+        except OSError:
+            for path, shadow in reversed(relocated):
+                try:
+                    os.replace(shadow, path)
+                except OSError:
+                    # The preserved copy remains available for another recovery attempt.
+                    continue
+            raise
+
+
 class Snapshots:
     def __init__(self, archive: Archive, root: Path) -> None:
         self.archive = archive
         self.root = root
 
     def names(self) -> list[str]:
-        if not self.root.is_dir():
-            return []
-        files = [
-            p
-            for p in self.root.iterdir()
-            if BACKUP_NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink()
-        ]
-        return [
-            p.name for p in sorted(files, key=lambda p: p.stat().st_mtime_ns, reverse=True)[:50]
-        ]
+        return snapshot_names(self.root)
 
     def create(self) -> str:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)

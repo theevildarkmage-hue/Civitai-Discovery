@@ -359,7 +359,7 @@
             </button>
           </div>
         </div>
-        <div class="storage-section">
+        <div class="storage-section" data-unavailable-in-recovery>
           <h3>Collection coverage</h3>
           <p class="hint">
             Optional date for backfill. Leave blank to collect recent finished
@@ -385,7 +385,12 @@
           <p class="hint">
             Backups stay on this device. They exclude OAuth credentials.
           </p>
-          <button class="action" type="button" data-operation="backup">
+          <button
+            class="action"
+            type="button"
+            data-operation="backup"
+            data-unavailable-in-recovery
+          >
             Create backup
           </button>
           <label class="field" for="backup-select"
@@ -401,7 +406,7 @@
           <button class="secondary" type="button" data-operation="restore">
             Restore backup
           </button>
-          <label class="check"
+          <label class="check" data-unavailable-in-recovery
             ><input id="remove-confirm" type="checkbox" /> Permanently delete
             the selected backup</label
           >
@@ -409,11 +414,12 @@
             class="secondary"
             type="button"
             data-operation="delete-backup"
+            data-unavailable-in-recovery
           >
             Delete backup
           </button>
         </div>
-        <div class="storage-section">
+        <div class="storage-section" data-unavailable-in-recovery>
           <h3>Retention preview</h3>
           <p class="hint">
             Records are kept indefinitely. Preview a cutoff without deleting

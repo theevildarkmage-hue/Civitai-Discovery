@@ -366,7 +366,14 @@ def examine(path: str, source: str, values: list[str]) -> list[str]:
     name = PurePosixPath(path).name.lower()
     if name.startswith(".env"):
         problems.append("environment file")
-    if name in PRIVATE_STATE or PRIVATE_ARTIFACT.search(name):
+    if (
+        name in PRIVATE_STATE
+        or PRIVATE_ARTIFACT.search(name)
+        or any(
+            part.lower().startswith(("retained-archive-", "archive-recovery-stage-"))
+            for part in PurePosixPath(path).parts[:-1]
+        )
+    ):
         problems.append("local runtime or evidence artifact")
     return problems + architecture(path, source)
 

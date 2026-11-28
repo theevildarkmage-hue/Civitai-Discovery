@@ -27,6 +27,7 @@ from discovery_core.main import WEB, LocalServices, create_app
 from discovery_core.module_media import MediaRelay
 from discovery_core.modules import ModuleRegistry
 from discovery_core.network import NetworkPolicy
+from discovery_core.snapshots import RecoverySnapshots
 from fastapi import Request
 from tls_harness import self_signed
 
@@ -67,6 +68,7 @@ def serve(
     tls_hostname: str = "127.0.0.1",
     identity_factory: Callable[[str], BrowserIdentity] | None = None,
     data: DataServices | None = None,
+    archive_recovery: RecoverySnapshots | None = None,
     content: ContentMirror | None = None,
     module_factory: Callable[[LocalServices], ModuleRegistry] | None = None,
     media: MediaRelay | None = None,
@@ -111,6 +113,8 @@ def serve(
             services = replace(services, identity=identity_factory(url + "/oauth/callback"))
         if data is not None:
             services = replace(services, data=data)
+        if archive_recovery is not None:
+            services = replace(services, archive_recovery=archive_recovery)
         if content is not None:
             services = replace(services, content=content)
         if account_avatar is not None:
