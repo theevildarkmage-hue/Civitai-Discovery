@@ -11,6 +11,7 @@ from discovery_core.archive import UPSERT, Archive, Artwork, Window
 from discovery_core.archive_gallery import ArchiveGallery, GalleryWindow
 from discovery_core.content_mirror import ContentMirror, TagCache
 from discovery_core.content_policy import (
+    EVIDENCE_TTL,
     ArtworkTags,
     Audience,
     ContentShape,
@@ -71,6 +72,50 @@ def test_switches_keep_unknown_and_higher_rating_exclusions() -> None:
     assert 21 in direct_only.exclusions and 22 not in direct_only.exclusions
     with pytest.raises(ContentShape):
         normalize_controls({**PAYLOAD, "blockedByUsers": None}, OWNER, "a" * 32, 10)
+
+
+def test_unknown_provider_controls_version_cannot_replace_verified_rules(tmp_path: Path) -> None:
+    def provider(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET" and request.url.path.endswith("getHidden")
+        return envelope({**PAYLOAD, "__v": 3})
+
+    mirror = ContentMirror(tmp_path, SocialGateway(credentials, httpx.MockTransport(provider)))
+    mirror.import_snapshot(OWNER, lambda: True, lambda: PAYLOAD)
+    known = mirror.rules_path.read_bytes()
+    with pytest.raises(ContentShape, match="unsupported-controls"):
+        normalize_controls({**PAYLOAD, "__v": 3}, OWNER, "a" * 32, 10)
+    with mirror.lifecycle():
+        mirror.start(OWNER, "import", lambda: True)
+        assert mirror.worker
+        mirror.worker.join(timeout=4)
+        assert not mirror.worker.is_alive()
+        assert mirror.status(OWNER)["failed"] is True
+    assert mirror.rules_path.read_bytes() == known
+    audience, _ = mirror.audience(OWNER, Switches(), 2)
+    assert not audience.allows(21, 130, "Known creator")
+
+
+def test_expired_empty_tag_evidence_does_not_authorize_artwork() -> None:
+    rules = normalize_controls(PAYLOAD, OWNER, "a" * 32, 100)
+    evidence = {
+        101: ArtworkTags(observed=100),
+        102: ArtworkTags(observed=101),
+        103: ArtworkTags(observed=101 + EVIDENCE_TTL),
+        104: ArtworkTags(),
+    }
+    audience = Audience.from_rules(rules, Switches(), 2, evidence, now=100 + EVIDENCE_TTL)
+    assert [audience.allows(item, 130, "Safe") for item in evidence] == [False, True, False, False]
+    assert audience.can_check(101)
+    assert not audience.can_check(102)
+
+
+def test_inactive_hidden_creator_does_not_hide_an_artwork() -> None:
+    payload = {**PAYLOAD, "hiddenUsers": [{"id": 111, "username": "Quiet User", "hidden": False}]}
+    rules = normalize_controls(payload, OWNER, "a" * 32, 10)
+    active = Audience.from_rules(rules, Switches(), 2, {30: ArtworkTags()})
+    assert active.allows(30, 111, "Quiet User")
+    assert not active.allows(30, 112, "Another Creator")
+    assert not active.allows(30, 130, "Private Creator")
 
 
 def test_mirror_persists_empty_evidence_and_preserves_rules_on_denial(tmp_path: Path) -> None:
